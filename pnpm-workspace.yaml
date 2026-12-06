@@ -85,3 +85,8 @@ catalog:
   "webpack-dev-server": ^6.1.0
   "webpack-merge": ^6.0.1
   "zustand": ^5.1.0
+
+catalogs:
+  frontend-typescript:
+    "@typescript/native": npm:typescript@^7.0.2
+    typescript: npm:@typescript/typescript6@^6.0.2
