@@ -15,7 +15,7 @@ async fn sqlx_migrations_normalize_a_pre_shared_schema(pool: PgPool) -> sqlx::Re
     let migration_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
         .fetch_one(&pool)
         .await?;
-    assert_eq!(migration_count, 13);
+    assert_eq!(migration_count, 14);
 
     let average_buy_price: Option<String> = sqlx::query_scalar(
         "SELECT data_type
@@ -364,7 +364,8 @@ async fn shared_assets_are_reused_across_portfolios(pool: PgPool) -> sqlx::Resul
     let relationship_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM portfolio_asset")
         .fetch_one(&pool)
         .await?;
-    assert_eq!(shared_count, 4);
+    // The listed-asset migration adds the Yahoo EUR cash row quoting the two Yahoo equities.
+    assert_eq!(shared_count, 5);
     assert_eq!(relationship_count, 7);
 
     let canonical: (String, String, i16, i16) = sqlx::query_as(
@@ -453,7 +454,7 @@ async fn shared_asset_migration_has_a_development_down_path_and_can_rerun(
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(counts, (4, 7));
+    assert_eq!(counts, (5, 7));
 
     Ok(())
 }
@@ -671,5 +672,149 @@ async fn market_id_migration_backfills_slash_separated_ids(pool: PgPool) -> sqlx
         .fetch_all(&pool)
         .await?;
     assert_eq!(markers, ["kraken-discovery-completed"]);
+    Ok(())
+}
+
+#[sqlx::test(
+    migrations = false,
+    fixtures("pre_shared_schema", "legacy_listed_assets")
+)]
+async fn existing_yahoo_listed_assets_get_quote_currencies_and_markets(
+    pool: PgPool,
+) -> sqlx::Result<()> {
+    // GIVEN legacy Portfolios holding a Kraken ETH, a Yahoo "ETH" equity, London and
+    // Johannesburg listings quoted in minor units, a Yahoo EUR cash asset, a symbol containing
+    // "/" and a listing without currency,
+    // WHEN every migration runs,
+    // THEN each valid Yahoo listed asset has one unpriced market with its natural id, quoted in
+    // the major unit of its currency, the missing quote-currency cash rows exist (and are not
+    // duplicated), Yahoo ETH and Kraken ETH coexist, and the two invalid listings get none.
+    MIGRATOR.run(&pool).await?;
+
+    let markets: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT p.market_id, b.symbol, q.symbol, p.price::text
+         FROM market_price AS p
+         JOIN assets_data AS b ON b.id = p.base_asset_id
+         JOIN assets_data AS q ON q.id = p.quote_asset_id
+         ORDER BY p.market_id",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        markets,
+        vec![
+            ("eth/usd".into(), "ETH".into(), "USD".into(), None),
+            ("npn.jo/zar".into(), "NPN.JO".into(), "ZAR".into(), None),
+            ("vod.l/gbp".into(), "VOD.L".into(), "GBP".into(), None),
+        ]
+    );
+
+    let cash: Vec<(String, i16)> = sqlx::query_as(
+        "SELECT symbol, metadata_source FROM assets_data
+         WHERE provider = 2 AND asset_class = 3 ORDER BY symbol",
+    )
+    .fetch_all(&pool)
+    .await?;
+    // The EUR row of the legacy Portfolio is kept as it was; the others are created.
+    assert_eq!(
+        cash,
+        vec![
+            ("EUR".to_string(), 0),
+            ("GBP".to_string(), 0),
+            ("USD".to_string(), 0),
+            ("ZAR".to_string(), 0)
+        ]
+    );
+
+    let kraken_eth: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM assets_data WHERE provider = 1 AND symbol = 'ETH'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(kraken_eth, 1);
+
+    // GIVEN the migration already ran, WHEN its backfill statement logic is replayed by the
+    // price worker's ensure step, THEN nothing changes.
+    let ensured =
+        dcapal_backend::ports::outbound::repository::market_data::MarketDataRepository::new(
+            pool.clone(),
+        )
+        .ensure_listed_markets()
+        .await
+        .unwrap();
+    assert_eq!(ensured, Default::default());
+
+    Ok(())
+}
+
+/// GIVEN a database migrated up to the market id column, holding a Kraken `ETH/USD` crypto
+/// market that an older backend stored under Yahoo's code (Yahoo priced it), a Yahoo FX market,
+/// and a Yahoo "ETH" equity quoted in USD,
+/// WHEN the remaining migrations run,
+/// THEN the key is `(provider, market_id)` instead of the market id alone, the crypto market
+/// is back under its base asset's provider (Kraken), the equity gets the natural market id
+/// `eth/usd` under Yahoo next to it, and a second market with an already taken
+/// `(provider, market_id)` is refused.
+#[sqlx::test(migrations = false)]
+async fn markets_are_keyed_by_provider_and_id_so_two_eth_markets_coexist(
+    pool: PgPool,
+) -> sqlx::Result<()> {
+    MIGRATOR.run_to(20260923000000, &pool).await?;
+    sqlx::query(
+        "INSERT INTO assets_data (id, provider, symbol, name, currency, asset_class, metadata_source)
+         VALUES (uuidv7(), 1, 'ETH', 'ETH', 'ETH', 4, 1),
+                (uuidv7(), 2, 'ETH', 'Ethan Allen', 'USD', 1, 1),
+                (uuidv7(), 2, 'USD', 'USD', 'USD', 3, 1),
+                (uuidv7(), 2, 'EUR', 'EUR', 'EUR', 3, 1)",
+    )
+    .execute(&pool)
+    .await?;
+    // The crypto market carries Yahoo's code, as when Yahoo priced crypto.
+    sqlx::query(
+        "INSERT INTO market_price (market_id, base_asset_id, quote_asset_id, provider)
+         SELECT x.id, b.id, q.id, 2
+         FROM (VALUES ('eth/usd', 1, 'ETH', 'USD'), ('eur/usd', 2, 'EUR', 'USD'))
+              AS x(id, bp, bs, qs)
+         JOIN assets_data b ON b.provider = x.bp AND b.symbol = x.bs
+         JOIN assets_data q ON q.provider = 2 AND q.symbol = x.qs",
+    )
+    .execute(&pool)
+    .await?;
+
+    MIGRATOR.run(&pool).await?;
+
+    let markets: Vec<(i16, String, String)> = sqlx::query_as(
+        "SELECT p.provider, p.market_id, b.symbol
+         FROM market_price AS p JOIN assets_data AS b ON b.id = p.base_asset_id
+         ORDER BY p.provider, p.market_id, b.symbol",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        markets,
+        vec![
+            (1, "eth/usd".to_string(), "ETH".to_string()),
+            (2, "eth/usd".to_string(), "ETH".to_string()),
+            (2, "eur/usd".to_string(), "EUR".to_string()),
+        ]
+    );
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT conname FROM pg_constraint
+         WHERE conrelid = 'market_price'::regclass AND contype = 'u'",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(keys, ["market_price_provider_market_id_key"]);
+
+    // The same provider cannot have two markets under one id.
+    let duplicate = sqlx::query(
+        "INSERT INTO market_price (market_id, base_asset_id, quote_asset_id, provider)
+         SELECT 'eth/usd', b.id, q.id, 2
+         FROM assets_data b, assets_data q
+         WHERE b.provider = 2 AND b.symbol = 'EUR' AND q.provider = 2 AND q.symbol = 'EUR'",
+    )
+    .execute(&pool)
+    .await;
+    assert!(duplicate.is_err());
     Ok(())
 }

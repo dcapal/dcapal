@@ -33,6 +33,9 @@ pub enum FailureKind {
     ProviderError,
     /// The provider answered with a payload that cannot be understood.
     Malformed,
+    /// Our own request limiter had no capacity, so the provider was never asked. The
+    /// caller may retry shortly; this is not an outage of the provider. Never stored.
+    Busy,
 }
 
 /// A visible failure to obtain a price: what went wrong and a readable reason.
@@ -70,6 +73,11 @@ impl PriceFailure {
     /// Creates a [`FailureKind::Malformed`] failure.
     pub fn malformed(message: impl Into<String>) -> Self {
         Self::new(FailureKind::Malformed, message)
+    }
+
+    /// Creates a [`FailureKind::Busy`] failure.
+    pub fn busy(message: impl Into<String>) -> Self {
+        Self::new(FailureKind::Busy, message)
     }
 
     /// Encodes the failure as the text stored in `market_price.last_error`.
@@ -158,6 +166,8 @@ pub enum QuoteStatus {
     Malformed,
     /// The market is known but has never been priced.
     Pending,
+    /// The service was too busy to ask the provider; retry shortly.
+    Busy,
 }
 
 impl From<FailureKind> for QuoteStatus {
@@ -166,6 +176,7 @@ impl From<FailureKind> for QuoteStatus {
             FailureKind::Unavailable => Self::Unavailable,
             FailureKind::ProviderError => Self::ProviderError,
             FailureKind::Malformed => Self::Malformed,
+            FailureKind::Busy => Self::Busy,
         }
     }
 }

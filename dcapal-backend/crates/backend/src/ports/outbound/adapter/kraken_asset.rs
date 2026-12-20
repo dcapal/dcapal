@@ -49,6 +49,7 @@ impl AssetProvider for KrakenAssetProvider {
             return Ok(Some(ProviderAsset {
                 asset: resolved_crypto(asset),
                 name_authoritative: false,
+                first_price: None,
             }));
         }
         if found.is_some() {

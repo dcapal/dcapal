@@ -4,8 +4,16 @@ use uuid::Uuid;
 
 use crate::{
     app::{
-        commands::sync_portfolios_v2::SyncPortfoliosV2Command,
-        domain::{fiat::is_fiat, portfolio::SyncPortfoliosV2Response, portfolio_sync::plan_sync},
+        commands::{
+            clone_portfolio_v2::ClonePortfolioV2Command,
+            import_portfolio_v2::ImportPortfolioV2Command,
+            sync_portfolios_v2::SyncPortfoliosV2Command,
+        },
+        domain::{
+            fiat::is_fiat,
+            portfolio::{PortfolioV2, SyncPortfoliosV2Response},
+            portfolio_sync::plan_sync,
+        },
         infra::{
             retry::retry_sync,
             stats::{SyncEvent, SyncStage, record_sync_event},
@@ -38,6 +46,8 @@ pub enum PortfolioServiceError {
     Conflict(#[source] PortfolioRepositoryError),
     #[error("referenced assets could not be onboarded")]
     Asset(#[source] AssetDirectoryError),
+    #[error("the saved Portfolio {0} is missing from its own synchronization result")]
+    MissingSavedPortfolio(Uuid),
 }
 
 impl From<PortfolioRepositoryError> for PortfolioServiceError {
@@ -198,6 +208,7 @@ impl PortfolioService {
                 command.assets_to_upsert(),
                 command.assets_to_confirm(),
                 command.assets_to_record_attempts(),
+                command.assets_first_prices(),
             )
             .await
             .map_err(PortfolioServiceError::Asset)?;
@@ -248,6 +259,46 @@ impl PortfolioService {
             }
             Err(error) => Err(PortfolioServiceError::from(error)),
         }
+    }
+}
+
+impl PortfolioService {
+    /// Saves an Imported portfolio as a new Portfolio and returns it.
+    ///
+    /// The new Portfolio is written by the regular v2 synchronization flow, so
+    /// it is stored atomically or not at all.
+    pub async fn import_portfolio_v2(
+        &self,
+        command: ImportPortfolioV2Command,
+    ) -> std::result::Result<PortfolioV2, PortfolioServiceError> {
+        let id = command.portfolio_id();
+        self.save_new_portfolio(id, command.into_sync()).await
+    }
+
+    /// Saves a copy of one of the user's Portfolios under a new identity and
+    /// returns it. The source Portfolio is not modified.
+    pub async fn clone_portfolio_v2(
+        &self,
+        command: ClonePortfolioV2Command,
+    ) -> std::result::Result<PortfolioV2, PortfolioServiceError> {
+        let id = command.portfolio_id();
+        self.save_new_portfolio(id, command.into_sync()).await
+    }
+
+    /// Synchronizes a command that creates the Portfolio `id` and picks that
+    /// Portfolio out of the synchronization result, which also echoes the
+    /// user's other Portfolios.
+    async fn save_new_portfolio(
+        &self,
+        id: Uuid,
+        command: SyncPortfoliosV2Command,
+    ) -> std::result::Result<PortfolioV2, PortfolioServiceError> {
+        self.sync_portfolios_v2(command)
+            .await?
+            .updated_portfolios
+            .into_iter()
+            .find(|portfolio| portfolio.id == id)
+            .ok_or(PortfolioServiceError::MissingSavedPortfolio(id))
     }
 }
 
@@ -438,6 +489,7 @@ mod tests {
             Ok(Some(ProviderAsset {
                 asset: resolved_vwce(),
                 name_authoritative: true,
+                first_price: None,
             }))
         });
         provider
@@ -1254,6 +1306,15 @@ mod tests {
                 log.lock().unwrap().push("load");
             }
             Ok(SyncSnapshot::default())
+        }
+
+        async fn load_portfolio(
+            &self,
+            _portfolio_id: Uuid,
+        ) -> crate::ports::outbound::repository::portfolio::Result<
+            Option<crate::app::domain::portfolio_sync::OwnedPortfolio>,
+        > {
+            Ok(None)
         }
 
         async fn apply_sync_plan(

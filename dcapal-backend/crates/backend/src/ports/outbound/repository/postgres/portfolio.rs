@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::app::domain::{
     portfolio::TransactionFees,
-    portfolio_sync::{LEGACY_WRITE_ALLOCATION, SyncPlan, SyncSnapshot},
+    portfolio_sync::{LEGACY_WRITE_ALLOCATION, OwnedPortfolio, SyncPlan, SyncSnapshot},
 };
 use crate::ports::{
     inbound::rest::types::sync_portfolios::{PortfolioRequest, TransactionFeesRequest},
@@ -489,6 +489,10 @@ impl PortfolioRepository for SqlxPortfolioRepository {
 
     async fn load_sync_snapshot(&self, user_id: Uuid) -> Result<SyncSnapshot> {
         self.load_snapshot(user_id).await
+    }
+
+    async fn load_portfolio(&self, portfolio_id: Uuid) -> Result<Option<OwnedPortfolio>> {
+        self.load_one(portfolio_id).await
     }
 
     async fn apply_sync_plan(&self, user_id: Uuid, plan: &SyncPlan) -> Result<()> {

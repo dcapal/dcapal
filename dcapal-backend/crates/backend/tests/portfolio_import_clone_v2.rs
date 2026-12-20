@@ -1,0 +1,819 @@
+//! REST contract tests of `POST /v2/portfolios/import` and `POST /v2/portfolios/{id}/clone`,
+//! run against a real server, the test database and a local fake that stands in for Yahoo.
+//!
+//! Every failure scenario also asserts that no Portfolio data was stored.
+
+use std::net::SocketAddr;
+
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+mod common;
+
+use common::{FakeProvider, ProviderUrls, Reply, bearer_token, serve};
+
+/// A response reduced to what the contract tests assert on.
+struct Answer {
+    status: u16,
+    body: Value,
+}
+
+async fn post(addr: SocketAddr, path: &str, body: Value) -> Answer {
+    let response = reqwest::Client::new()
+        .post(format!("http://{addr}{path}"))
+        .bearer_auth(bearer_token())
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    Answer {
+        status: response.status().as_u16(),
+        body: response.json().await.unwrap_or(Value::Null),
+    }
+}
+
+/// The chart reply of a Yahoo symbol: its metadata and, when given, its live price.
+fn chart(name: &str, class: &str, price: Option<f64>) -> Reply {
+    let price = price.map_or(String::new(), |price| {
+        format!(r#","regularMarketPrice":{price},"regularMarketTime":1700000000"#)
+    });
+    Reply::ok(format!(
+        r#"{{"chart":{{"result":[{{"meta":{{"currency":"EUR","longName":"{name}","instrumentType":"{class}"{price}}}}}],"error":null}}}}"#
+    ))
+}
+
+/// A Yahoo fake that lists `VWCE` and `AGGH` with live prices, `NOPRICE` without one,
+/// and does not know any other symbol.
+async fn yahoo() -> FakeProvider {
+    FakeProvider::start(|target| {
+        if target.contains("/chart/VWCE?") {
+            chart("Vanguard FTSE All-World", "ETF", Some(120.5))
+        } else if target.contains("/chart/AGGH?") {
+            chart("iShares Global Aggregate Bond", "ETF", Some(5.1))
+        } else if target.contains("/chart/NOPRICE?") {
+            chart("Unpriced fund", "ETF", None)
+        } else {
+            Reply::status(404, "{}")
+        }
+    })
+    .await
+}
+
+async fn serve_with_yahoo(pool: &PgPool, yahoo: &FakeProvider) -> SocketAddr {
+    common::install_crypto_provider();
+    serve(
+        pool,
+        ProviderUrls {
+            yahoo: Some(yahoo.base_url()),
+            kraken: None,
+        },
+    )
+    .await
+}
+
+fn imported_asset(symbol: &str, qty: &str, price: &str, target: &str) -> Value {
+    json!({
+        "symbol": symbol, "name": symbol, "aclass": "EQUITY", "baseCcy": "EUR",
+        "price": price, "qty": qty, "targetWeight": target, "provider": "YF"
+    })
+}
+
+/// Stores `document` as an Imported portfolio through the public endpoint and returns its id.
+async fn store_import(addr: SocketAddr, document: Value) -> String {
+    let answer = post(addr, "/import/portfolio", document).await;
+    assert_eq!(answer.status, 201, "{}", answer.body);
+    answer.body["id"].as_str().unwrap().to_string()
+}
+
+/// Stores `document` directly, bypassing the schema check of the public endpoint,
+/// to model documents that are schema-valid but not importable or hand-edited.
+async fn store_raw_import(pool: &PgPool, document: Value, expires_in_secs: i64) -> String {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO imported_portfolio (id, payload, expires_at)
+         VALUES ($1, $2, NOW() + make_interval(secs => $3))",
+    )
+    .bind(id)
+    .bind(document)
+    .bind(expires_in_secs as f64)
+    .execute(pool)
+    .await
+    .unwrap();
+    id.simple().to_string()
+}
+
+fn document(assets: Vec<Value>) -> Value {
+    json!({"name": "Shared", "quoteCcy": "eur", "assets": assets})
+}
+
+/// Counts the stored Portfolio rows: Portfolios, Portfolio Assets and their allocations.
+async fn stored_rows(pool: &PgPool) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM portfolios),
+                (SELECT COUNT(*) FROM portfolio_asset),
+                (SELECT COUNT(*) FROM portfolio_asset_allocation)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn import_request(id: &str) -> Value {
+    json!({"importId": id})
+}
+
+/// GIVEN a valid normalized document with a supported asset and one of an unsupported provider,
+/// WHEN it is imported twice,
+/// THEN each import answers 201 with a new Portfolio identity, the unsupported asset is filtered,
+/// the document's values are kept, and the Portfolio is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn imports_a_valid_document_as_a_new_portfolio(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let mut unsupported = imported_asset("SPY", "1", "10", "10");
+    unsupported["provider"] = json!("IBKR");
+    let mut vwce = imported_asset("vwce", "2.5", "100.5", "90");
+    vwce["fees"] = json!({"feeStructure": {"type": "fixed", "feeAmount": "2.95"}});
+    let import_id = store_import(addr, document(vec![vwce, unsupported])).await;
+
+    let first = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+    let second = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!((first.status, second.status), (201, 201), "{}", first.body);
+    assert_ne!(first.body["id"], second.body["id"]);
+    let portfolio = &first.body;
+    Uuid::parse_str(portfolio["id"].as_str().unwrap()).expect("a new UUID identity");
+    assert_eq!(portfolio["name"], "Shared");
+    assert_eq!(portfolio["quoteCurrency"], "EUR");
+    assert_eq!(portfolio["allocationMode"], "simple");
+    let assets = portfolio["assets"].as_array().unwrap();
+    assert_eq!(assets.len(), 1);
+    assert_eq!(
+        assets[0]["asset"],
+        json!({"provider": "yf", "symbol": "VWCE"})
+    );
+    assert_eq!(assets[0]["quantity"], "2.5");
+    assert_eq!(assets[0]["targetWeight"], "90");
+    assert!(assets[0].get("manualPrice").is_none());
+    assert_eq!(assets[0]["aclassOverride"], "equity");
+    assert_eq!(
+        assets[0]["fees"]["feeStructure"],
+        json!({"type": "fixed", "feeAmount": "2.95"})
+    );
+    let saved_at: Timestamp = portfolio["lastUpdatedAt"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(saved_at > Timestamp::now() - jiff::Span::new().minutes(1));
+    assert_eq!(stored_rows(&pool).await, (2, 2, 2));
+}
+
+/// GIVEN documents with a duplicate Provider and symbol, an out-of-range target and a
+/// malformed quantity,
+/// WHEN each is imported,
+/// THEN each answers 400 naming the offending field and nothing is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn rejects_invalid_documents_atomically(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let mut other_name = imported_asset("VWCE", "3", "100", "20");
+    other_name["name"] = json!("Another name");
+    let mut malformed = imported_asset("VWCE", "1", "100", "50");
+    malformed["qty"] = json!("many");
+    let cases = [
+        (
+            document(vec![imported_asset("VWCE", "1", "100", "50"), other_name]),
+            "portfolios[0].assets[1].asset",
+        ),
+        (
+            document(vec![imported_asset("VWCE", "1", "100", "150")]),
+            "portfolios[0].assets[0].targetWeight",
+        ),
+        (
+            document(vec![malformed]),
+            "portfolios[0].assets[0].quantity",
+        ),
+    ];
+
+    for (document, field) in cases {
+        let import_id = store_raw_import(&pool, document, 60).await;
+
+        let answer = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+        assert_eq!(answer.status, 400, "{}", answer.body);
+        assert_eq!(answer.body["code"], "validation_error");
+        assert_eq!(answer.body["errors"][0]["field"], field);
+    }
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+}
+
+/// GIVEN an invalid variable fee policy (maximum below minimum) on an asset,
+/// WHEN the document is imported,
+/// THEN it is rejected at the fee field and nothing is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn rejects_invalid_fees(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let mut vwce = imported_asset("VWCE", "1", "100", "100");
+    vwce["fees"] = json!({"feeStructure": {
+        "type": "variable", "feeRate": "0.2", "minFee": "5", "maxFee": "1"
+    }});
+    let import_id = store_import(addr, document(vec![vwce])).await;
+
+    let answer = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert_eq!(
+        answer.body["errors"][0]["field"],
+        "portfolios[0].assets[0].fees.feeStructure.maxFee"
+    );
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+}
+
+/// GIVEN a document holding an asset that no provider knows,
+/// WHEN it is imported,
+/// THEN the whole import is rejected at that asset and nothing is stored;
+/// but the same asset with a zero quantity is dropped and the rest is imported.
+#[sqlx::test(migrations = "../../migrations")]
+async fn rejects_held_unresolved_assets_but_drops_unheld_ones(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let held = store_import(
+        addr,
+        document(vec![
+            imported_asset("VWCE", "1", "100", "50"),
+            imported_asset("GHOST", "1", "10", "50"),
+        ]),
+    )
+    .await;
+    let unheld = store_import(
+        addr,
+        document(vec![
+            imported_asset("VWCE", "1", "100", "100"),
+            imported_asset("GHOST", "0", "10", "0"),
+        ]),
+    )
+    .await;
+
+    let rejected = post(addr, "/v2/portfolios/import", import_request(&held)).await;
+
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    assert_eq!(
+        rejected.body["errors"][0]["field"],
+        "portfolios[0].assets[1].asset"
+    );
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+
+    let accepted = post(addr, "/v2/portfolios/import", import_request(&unheld)).await;
+
+    assert_eq!(accepted.status, 201, "{}", accepted.body);
+    let assets = accepted.body["assets"].as_array().unwrap();
+    assert_eq!(assets.len(), 1);
+    assert_eq!(assets[0]["asset"]["symbol"], "VWCE");
+    assert_eq!(stored_rows(&pool).await, (1, 1, 1));
+}
+
+/// GIVEN assets the provider lists but cannot price,
+/// WHEN they are imported with a positive price, with a zero price, and a priced asset
+/// is imported with a zero price,
+/// THEN the positive price stands in for the missing provider price, the zero price rejects
+/// the import at that asset without storing anything, and a provider price needs no manual one.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_positive_manual_price_stands_in_for_a_missing_provider_price(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let unpriced_zero = store_import(
+        addr,
+        document(vec![imported_asset("NOPRICE", "1", "0", "100")]),
+    )
+    .await;
+    let unpriced = store_import(
+        addr,
+        document(vec![imported_asset("NOPRICE", "1", "55", "100")]),
+    )
+    .await;
+    let priced = store_import(
+        addr,
+        document(vec![imported_asset("VWCE", "1", "0", "100")]),
+    )
+    .await;
+
+    let rejected = post(
+        addr,
+        "/v2/portfolios/import",
+        import_request(&unpriced_zero),
+    )
+    .await;
+
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    assert_eq!(
+        rejected.body["errors"][0]["field"],
+        "portfolios[0].assets[0].manualPrice"
+    );
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+
+    let manual = post(addr, "/v2/portfolios/import", import_request(&unpriced)).await;
+    let provider = post(addr, "/v2/portfolios/import", import_request(&priced)).await;
+
+    assert_eq!(
+        (manual.status, provider.status),
+        (201, 201),
+        "{}",
+        manual.body
+    );
+    assert_eq!(manual.body["assets"][0]["manualPrice"], "55");
+    assert!(provider.body["assets"][0].get("manualPrice").is_none());
+}
+
+/// Returns the stored asset `symbol` of an imported Portfolio (the answer is ordered by symbol).
+fn asset_of<'a>(portfolio: &'a Value, symbol: &str) -> &'a Value {
+    portfolio["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["asset"]["symbol"] == symbol)
+        .unwrap_or_else(|| panic!("{symbol} is not in {portfolio}"))
+}
+
+/// A Yahoo fake that is down: every request is answered with HTTP 503, and a test can assert
+/// that none was made.
+async fn down_yahoo() -> FakeProvider {
+    FakeProvider::start(|_| Reply::status(503, "down")).await
+}
+
+/// GIVEN a document with a duplicate zero-quantity asset,
+/// WHEN it is imported,
+/// THEN the import answers 400 at the duplicate and nothing is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_duplicate_zero_quantity_asset_rejects_the_import(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let import_id = store_import(
+        addr,
+        document(vec![
+            imported_asset("VWCE", "1", "100", "100"),
+            imported_asset("VWCE", "0", "100", "0"),
+        ]),
+    )
+    .await;
+
+    let answer = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert_eq!(
+        answer.body["errors"][0]["field"],
+        "portfolios[0].assets[1].asset"
+    );
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+}
+
+/// GIVEN a document whose second asset has a malformed quantity and whose third has a
+/// malformed target weight,
+/// WHEN it is imported,
+/// THEN each issue names the position of its own asset and nothing is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn issues_after_a_malformed_asset_report_their_own_indexes(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let mut bad_quantity = imported_asset("AGGH", "1", "5", "10");
+    bad_quantity["qty"] = json!("many");
+    let mut bad_target = imported_asset("NOPRICE", "1", "5", "10");
+    bad_target["targetWeight"] = json!("x");
+    let import_id = store_raw_import(
+        &pool,
+        document(vec![
+            imported_asset("VWCE", "1", "100", "80"),
+            bad_quantity,
+            bad_target,
+        ]),
+        60,
+    )
+    .await;
+
+    let answer = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    let fields = answer.body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["field"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fields,
+        [
+            "portfolios[0].assets[1].quantity",
+            "portfolios[0].assets[2].targetWeight"
+        ]
+    );
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+}
+
+/// GIVEN a priced asset carrying a stale imported price and an asset the provider lists
+/// without a price, also carrying an imported price,
+/// WHEN the document is imported,
+/// THEN the stale price is dropped in favor of the live provider price and the other
+/// imported price is kept.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stale_imported_price_is_dropped_only_when_the_provider_has_a_price(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let import_id = store_import(
+        addr,
+        document(vec![
+            imported_asset("VWCE", "1", "50", "50"),
+            imported_asset("NOPRICE", "1", "55", "50"),
+        ]),
+    )
+    .await;
+
+    let answer = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!(answer.status, 201, "{}", answer.body);
+    assert!(asset_of(&answer.body, "VWCE").get("manualPrice").is_none());
+    assert_eq!(asset_of(&answer.body, "NOPRICE")["manualPrice"], "55");
+}
+
+/// GIVEN stored Yahoo listed assets (one priced, one priced in pence, one never priced, and
+/// one whose last refresh failed without any price) and a Yahoo that is down and fails the test
+/// on any request,
+/// WHEN documents holding them are imported,
+/// THEN every import is priced from storage alone: a stored price replaces the imported one,
+/// a positive imported price stands in for a pending or failed market, and a held asset with
+/// neither is rejected (400 when pending, 502 when the stored refresh failed with a provider
+/// error) without storing anything; Yahoo is never contacted.
+#[sqlx::test(migrations = "../../migrations")]
+async fn imports_are_priced_from_stored_prices_without_contacting_yahoo(pool: PgPool) {
+    use dcapal_backend::{
+        app::domain::market_quote::PriceFailure,
+        ports::outbound::repository::market_data::{MarketDataRepository, MarketPriceFailure},
+    };
+    common::store_listed(&pool, "VWCE", "EUR", Some((120.5, 1_700_000_000))).await;
+    common::store_listed(&pool, "VOD.L", "GBp", Some((71.5, 1_700_000_000))).await;
+    common::store_listed(&pool, "PENDING", "EUR", None).await;
+    common::store_listed(&pool, "FLAKY", "EUR", None).await;
+    let failed = dcapal_backend::app::domain::entity::MarketKey::yahoo("flaky/eur");
+    let failure = PriceFailure::provider_error("Yahoo answered HTTP 503");
+    MarketDataRepository::new(pool.clone())
+        .record_price_failures(&[MarketPriceFailure {
+            market: &failed,
+            failure: &failure,
+        }])
+        .await
+        .unwrap();
+    let fake = down_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let stored = store_import(
+        addr,
+        document(vec![
+            imported_asset("VWCE", "1", "50", "40"),
+            imported_asset("VOD.L", "1", "9999", "30"),
+            imported_asset("PENDING", "1", "55", "20"),
+            imported_asset("FLAKY", "1", "42", "10"),
+        ]),
+    )
+    .await;
+    let pending_without_price = store_import(
+        addr,
+        document(vec![imported_asset("PENDING", "1", "0", "100")]),
+    )
+    .await;
+    let failed_without_price = store_import(
+        addr,
+        document(vec![imported_asset("FLAKY", "1", "0", "100")]),
+    )
+    .await;
+
+    let imported = post(addr, "/v2/portfolios/import", import_request(&stored)).await;
+
+    assert_eq!(imported.status, 201, "{}", imported.body);
+    assert!(
+        asset_of(&imported.body, "VWCE")
+            .get("manualPrice")
+            .is_none()
+    );
+    assert!(
+        asset_of(&imported.body, "VOD.L")
+            .get("manualPrice")
+            .is_none()
+    );
+    assert_eq!(asset_of(&imported.body, "PENDING")["manualPrice"], "55");
+    assert_eq!(asset_of(&imported.body, "FLAKY")["manualPrice"], "42");
+    assert_eq!(stored_rows(&pool).await, (1, 4, 4));
+
+    let pending = post(
+        addr,
+        "/v2/portfolios/import",
+        import_request(&pending_without_price),
+    )
+    .await;
+    assert_eq!(pending.status, 400, "{}", pending.body);
+    assert_eq!(
+        pending.body["errors"][0]["field"],
+        "portfolios[0].assets[0].manualPrice"
+    );
+
+    let failed = post(
+        addr,
+        "/v2/portfolios/import",
+        import_request(&failed_without_price),
+    )
+    .await;
+    assert_eq!(failed.status, 502, "{}", failed.body);
+    assert_eq!(stored_rows(&pool).await, (1, 4, 4));
+    assert!(fake.requests().is_empty(), "{:?}", fake.requests());
+}
+
+/// GIVEN a Yahoo that is down and an import of an asset no stored data knows,
+/// WHEN it is imported,
+/// THEN the asset cannot be resolved, the import is rejected at that asset and nothing is
+/// stored; the same import succeeds once the asset is stored (no price request at any point).
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_asset_stored_earlier_imports_while_yahoo_is_down(pool: PgPool) {
+    let fake = down_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let import_id = store_import(
+        addr,
+        document(vec![imported_asset("VWCE", "1", "0", "100")]),
+    )
+    .await;
+
+    let rejected = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+    assert!(rejected.status >= 400, "{}", rejected.body);
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+    let requests_before = fake.requests().len();
+
+    common::store_listed(&pool, "VWCE", "EUR", Some((120.5, 1_700_000_000))).await;
+    let accepted = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!(accepted.status, 201, "{}", accepted.body);
+    assert!(accepted.body["assets"][0].get("manualPrice").is_none());
+    assert_eq!(fake.requests().len(), requests_before);
+}
+
+/// GIVEN a document of 51 assets,
+/// WHEN it is imported,
+/// THEN the import answers 400 at the first asset beyond the 50 allowed, no provider is
+/// asked and nothing is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn more_than_fifty_assets_reject_the_import(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let assets = (0..51)
+        .map(|index| imported_asset(&format!("S{index}"), "0", "0", "0"))
+        .collect();
+    let import_id = store_raw_import(&pool, document(assets), 60).await;
+
+    let answer = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert_eq!(
+        answer.body["errors"][0]["field"],
+        "portfolios[0].assets[50]"
+    );
+    assert!(fake.requests().is_empty());
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+}
+
+/// GIVEN zero-quantity assets with imported prices, one the provider prices and one it
+/// lists without a price, and another document whose zero-quantity asset has no price at all,
+/// WHEN they are imported,
+/// THEN the provider-priced one loses its imported price, the other keeps it, and the
+/// unpriced one is still allowed because it is not held.
+#[sqlx::test(migrations = "../../migrations")]
+async fn zero_quantity_assets_get_the_same_price_treatment(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let priced = store_import(
+        addr,
+        document(vec![
+            imported_asset("AGGH", "1", "0", "40"),
+            imported_asset("VWCE", "0", "50", "30"),
+            imported_asset("NOPRICE", "0", "55", "30"),
+        ]),
+    )
+    .await;
+    let unpriced = store_import(
+        addr,
+        document(vec![
+            imported_asset("AGGH", "1", "0", "50"),
+            imported_asset("NOPRICE", "0", "0", "50"),
+        ]),
+    )
+    .await;
+
+    let first = post(addr, "/v2/portfolios/import", import_request(&priced)).await;
+    let second = post(addr, "/v2/portfolios/import", import_request(&unpriced)).await;
+
+    assert_eq!((first.status, second.status), (201, 201), "{}", first.body);
+    assert!(asset_of(&first.body, "VWCE").get("manualPrice").is_none());
+    assert_eq!(asset_of(&first.body, "NOPRICE")["manualPrice"], "55");
+    assert!(
+        asset_of(&second.body, "NOPRICE")
+            .get("manualPrice")
+            .is_none()
+    );
+}
+
+/// GIVEN an unknown, an expired and a malformed import identifier,
+/// WHEN each is imported,
+/// THEN each answers 404 and no Portfolio data is created.
+#[sqlx::test(migrations = "../../migrations")]
+async fn missing_or_expired_imports_create_nothing(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let expired = store_raw_import(
+        &pool,
+        document(vec![imported_asset("VWCE", "1", "100", "100")]),
+        -60,
+    )
+    .await;
+
+    for id in [
+        Uuid::new_v4().simple().to_string(),
+        expired,
+        "nope".to_string(),
+    ] {
+        let answer = post(addr, "/v2/portfolios/import", import_request(&id)).await;
+
+        assert_eq!(answer.status, 404, "{}", answer.body);
+        assert_eq!(answer.body["code"], "not_found");
+    }
+    assert_eq!(stored_rows(&pool).await, (0, 0, 0));
+}
+
+/// A Strategic Portfolio with settings, fees, basis costs and manual prices.
+fn source_portfolio(id: Uuid) -> Value {
+    json!({
+        "id": id,
+        "name": "Core",
+        "quoteCurrency": "EUR",
+        "allocationMode": "strategic",
+        "driftBand": "2.5",
+        "fees": {"maxFeeImpact": "1.5", "feeStructure": {
+            "type": "variable", "feeRate": "0.19", "minFee": "1", "maxFee": "5"}},
+        "assets": [
+            {"asset": {"provider": "yf", "symbol": "VWCE"}, "aclassOverride": null,
+             "quantity": "10.5", "targetWeight": null, "manualPrice": "101.25",
+             "averageBuyPrice": "90.1",
+             "fees": {"feeStructure": {"type": "fixed", "feeAmount": "2.95"}}},
+            {"asset": {"provider": "yf", "symbol": "AGGH"}, "aclassOverride": "bond",
+             "quantity": "4", "targetWeight": null, "manualPrice": null,
+             "averageBuyPrice": "5", "fees": null}
+        ],
+        "strategicAllocation": {
+            "assetClassTargets": [
+                {"assetClass": "equity", "targetWeight": "60"},
+                {"assetClass": "bond", "targetWeight": "40"}],
+            "assetTargets": [
+                {"asset": {"provider": "yf", "symbol": "VWCE"}, "relativeTargetWeight": "100"},
+                {"asset": {"provider": "yf", "symbol": "AGGH"}, "relativeTargetWeight": "100"}]
+        },
+        "lastUpdatedAt": "2026-01-01T00:00:00Z"
+    })
+}
+
+/// Saves `portfolio` through synchronization and returns its canonical stored form.
+async fn save_source(addr: SocketAddr, portfolio: Value) -> Value {
+    let answer = post(
+        addr,
+        "/v2/sync/portfolios",
+        json!({"schemaVersion": 2, "portfolios": [portfolio], "deletedPortfolios": []}),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer.body["updatedPortfolios"][0].clone()
+}
+
+/// Reads the version columns of a stored Portfolio row as text.
+async fn source_row(pool: &PgPool, id: Uuid) -> (String, String) {
+    sqlx::query_as("SELECT last_updated_at::text, updated_at::text FROM portfolios WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Reads every stored Portfolio of the user through synchronization.
+async fn stored_portfolios(addr: SocketAddr) -> Vec<Value> {
+    let answer = post(
+        addr,
+        "/v2/sync/portfolios",
+        json!({"schemaVersion": 2, "portfolios": [], "deletedPortfolios": []}),
+    )
+    .await;
+    answer.body["updatedPortfolios"].as_array().unwrap().clone()
+}
+
+/// GIVEN a Strategic Portfolio with fees, basis costs, manual prices and Strategic targets,
+/// WHEN it is cloned,
+/// THEN the copy has a new identity and a fresh timestamp, carries every saved value of the
+/// source, and the source is exactly as it was.
+#[sqlx::test(migrations = "../../migrations")]
+async fn clones_a_portfolio_into_an_independent_copy(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let source_id = Uuid::now_v7();
+    let source = save_source(addr, source_portfolio(source_id)).await;
+    let source_row_before = source_row(&pool, source_id).await;
+
+    let answer = post(
+        addr,
+        &format!("/v2/portfolios/{source_id}/clone"),
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(answer.status, 201, "{}", answer.body);
+    let copy = answer.body;
+    assert_ne!(copy["id"].as_str().unwrap(), source_id.to_string());
+    let comparable = |portfolio: &Value| {
+        let mut portfolio = portfolio.clone();
+        let object = portfolio.as_object_mut().unwrap();
+        object.remove("id");
+        object.remove("lastUpdatedAt");
+        portfolio
+    };
+    assert_eq!(comparable(&copy), comparable(&source));
+    let copied_at: Timestamp = copy["lastUpdatedAt"].as_str().unwrap().parse().unwrap();
+    assert!(copied_at > Timestamp::now() - jiff::Span::new().minutes(1));
+
+    let stored = stored_portfolios(addr).await;
+    assert_eq!(stored.len(), 2);
+    let original = stored
+        .iter()
+        .find(|portfolio| portfolio["id"] == source["id"])
+        .unwrap();
+    assert_eq!(original, &source, "the source must be unchanged");
+    assert_eq!(source_row(&pool, source_id).await, source_row_before);
+    assert_eq!(stored_rows(&pool).await, (2, 4, 4));
+}
+
+/// GIVEN an unknown Portfolio, a deleted Portfolio and a Portfolio of another user,
+/// WHEN each is cloned,
+/// THEN the unknown and deleted ones answer 404, the foreign one answers 403, and no
+/// Portfolio is created.
+#[sqlx::test(migrations = "../../migrations", fixtures("users", "portfolio"))]
+async fn cloning_requires_a_live_portfolio_of_the_caller(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let deleted_id = Uuid::now_v7();
+    save_source(addr, source_portfolio(deleted_id)).await;
+    let tombstone = post(
+        addr,
+        "/v2/sync/portfolios",
+        json!({"schemaVersion": 2, "portfolios": [], "deletedPortfolios": [deleted_id]}),
+    )
+    .await;
+    assert_eq!(tombstone.status, 200, "{}", tombstone.body);
+    let portfolios_before = stored_rows(&pool).await;
+    let foreign = "10000000-0000-0000-0000-000000000001";
+
+    for (id, status) in [
+        (Uuid::now_v7().to_string(), 404),
+        (deleted_id.to_string(), 404),
+        (foreign.to_string(), 403),
+    ] {
+        let answer = post(addr, &format!("/v2/portfolios/{id}/clone"), json!({})).await;
+
+        assert_eq!(answer.status, status, "{id}: {}", answer.body);
+    }
+    assert_eq!(stored_rows(&pool).await, portfolios_before);
+}
+
+/// GIVEN a stored Portfolio whose data no longer satisfies the v2 rules (a target with
+/// three decimal places, as legacy writers could store),
+/// WHEN it is cloned,
+/// THEN the clone is rejected with 400 and leaves no Portfolio data behind.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_failed_clone_leaves_no_partial_portfolio(pool: PgPool) {
+    let fake = yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let source_id = Uuid::now_v7();
+    let simple = json!({
+        "id": source_id, "name": "Legacy", "quoteCurrency": "EUR",
+        "allocationMode": "simple", "fees": null,
+        "assets": [{"asset": {"provider": "yf", "symbol": "VWCE"}, "quantity": "1",
+                    "targetWeight": "100", "manualPrice": "10", "fees": null}],
+        "strategicAllocation": null, "lastUpdatedAt": "2026-01-01T00:00:00Z"
+    });
+    save_source(addr, simple).await;
+    sqlx::query("UPDATE portfolio_asset_allocation SET weight = 33.333")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = stored_rows(&pool).await;
+
+    let answer = post(
+        addr,
+        &format!("/v2/portfolios/{source_id}/clone"),
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert_eq!(stored_rows(&pool).await, before);
+}

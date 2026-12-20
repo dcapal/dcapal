@@ -4,6 +4,7 @@ use std::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use futures::future::join_all;
@@ -16,7 +17,8 @@ use crate::{
     app::{
         domain::{
             asset::AssetRef,
-            entity::{Asset, AssetId, AssetKind, Market, MarketId, Price, market_id},
+            entity::{Asset, AssetId, AssetKind, Market, MarketKey, Price, market_id},
+            listed::listed_quote_key,
             market_quote::{
                 FailureKind, FxRate, PriceFailure, PriceQuote, QuoteSource, QuoteStatus,
                 StoredQuote, derive_fx_rate, fx_candidate_markets,
@@ -27,63 +29,93 @@ use crate::{
     },
     error::{ErrorChain, Result},
     ports::outbound::{
-        adapter::{LivePrice, LivePriceProvider},
-        repository::market_data::MarketDataRepository,
+        adapter::ListedQuoteProvider, repository::market_data::MarketDataRepository,
     },
 };
 
 const MAX_MARKET_LOAD_ATTEMPTS: usize = 3;
 
-/// Number of non-FX markets (with their last price) kept in memory by default.
-pub const DEFAULT_LAST_PRICE_CAPACITY: u64 = 10_000;
+/// Number of markets (with their last price) kept in memory by default.
+pub const DEFAULT_LAST_PRICE_CAPACITY: u64 = 50_000;
+
+/// Safety time-to-live of the non-FX markets in memory.
+///
+/// The price worker of this instance replaces cached prices in place, and a miss reads
+/// through to the database. Another replica may write the database, though, so an entry
+/// that was not touched for this long is dropped and read again.
+const MARKET_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// Provides cached access to market assets, markets, and conversion rates.
 ///
-/// Markets are cached together with their last price in two [`moka`] caches:
-/// FX markets (fiat against fiat) are never evicted, because every cross-currency
-/// conversion depends on them and there are only a few hundred; all other markets
-/// live in a size-bounded cache that evicts the least recently used entry. Neither
-/// cache has a time-to-live: the price worker replaces cached prices in place.
+/// Markets are cached together with their last price, keyed by [`MarketKey`] (provider and
+/// id), in two [`moka`] caches: FX markets (fiat against fiat) are never evicted, because
+/// every cross-currency conversion depends on them and there are only a few hundred; all
+/// other markets live in a size-bounded cache that evicts the least recently used entry
+/// and drops entries older than [`MARKET_CACHE_TTL`]. The cache is write-through (the price
+/// worker replaces cached prices in place), read-through (a miss loads the market from the
+/// database and caches it) and warmed at startup ([`Self::warm_up`]).
 pub struct MarketDataService {
     repo: Arc<MarketDataRepository>,
-    fx_markets: Cache<MarketId, Arc<Market>>,
-    markets: Cache<MarketId, Arc<Market>>,
+    fx_markets: Cache<MarketKey, Arc<Market>>,
+    markets: Cache<MarketKey, Arc<Market>>,
     market_cache_generation: AtomicU64,
     // Held for reading while a loaded market is inserted and for writing while the
     // caches are invalidated, so an invalidation can never be followed by a stale insert.
     invalidation_lock: RwLock<()>,
     pricers: RwLock<HashMap<(AssetId, AssetId), Option<Price>>>,
-    price_deps: RwLock<HashMap<MarketId, Vec<(AssetId, AssetId)>>>,
+    price_deps: RwLock<HashMap<MarketKey, Vec<(AssetId, AssetId)>>>,
     assets_cache: RwLock<AssetsCache>,
-    live_prices: Option<Arc<dyn LivePriceProvider>>,
-    live_cache: Cache<String, (LivePrice, Timestamp)>,
-    live_unavailable: Cache<String, PriceFailure>,
-    quote_cache: Cache<MarketId, Option<StoredQuote>>,
+    quote_cache: Cache<MarketKey, Option<StoredQuote>>,
     // Bumped by every quote invalidation; a read that started before a bump must not cache.
     quote_epoch: AtomicU64,
+    listed_quotes: Option<Arc<dyn ListedQuoteProvider>>,
+    unstored_quotes: Cache<AssetRef, Option<UnstoredQuote>>,
 }
 
-/// How long a Yahoo "no price for this symbol" answer is reused.
-const LIVE_UNAVAILABLE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// A price Yahoo gave for a symbol that is not stored, kept briefly in memory only.
+#[derive(Debug, Clone, PartialEq)]
+struct UnstoredQuote {
+    /// Strictly positive price in the major unit of `currency`.
+    price: f64,
+    /// Upper-case major currency.
+    currency: String,
+    /// When Yahoo observed the price, when it said so.
+    observed_at: Option<Timestamp>,
+    /// When we asked Yahoo.
+    fetched_at: Timestamp,
+}
 
 /// How long stored quotes read for `/prices` and `/fx` are reused. Writers invalidate
 /// them sooner, so this only bounds staleness when an invalidation is missed.
-const QUOTE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const QUOTE_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// Number of stored quotes (and known-missing markets) kept in memory.
 const QUOTE_CACHE_CAPACITY: u64 = 5_000;
 
-/// How long a live Yahoo quote is reused, so repeated requests do not spend the shared limiter.
-const LIVE_QUOTE_TTL: std::time::Duration = std::time::Duration::from_secs(45);
+/// How long the price (or the absence of a price) Yahoo gave for a symbol that is not
+/// stored is reused, so quick follow-up calls do not ask Yahoo again.
+const UNSTORED_QUOTE_TTL: Duration = Duration::from_secs(60);
 
-/// Number of live quotes kept in memory.
-const LIVE_QUOTE_CAPACITY: u64 = 1_000;
+/// Number of unstored symbols kept in memory, with or without a price.
+const UNSTORED_QUOTE_CAPACITY: u64 = 10_000;
+
+/// Longest one `/v2/prices` call waits for Yahoo's shared request limiter per unstored
+/// symbol; beyond it the quote is [`FailureKind::Busy`] and the caller retries.
+pub const UNSTORED_QUOTE_MAX_WAIT: Duration = Duration::from_secs(10);
 
 /// Quote currency of the prices reported for Kraken crypto assets.
 const CRYPTO_QUOTE_CURRENCY: &str = "usd";
 
 /// Upper-case form of [`CRYPTO_QUOTE_CURRENCY`] as shown in quotes.
 const CRYPTO_QUOTE_LABEL: &str = "USD";
+
+/// The stored state of the price of one asset, before any on-demand fallback.
+enum StoredPrice {
+    /// A stored market answers (usable, last known, pending or failed).
+    Quote(PriceQuote),
+    /// A Yahoo symbol with no stored market: unknown, or stored without a market.
+    NoMarket(AssetRef),
+}
 
 impl MarketDataService {
     /// Creates a service that keeps up to [`DEFAULT_LAST_PRICE_CAPACITY`] non-FX markets in memory.
@@ -97,6 +129,7 @@ impl MarketDataService {
         let fx_markets = Cache::builder().build();
         let markets = Cache::builder()
             .max_capacity(capacity)
+            .time_to_live(MARKET_CACHE_TTL)
             .eviction_policy(EvictionPolicy::lru())
             .build();
 
@@ -109,110 +142,319 @@ impl MarketDataService {
             pricers: RwLock::new(HashMap::new()),
             price_deps: RwLock::new(HashMap::new()),
             assets_cache: RwLock::new(AssetsCache::new()),
-            live_prices: None,
-            live_cache: Cache::builder()
-                .max_capacity(LIVE_QUOTE_CAPACITY)
-                .time_to_live(LIVE_QUOTE_TTL)
-                .build(),
-            live_unavailable: Cache::builder()
-                .max_capacity(LIVE_QUOTE_CAPACITY)
-                .time_to_live(LIVE_UNAVAILABLE_TTL)
-                .build(),
             quote_cache: Cache::builder()
                 .max_capacity(QUOTE_CACHE_CAPACITY)
                 .time_to_live(QUOTE_CACHE_TTL)
                 .build(),
             quote_epoch: AtomicU64::new(0),
+            listed_quotes: None,
+            unstored_quotes: Cache::builder()
+                .max_capacity(UNSTORED_QUOTE_CAPACITY)
+                .time_to_live(UNSTORED_QUOTE_TTL)
+                .build(),
         }
     }
 
-    /// Sets the provider that answers current prices of Yahoo-listed symbols on demand.
-    pub fn with_live_prices(mut self, provider: Arc<dyn LivePriceProvider>) -> Self {
-        self.live_prices = Some(provider);
+    /// Sets the provider that quotes Yahoo symbols that are not stored, on demand.
+    pub fn with_listed_quotes(mut self, provider: Arc<dyn ListedQuoteProvider>) -> Self {
+        self.listed_quotes = Some(provider);
         self
+    }
+
+    /// Loads every catalog market into the caches with one query.
+    ///
+    /// Run once at startup so the first readers and conversions find their markets in
+    /// memory. A failure is reported to the caller; a cold cache still works, because
+    /// a miss reads through to the database. Returns the number of markets loaded.
+    pub async fn warm_up(&self) -> Result<usize> {
+        let generation = self.market_cache_generation.load(Ordering::Acquire);
+        let loaded = self.repo.load_markets().await?;
+        let count = loaded.len();
+
+        let _guard = self.invalidation_lock.read();
+        if self.market_cache_generation.load(Ordering::Acquire) == generation {
+            for market in loaded {
+                let market = Arc::new(market);
+                self.cache_for(&market).insert(market.key(), market);
+            }
+        }
+        Ok(count)
     }
 
     /// Reports the current price of each asset, in request order, with its provenance.
     ///
     /// The asset's own provider answers, chosen by an explicit `match`; no provider
-    /// ever stands in for another and no price is converted.
-    /// - Kraken crypto is read from the stored `{symbol}usd` market, in USD, so a
-    ///   failed refresh shows next to the last known price.
-    /// - Yahoo symbols are fetched live, in the currency Yahoo lists them in.
+    /// ever stands in for another and no price is converted. The order is cache, then
+    /// database, then (for Yahoo symbols that are not stored at all) Yahoo:
+    /// - Kraken crypto is read from the stored `{symbol}usd` market, in USD.
+    /// - Yahoo symbols are read from the market stored for the listed asset, in the
+    ///   major unit of its currency (`GBp` listings are stored in GBP). A market never
+    ///   priced is pending. A price is served however old it is, with its observation
+    ///   and fetch times, and a failed refresh shows next to it. A stored asset never
+    ///   makes a request to Yahoo.
+    /// - A Yahoo symbol that is not stored is a search result nobody added to a Portfolio:
+    ///   Yahoo is asked once for it, waiting at most [`UNSTORED_QUOTE_MAX_WAIT`] for the
+    ///   shared limiter, and the answer (a price, or that Yahoo cannot price the symbol)
+    ///   is kept in memory for [`UNSTORED_QUOTE_TTL`]. Nothing is stored for it. When
+    ///   our own limiter is saturated the quote is [`FailureKind::Busy`] (retry shortly),
+    ///   never a provider error.
     ///
     /// A price that cannot be produced is a quote with a failure, not an error; an
     /// `Err` means the storage failed.
     pub async fn current_prices(&self, assets: &[AssetRef]) -> Result<Vec<PriceQuote>> {
+        let read = self.read_prices(assets).await?;
+
+        let mut unstored = Vec::new();
+        for entry in &read {
+            if let StoredPrice::NoMarket(asset) = entry
+                && !unstored.contains(asset)
+            {
+                unstored.push(asset.clone());
+            }
+        }
+        let fallback = if unstored.is_empty() {
+            HashMap::new()
+        } else {
+            self.quote_unstored(&unstored).await?
+        };
+
+        Ok(read
+            .into_iter()
+            .map(|entry| match entry {
+                StoredPrice::Quote(quote) => quote,
+                StoredPrice::NoMarket(asset) => fallback
+                    .get(&asset)
+                    .cloned()
+                    .unwrap_or_else(|| no_market_quote(asset)),
+            })
+            .collect())
+    }
+
+    /// Reports the stored price of each asset, in request order, never asking a provider.
+    ///
+    /// Like [`Self::current_prices`] without the on-demand quote of unstored symbols: a
+    /// Yahoo symbol with no stored market is unavailable.
+    pub async fn stored_prices(&self, assets: &[AssetRef]) -> Result<Vec<PriceQuote>> {
+        Ok(self
+            .read_prices(assets)
+            .await?
+            .into_iter()
+            .map(|entry| match entry {
+                StoredPrice::Quote(quote) => quote,
+                StoredPrice::NoMarket(asset) => no_market_quote(asset),
+            })
+            .collect())
+    }
+
+    /// Reads the stored state of the price of each asset, in request order.
+    async fn read_prices(&self, assets: &[AssetRef]) -> Result<Vec<StoredPrice>> {
         let kraken_markets = assets
             .iter()
             .filter(|asset| asset.provider() == Provider::Kraken)
-            .map(crypto_market_id)
+            .map(crypto_market_key)
             .collect::<Vec<_>>();
         let stored = if kraken_markets.is_empty() {
             HashMap::new()
         } else {
             self.stored_quotes(&kraken_markets).await?
         };
+        let listed_symbols = assets
+            .iter()
+            .filter(|asset| asset.provider() == Provider::YF)
+            .map(|asset| asset.symbol().to_string())
+            .collect::<Vec<_>>();
+        let listed = if listed_symbols.is_empty() {
+            HashMap::new()
+        } else {
+            self.stored_listed_quotes(&listed_symbols).await?
+        };
 
-        // Live quotes of every Yahoo symbol run concurrently; the shared limiter paces them.
-        Ok(join_all(assets.iter().map(|asset| async {
-            match asset.provider() {
-                Provider::Kraken => stored_crypto_quote(asset, &stored),
-                Provider::YF => self.live_quote(asset).await,
-            }
-        }))
-        .await)
+        Ok(assets
+            .iter()
+            .map(|asset| match asset.provider() {
+                Provider::Kraken => StoredPrice::Quote(stored_crypto_quote(asset, &stored)),
+                Provider::YF => match listed.get(asset.symbol()) {
+                    Some(market) => StoredPrice::Quote(PriceQuote::from_stored(
+                        asset.clone(),
+                        &market.quote.to_uppercase(),
+                        market,
+                    )),
+                    None => StoredPrice::NoMarket(asset.clone()),
+                },
+            })
+            .collect())
     }
 
-    /// Asks Yahoo for the current price of a symbol.
-    async fn live_quote(&self, asset: &AssetRef) -> PriceQuote {
-        let Some(live) = &self.live_prices else {
-            return PriceQuote::failed(
-                asset.clone(),
-                PriceFailure::provider_error("no live price provider is configured"),
-            );
-        };
-
-        if let Some(failure) = self.live_unavailable.get(asset.symbol()) {
-            return PriceQuote::failed(asset.clone(), failure);
-        }
-        // A cached quote keeps the time it was fetched at, so `fetchedAt` never claims
-        // more freshness than the value has.
-        let answer = match self.live_cache.get(asset.symbol()) {
-            Some(cached) => Ok(cached),
-            None => live.current_price(asset.symbol()).await.map(|quote| {
-                let fetched = (quote, Timestamp::now());
-                self.live_cache
-                    .insert(asset.symbol().to_string(), fetched.clone());
-                fetched
-            }),
-        };
-
-        match answer {
-            Ok((quote, fetched_at)) => PriceQuote {
-                asset: asset.clone(),
-                provider: Provider::YF,
-                currency: Some(quote.currency),
-                price: Some(quote.price),
-                observed_at: quote.observed_at,
-                fetched_at: Some(fetched_at),
-                source: Some(QuoteSource::Provider),
-                status: QuoteStatus::Usable,
-                failure: None,
-                failed_at: None,
-            },
-            Err(failure) => {
-                // A symbol Yahoo does not price stays that way for a while; other
-                // failures are retried at the next request.
-                if failure.kind == FailureKind::Unavailable {
-                    self.live_unavailable
-                        .insert(asset.symbol().to_string(), failure.clone());
-                } else {
-                    // The reason stays in the logs; clients only see the failure kind.
-                    warn!(symbol = asset.symbol(), %failure, "Live quote failed");
+    /// Quotes Yahoo symbols that have no stored market: from the in-memory cache of
+    /// unstored symbols, else (only when the symbol is not stored at all) from Yahoo.
+    ///
+    /// A symbol stored without a market (no currency, say) is never asked of Yahoo: it
+    /// is unavailable. Only a price, or Yahoo saying it cannot price the symbol, is
+    /// cached; a busy limiter, an outage or an unreadable reply is retried at the next call.
+    async fn quote_unstored(&self, assets: &[AssetRef]) -> Result<HashMap<AssetRef, PriceQuote>> {
+        let mut quotes = HashMap::with_capacity(assets.len());
+        let mut missing = Vec::new();
+        for asset in assets {
+            match self.unstored_quotes.get(asset) {
+                Some(cached) => {
+                    quotes.insert(asset.clone(), unstored_quote(asset, cached));
                 }
-                PriceQuote::failed(asset.clone(), failure)
+                None => missing.push(asset.clone()),
             }
+        }
+        if missing.is_empty() {
+            return Ok(quotes);
+        }
+
+        // Stored assets are priced by the worker, whatever state their market is in.
+        let symbols = missing
+            .iter()
+            .map(|asset| asset.symbol().to_string())
+            .collect::<Vec<_>>();
+        let stored = self.repo.stored_yahoo_symbols(&symbols).await?;
+        let (stored, unknown): (Vec<_>, Vec<_>) = missing
+            .into_iter()
+            .partition(|asset| stored.contains(asset.symbol()));
+        for asset in stored {
+            quotes.insert(asset.clone(), no_market_quote(asset));
+        }
+
+        // The shared limiter paces the requests; each waits for it for a bounded time.
+        let asked = join_all(unknown.into_iter().map(|asset| async {
+            let outcome = self.ask_listed_quote(&asset).await;
+            (asset, outcome)
+        }))
+        .await;
+        for (asset, outcome) in asked {
+            let quote = match outcome {
+                Ok(cached) => unstored_quote(&asset, cached),
+                Err(failure) => PriceQuote::failed(asset.clone(), failure),
+            };
+            quotes.insert(asset, quote);
+        }
+        Ok(quotes)
+    }
+
+    /// Asks Yahoo for the price of an unstored symbol and caches what it said.
+    ///
+    /// `Ok(None)` is Yahoo being unable to price the symbol, cached as such.
+    async fn ask_listed_quote(
+        &self,
+        asset: &AssetRef,
+    ) -> std::result::Result<Option<UnstoredQuote>, PriceFailure> {
+        let Some(provider) = &self.listed_quotes else {
+            return Err(PriceFailure::provider_error(
+                "no on-demand quote provider is configured",
+            ));
+        };
+
+        let fetched_at = Timestamp::now();
+        let outcome = provider
+            .quote(asset.symbol(), UNSTORED_QUOTE_MAX_WAIT)
+            .await
+            .and_then(|quote| {
+                let normalized = quote.normalized(fetched_at)?;
+                Ok(UnstoredQuote {
+                    price: normalized.price,
+                    currency: normalized.currency,
+                    observed_at: quote.observed_at,
+                    fetched_at,
+                })
+            });
+        match outcome {
+            Ok(quote) => {
+                self.unstored_quotes
+                    .insert(asset.clone(), Some(quote.clone()));
+                Ok(Some(quote))
+            }
+            Err(failure) if failure.kind == FailureKind::Unavailable => {
+                self.unstored_quotes.insert(asset.clone(), None);
+                Ok(None)
+            }
+            Err(failure) => {
+                // The reason stays in the logs; clients only see the failure kind.
+                warn!(symbol = asset.symbol(), %failure, "On-demand quote failed");
+                Err(failure)
+            }
+        }
+    }
+
+    /// Reads the stored quotes of listed assets (upper-case Yahoo symbols), serving
+    /// cached ones and fetching the others with one query.
+    ///
+    /// Only found quotes are cached: an asset onboarded a moment later must not read as
+    /// unknown. The price worker updates cached entries in place
+    /// ([`Self::update_listed_price`], [`Self::update_listed_failure`]).
+    async fn stored_listed_quotes(
+        &self,
+        symbols: &[String],
+    ) -> Result<HashMap<String, StoredQuote>> {
+        let mut quotes = HashMap::with_capacity(symbols.len());
+        let mut missing = Vec::new();
+        for symbol in symbols {
+            match self.quote_cache.get(&listed_quote_cache_key(symbol)) {
+                Some(Some(quote)) => {
+                    quotes.insert(symbol.clone(), quote);
+                }
+                _ => missing.push(symbol.clone()),
+            }
+        }
+        if missing.is_empty() {
+            return Ok(quotes);
+        }
+
+        // A worker update may land while the rows are in flight; such rows can be stale.
+        let epoch = self.quote_epoch.load(Ordering::Acquire);
+        let loaded = self.repo.find_listed_quotes(&missing).await?;
+        for (symbol, quote) in loaded {
+            self.cache_loaded_quote(
+                epoch,
+                &listed_quote_cache_key(&symbol),
+                &Some(quote.clone()),
+            );
+            quotes.insert(symbol, quote);
+        }
+        Ok(quotes)
+    }
+
+    /// Records a refreshed price of a listed asset in its cached quote, in place.
+    ///
+    /// The entry stays cached (it is not invalidated); a missing entry is left missing and
+    /// read from storage on demand. A read that was already in flight is kept from caching
+    /// its older row.
+    pub fn update_listed_price(
+        &self,
+        symbol: &str,
+        price: f64,
+        observed_at: Timestamp,
+        fetched_at: Timestamp,
+    ) {
+        self.update_listed_quote(symbol, |quote| {
+            quote.price = Some(price);
+            quote.observed_at = Some(observed_at);
+            quote.fetched_at = Some(fetched_at);
+            quote.failure = None;
+            quote.failed_at = None;
+        });
+    }
+
+    /// Records a failed refresh of a listed asset in its cached quote, in place, next to
+    /// the last known price. See [`Self::update_listed_price`].
+    pub fn update_listed_failure(&self, symbol: &str, failure: PriceFailure, failed_at: Timestamp) {
+        self.update_listed_quote(symbol, |quote| {
+            quote.failure = Some(failure);
+            quote.failed_at = Some(failed_at);
+        });
+    }
+
+    fn update_listed_quote(&self, symbol: &str, update: impl FnOnce(&mut StoredQuote)) {
+        // Not an invalidation: it only keeps reads that began before this update from
+        // caching what they loaded.
+        self.quote_epoch.fetch_add(1, Ordering::AcqRel);
+        let key = listed_quote_cache_key(symbol);
+        if let Some(Some(mut quote)) = self.quote_cache.get(&key) {
+            update(&mut quote);
+            self.quote_cache.insert(key, Some(quote));
         }
     }
 
@@ -221,9 +463,16 @@ impl MarketDataService {
     /// The rate carries the providers and observation times of the markets it was
     /// derived from; an `Err` means the storage failed.
     pub async fn fx_rate(&self, base: &str, quote: &str) -> Result<FxRate> {
+        let keys = fx_candidate_markets(base, quote)
+            .into_iter()
+            .map(MarketKey::yahoo)
+            .collect::<Vec<_>>();
         let stored = self
-            .stored_quotes(&fx_candidate_markets(base, quote))
-            .await?;
+            .stored_quotes(&keys)
+            .await?
+            .into_iter()
+            .map(|(key, quote)| (key.id, quote))
+            .collect();
         Ok(derive_fx_rate(base, quote, &stored))
     }
 
@@ -231,16 +480,16 @@ impl MarketDataService {
     ///
     /// Misses are fetched with one query. Writers call [`Self::invalidate_quotes`], so a
     /// refreshed or failed price shows up at the next read.
-    async fn stored_quotes(&self, ids: &[MarketId]) -> Result<HashMap<MarketId, StoredQuote>> {
-        let mut quotes = HashMap::with_capacity(ids.len());
+    async fn stored_quotes(&self, keys: &[MarketKey]) -> Result<HashMap<MarketKey, StoredQuote>> {
+        let mut quotes = HashMap::with_capacity(keys.len());
         let mut missing = Vec::new();
-        for id in ids {
-            match self.quote_cache.get(id) {
+        for key in keys {
+            match self.quote_cache.get(key) {
                 Some(Some(quote)) => {
-                    quotes.insert(id.clone(), quote);
+                    quotes.insert(key.clone(), quote);
                 }
                 Some(None) => {}
-                None => missing.push(id.clone()),
+                None => missing.push(key.clone()),
             }
         }
         if missing.is_empty() {
@@ -250,28 +499,28 @@ impl MarketDataService {
         // A writer may invalidate while the rows are in flight; such rows can be stale.
         let epoch = self.quote_epoch.load(Ordering::Acquire);
         let mut loaded = self.repo.find_market_quotes(&missing).await?;
-        for id in missing {
-            let quote = loaded.remove(&id);
-            self.cache_loaded_quote(epoch, &id, &quote);
+        for key in missing {
+            let quote = loaded.remove(&key);
+            self.cache_loaded_quote(epoch, &key, &quote);
             if let Some(quote) = quote {
-                quotes.insert(id, quote);
+                quotes.insert(key, quote);
             }
         }
         Ok(quotes)
     }
 
     /// Caches a quote read at `epoch`, unless a quote invalidation happened since then.
-    fn cache_loaded_quote(&self, epoch: u64, id: &MarketId, quote: &Option<StoredQuote>) {
+    fn cache_loaded_quote(&self, epoch: u64, key: &MarketKey, quote: &Option<StoredQuote>) {
         if self.quote_epoch.load(Ordering::Acquire) == epoch {
-            self.quote_cache.insert(id.clone(), quote.clone());
+            self.quote_cache.insert(key.clone(), quote.clone());
         }
     }
 
     /// Forgets cached stored quotes of the given markets after their price or failure changed.
-    pub fn invalidate_quotes(&self, ids: &[MarketId]) {
+    pub fn invalidate_quotes(&self, keys: &[MarketKey]) {
         self.quote_epoch.fetch_add(1, Ordering::AcqRel);
-        for id in ids {
-            self.quote_cache.invalidate(id);
+        for key in keys {
+            self.quote_cache.invalidate(key);
         }
     }
 
@@ -322,6 +571,8 @@ impl MarketDataService {
     }
 
     /// Clears cached markets and conversion rates after market reconciliation.
+    ///
+    /// The caches refill by read-through; [`Self::warm_up`] is only run at startup.
     pub fn invalidate_market_cache(&self) {
         let _guard = self.invalidation_lock.write();
         self.market_cache_generation.fetch_add(1, Ordering::AcqRel);
@@ -334,19 +585,19 @@ impl MarketDataService {
     }
 
     /// Removes deleted markets and conversion rates that depend on them.
-    pub fn invalidate_markets(&self, ids: &[MarketId]) {
+    pub fn invalidate_markets(&self, keys: &[MarketKey]) {
         let _guard = self.invalidation_lock.write();
         self.market_cache_generation.fetch_add(1, Ordering::AcqRel);
-        for id in ids {
-            self.fx_markets.invalidate(id);
-            self.markets.invalidate(id);
+        for key in keys {
+            self.fx_markets.invalidate(key);
+            self.markets.invalidate(key);
         }
-        self.invalidate_quotes(ids);
+        self.invalidate_quotes(keys);
 
         let mut pricers = self.pricers.write();
         let mut price_deps = self.price_deps.write();
-        for id in ids {
-            if let Some(deps) = price_deps.remove(id) {
+        for key in keys {
+            if let Some(deps) = price_deps.remove(key) {
                 for dep in deps {
                     pricers.remove(&dep);
                 }
@@ -355,12 +606,12 @@ impl MarketDataService {
     }
 
     /// Returns the cached market, refreshing its recency in the bounded cache.
-    fn cached_market(&self, id: &MarketId) -> Option<Arc<Market>> {
-        self.fx_markets.get(id).or_else(|| self.markets.get(id))
+    fn cached_market(&self, key: &MarketKey) -> Option<Arc<Market>> {
+        self.fx_markets.get(key).or_else(|| self.markets.get(key))
     }
 
     /// Caches a market in the FX cache when both sides are fiat, in the bounded cache otherwise.
-    fn cache_for(&self, market: &Market) -> &Cache<MarketId, Arc<Market>> {
+    fn cache_for(&self, market: &Market) -> &Cache<MarketKey, Arc<Market>> {
         if market.is_fiat() {
             &self.fx_markets
         } else {
@@ -368,19 +619,19 @@ impl MarketDataService {
         }
     }
 
-    /// Looks up a [`Market`] by [`MarketId`].
+    /// Looks up a [`Market`] by [`MarketKey`].
     ///
     /// `Ok(None)` means the market does not exist; a storage failure is an `Err`.
-    pub async fn get_market(&self, id: &MarketId) -> Result<Option<Arc<Market>>> {
+    pub async fn get_market(&self, key: &MarketKey) -> Result<Option<Arc<Market>>> {
         for _ in 0..MAX_MARKET_LOAD_ATTEMPTS {
             let generation = self.market_cache_generation.load(Ordering::Acquire);
-            if let Some(market) = self.cached_market(id)
+            if let Some(market) = self.cached_market(key)
                 && self.market_cache_generation.load(Ordering::Acquire) == generation
             {
                 return Ok(Some(market));
             }
 
-            let Some(market) = self.load_market(id).await? else {
+            let Some(market) = self.load_market(key).await? else {
                 return Ok(None);
             };
 
@@ -388,35 +639,35 @@ impl MarketDataService {
             if self.market_cache_generation.load(Ordering::Acquire) != generation {
                 continue;
             }
-            self.cache_for(&market).insert(id.clone(), market.clone());
+            self.cache_for(&market).insert(key.clone(), market.clone());
             return Ok(Some(market));
         }
 
         info!(
-            mkt = id,
+            mkt = key.id,
             "Market cache generation changed during every load attempt"
         );
         Ok(None)
     }
 
     /// Loads a market from storage; a storage failure is an error, not a missing market.
-    async fn load_market(&self, id: &MarketId) -> Result<Option<Arc<Market>>> {
-        let mkt = self.repo.find_market(id).await.inspect_err(|e| {
-            error!(mkt = id, "Error occured in loading market: {}", e);
+    async fn load_market(&self, key: &MarketKey) -> Result<Option<Arc<Market>>> {
+        let mkt = self.repo.find_market(key).await.inspect_err(|e| {
+            error!(mkt = key.id, "Error occured in loading market: {}", e);
         })?;
 
         match mkt {
             Some(mkt) => Ok(Some(Arc::new(mkt))),
             None => {
-                info!("Cannot find market '{}'", id);
+                info!("Cannot find market '{}'", key.id);
                 Ok(None)
             }
         }
     }
 
     /// Replaces the price of a cached market in place; returns whether the market was cached.
-    pub fn set_price(&self, id: &MarketId, price: Price) -> bool {
-        let Some(market) = self.cached_market(id) else {
+    pub fn set_price(&self, key: &MarketKey, price: Price) -> bool {
+        let Some(market) = self.cached_market(key) else {
             return false;
         };
 
@@ -424,19 +675,19 @@ impl MarketDataService {
         let mut updated = market.as_ref().clone();
         updated.set_price(price);
         self.cache_for(&updated)
-            .insert(id.clone(), Arc::new(updated));
+            .insert(key.clone(), Arc::new(updated));
 
         // Invalidate dependent syntetic rates
         let mut pricers = self.pricers.write();
         let mut price_deps = self.price_deps.write();
-        if let Some(deps) = price_deps.get(id) {
+        if let Some(deps) = price_deps.get(key) {
             for pair in deps {
                 pricers.remove(pair);
             }
         }
 
         // Clear dependency list
-        price_deps.remove(id);
+        price_deps.remove(key);
 
         true
     }
@@ -452,7 +703,13 @@ impl MarketDataService {
             }
         }
 
-        if let Some((price, deps)) = self.compute_conversion_rate(base, quote).await? {
+        if let Some((price, deps)) = self
+            .compute_conversion_rate(
+                Side::new(base, cmd.base.provider()),
+                Side::new(quote, cmd.quote.provider()),
+            )
+            .await?
+        {
             {
                 // Track market dependencies to this syntetic rate
                 let mut price_deps = self.price_deps.write();
@@ -476,29 +733,30 @@ impl MarketDataService {
     /// precedence (direct, inverse, triangulation through USD) is applied in memory.
     async fn compute_conversion_rate(
         &self,
-        base: &AssetId,
-        quote: &AssetId,
-    ) -> Result<Option<(Price, Vec<MarketId>)>> {
+        base: Side<'_>,
+        quote: Side<'_>,
+    ) -> Result<Option<(Price, Vec<MarketKey>)>> {
         // Base/base => 1.
-        if base == quote {
+        if base.id == quote.id {
             return Ok(Some((Price::new(1., Timestamp::now()), vec![])));
         }
 
-        let (base, quote) = (normalized_asset(base), normalized_asset(quote));
+        let (base, quote) = (base.normalized(), quote.normalized());
+        let usd = Side::new(USD, Provider::YF);
         let candidates = [
-            market_id(base, quote),
-            market_id(quote, base),
-            market_id(base, USD),
-            market_id(USD, base),
-            market_id(USD, quote),
-            market_id(quote, USD),
+            base.market(&quote),
+            quote.market(&base),
+            base.market(&usd),
+            usd.market(&base),
+            usd.market(&quote),
+            quote.market(&usd),
         ];
         let markets = self.get_markets(&candidates).await?;
-        let rate = select_conversion_rate(base, quote, &markets);
+        let rate = select_conversion_rate(&base, &quote, &markets);
         if rate.is_none() {
             warn!(
-                base = base,
-                quote = quote,
+                base = base.id,
+                quote = quote.id,
                 "Price not available for the pair"
             );
         }
@@ -509,16 +767,16 @@ impl MarketDataService {
     ///
     /// Unknown markets are absent from the result. Loaded markets are cached unless the
     /// market cache was invalidated meanwhile.
-    async fn get_markets(&self, ids: &[MarketId]) -> Result<HashMap<MarketId, Arc<Market>>> {
+    async fn get_markets(&self, keys: &[MarketKey]) -> Result<HashMap<MarketKey, Arc<Market>>> {
         let generation = self.market_cache_generation.load(Ordering::Acquire);
-        let mut found = HashMap::with_capacity(ids.len());
+        let mut found = HashMap::with_capacity(keys.len());
         let mut missing = Vec::new();
-        for id in ids {
-            match self.cached_market(id) {
+        for key in keys {
+            match self.cached_market(key) {
                 Some(market) => {
-                    found.insert(id.clone(), market);
+                    found.insert(key.clone(), market);
                 }
-                None => missing.push(id),
+                None => missing.push(key.clone()),
             }
         }
         if missing.is_empty() {
@@ -531,10 +789,9 @@ impl MarketDataService {
         for market in loaded.into_iter().flatten() {
             let market = Arc::new(market);
             if cacheable {
-                self.cache_for(&market)
-                    .insert(market.id.clone(), market.clone());
+                self.cache_for(&market).insert(market.key(), market.clone());
             }
-            found.insert(market.id.clone(), market);
+            found.insert(market.key(), market);
         }
         Ok(found)
     }
@@ -543,50 +800,86 @@ impl MarketDataService {
 /// Identifier of the pivot currency of triangulated rates.
 const USD: &str = "usd";
 
-/// Applies the conversion precedence to already loaded markets: the direct market, then
-/// its inverse, then a triangulation through USD (base to USD, then USD to quote or the
-/// inverse of quote to USD). Returns the rate with the ids of the markets it uses.
-fn select_conversion_rate(
-    base: &str,
-    quote: &str,
-    markets: &HashMap<MarketId, Arc<Market>>,
-) -> Option<(Price, Vec<MarketId>)> {
-    let priced = |id: String| markets.get(&id).and_then(|m| m.price().map(|px| (id, px)));
-
-    if let Some((id, px)) = priced(market_id(base, quote)) {
-        return Some((px, vec![id]));
-    }
-    if let Some((id, px)) = priced(market_id(quote, base)) {
-        return Some((Price::new(1. / px.price, px.ts), vec![id]));
-    }
-
-    let (base_usd_id, base_usd) = priced(market_id(base, USD)).or_else(|| {
-        priced(market_id(USD, base)).map(|(id, px)| (id, Price::new(1. / px.price, px.ts)))
-    })?;
-
-    if let Some((id, px)) = priced(market_id(USD, quote)) {
-        let rate = Price::new(base_usd.price * px.price, base_usd.ts.min(px.ts));
-        return Some((rate, vec![base_usd_id, id]));
-    }
-    let (id, px) = priced(market_id(quote, USD))?;
-    let rate = Price::new(base_usd.price / px.price, base_usd.ts.min(px.ts));
-    Some((rate, vec![base_usd_id, id]))
+/// One side of a conversion: an asset id and the provider that lists the asset.
+#[derive(Debug, Clone, Copy)]
+struct Side<'a> {
+    id: &'a str,
+    provider: Provider,
 }
 
-/// Id of the stored market that prices a crypto asset in [`CRYPTO_QUOTE_CURRENCY`].
-fn crypto_market_id(asset: &AssetRef) -> MarketId {
-    market_id(&asset.symbol().to_lowercase(), CRYPTO_QUOTE_CURRENCY)
+impl<'a> Side<'a> {
+    fn new(id: &'a str, provider: Provider) -> Self {
+        Self { id, provider }
+    }
+
+    /// The side as its markets are listed (staked variants trade as the base asset).
+    fn normalized(self) -> Self {
+        Self {
+            id: normalized_asset(self.id),
+            provider: self.provider,
+        }
+    }
+
+    /// Key of the market that prices this side in `quote`: it lives under this side's provider.
+    fn market(&self, quote: &Side<'_>) -> MarketKey {
+        MarketKey::new(self.provider, market_id(self.id, quote.id))
+    }
+}
+
+/// Applies the conversion precedence to already loaded markets: the direct market, then
+/// its inverse, then a triangulation through USD (base to USD, then USD to quote or the
+/// inverse of quote to USD). Returns the rate with the keys of the markets it uses.
+fn select_conversion_rate(
+    base: &Side<'_>,
+    quote: &Side<'_>,
+    markets: &HashMap<MarketKey, Arc<Market>>,
+) -> Option<(Price, Vec<MarketKey>)> {
+    let usd = Side::new(USD, Provider::YF);
+    let priced = |key: MarketKey| {
+        markets
+            .get(&key)
+            .and_then(|m| m.price().map(|px| (key, px)))
+    };
+
+    if let Some((key, px)) = priced(base.market(quote)) {
+        return Some((px, vec![key]));
+    }
+    if let Some((key, px)) = priced(quote.market(base)) {
+        return Some((Price::new(1. / px.price, px.ts), vec![key]));
+    }
+
+    let (base_usd_key, base_usd) = priced(base.market(&usd)).or_else(|| {
+        priced(usd.market(base)).map(|(key, px)| (key, Price::new(1. / px.price, px.ts)))
+    })?;
+
+    if let Some((key, px)) = priced(usd.market(quote)) {
+        let rate = Price::new(base_usd.price * px.price, base_usd.ts.min(px.ts));
+        return Some((rate, vec![base_usd_key, key]));
+    }
+    let (key, px) = priced(quote.market(&usd))?;
+    let rate = Price::new(base_usd.price / px.price, base_usd.ts.min(px.ts));
+    Some((rate, vec![base_usd_key, key]))
+}
+
+/// Key of the stored market that prices a crypto asset in [`CRYPTO_QUOTE_CURRENCY`].
+fn crypto_market_key(asset: &AssetRef) -> MarketKey {
+    MarketKey::kraken(market_id(
+        &asset.symbol().to_lowercase(),
+        CRYPTO_QUOTE_CURRENCY,
+    ))
+}
+
+/// Key under which the stored quote of a listed asset is cached.
+fn listed_quote_cache_key(symbol: &str) -> MarketKey {
+    MarketKey::yahoo(listed_quote_key(symbol))
 }
 
 /// Builds the quote of a Kraken crypto asset from its stored market, if there is one.
 ///
-/// Only a market priced by Kraken counts: a same-named market of another provider (such
-/// as the fiat `eur/usd`) never answers a `kraken:` reference.
-fn stored_crypto_quote(asset: &AssetRef, stored: &HashMap<MarketId, StoredQuote>) -> PriceQuote {
-    match stored
-        .get(&crypto_market_id(asset))
-        .filter(|market| market.provider == Provider::Kraken)
-    {
+/// Markets are keyed by provider, so a same-named market of another provider (such as
+/// the fiat `eur/usd`) never answers a `kraken:` reference.
+fn stored_crypto_quote(asset: &AssetRef, stored: &HashMap<MarketKey, StoredQuote>) -> PriceQuote {
+    match stored.get(&crypto_market_key(asset)) {
         Some(market) => PriceQuote::from_stored(asset.clone(), CRYPTO_QUOTE_LABEL, market),
         None => PriceQuote::failed(
             asset.clone(),
@@ -595,6 +888,36 @@ fn stored_crypto_quote(asset: &AssetRef, stored: &HashMap<MarketId, StoredQuote>
                 asset.symbol(),
                 CRYPTO_QUOTE_LABEL
             )),
+        ),
+    }
+}
+
+/// The quote of a Yahoo symbol with no stored market and no price from Yahoo.
+fn no_market_quote(asset: AssetRef) -> PriceQuote {
+    let failure = PriceFailure::unavailable(format!("no market is stored for {}", asset.symbol()));
+    PriceQuote::failed(asset, failure)
+}
+
+/// Builds the quote of an unstored Yahoo symbol from what Yahoo said about it.
+fn unstored_quote(asset: &AssetRef, cached: Option<UnstoredQuote>) -> PriceQuote {
+    match cached {
+        Some(quote) => PriceQuote {
+            asset: asset.clone(),
+            provider: Provider::YF,
+            currency: Some(quote.currency),
+            price: Some(quote.price),
+            observed_at: quote.observed_at,
+            // A cached quote keeps the time it was fetched at, so `fetchedAt` never
+            // claims more freshness than the value has.
+            fetched_at: Some(quote.fetched_at),
+            source: Some(QuoteSource::Provider),
+            status: QuoteStatus::Usable,
+            failure: None,
+            failed_at: None,
+        },
+        None => PriceQuote::failed(
+            asset.clone(),
+            PriceFailure::unavailable("Yahoo cannot price the symbol"),
         ),
     }
 }
@@ -627,11 +950,13 @@ mod tests {
 
     use super::*;
     use crate::{
-        app::domain::entity::{Crypto, Fiat},
-        config::PriceProvider,
+        app::domain::{
+            entity::{Crypto, Fiat},
+            market_quote::{QuoteSource, QuoteStatus},
+        },
         error::DcaError,
         ports::outbound::{
-            adapter::MockLivePriceProvider, repository::market_data::MarketPriceFailure,
+            adapter::MockListedQuoteProvider, repository::market_data::MarketPriceFailure,
         },
     };
 
@@ -670,15 +995,23 @@ mod tests {
                 q,
                 Some(Price::new(1., Timestamp::now())),
             );
-            repo.store_market(&market, PriceProvider::Kraken)
-                .await
-                .unwrap();
+            repo.store_market(&market).await.unwrap();
         }
         MarketDataService::with_last_price_capacity(repo, capacity)
     }
 
+    /// The key of the market `id` (`btc/eur`): fiat bases are Yahoo markets, others Kraken's.
+    fn key(id: &str) -> MarketKey {
+        let base = id.split('/').next().unwrap();
+        if ["eur", "usd", "gbp"].contains(&base) {
+            MarketKey::yahoo(id)
+        } else {
+            MarketKey::kraken(id)
+        }
+    }
+
     fn cached(service: &MarketDataService, id: &str) -> bool {
-        service.cached_market(&id.to_string()).is_some()
+        service.cached_market(&key(id)).is_some()
     }
 
     /// GIVEN a bounded cache of two entries and several FX markets,
@@ -699,7 +1032,7 @@ mod tests {
         )
         .await;
         let get = |id: &'static str| async {
-            service.get_market(&id.to_string()).await.unwrap().unwrap();
+            service.get_market(&key(id)).await.unwrap().unwrap();
             service.markets.run_pending_tasks();
         };
 
@@ -724,25 +1057,23 @@ mod tests {
     async fn set_price_replaces_the_cached_price_in_place(pool: PgPool) {
         let service = service_with(pool, 10, &[("usd", "eur"), ("btc", "eur")]).await;
         for id in ["usd/eur", "btc/eur"] {
-            service.get_market(&id.to_string()).await.unwrap();
+            service.get_market(&key(id)).await.unwrap();
         }
 
         let fresh = Price::new(42., Timestamp::now());
-        assert!(service.set_price(&"usd/eur".to_string(), fresh));
-        assert!(service.set_price(&"btc/eur".to_string(), fresh));
-        assert!(!service.set_price(&"unknown".to_string(), fresh));
+        assert!(service.set_price(&key("usd/eur"), fresh));
+        assert!(service.set_price(&key("btc/eur"), fresh));
+        assert!(!service.set_price(&key("unknown/eur"), fresh));
 
         assert!(
-            service.fx_markets.contains_key("usd/eur") && !service.markets.contains_key("usd/eur")
+            service.fx_markets.contains_key(&key("usd/eur"))
+                && !service.markets.contains_key(&key("usd/eur"))
         );
         assert!(
-            service.markets.contains_key("btc/eur") && !service.fx_markets.contains_key("btc/eur")
+            service.markets.contains_key(&key("btc/eur"))
+                && !service.fx_markets.contains_key(&key("btc/eur"))
         );
-        let market = service
-            .get_market(&"usd/eur".to_string())
-            .await
-            .unwrap()
-            .unwrap();
+        let market = service.get_market(&key("usd/eur")).await.unwrap().unwrap();
         assert_eq!(market.price().unwrap().price, 42.);
     }
 
@@ -752,21 +1083,15 @@ mod tests {
     async fn invalidation_clears_both_caches(pool: PgPool) {
         let service = service_with(pool, 10, &[("usd", "eur"), ("btc", "eur")]).await;
         for id in ["usd/eur", "btc/eur"] {
-            service.get_market(&id.to_string()).await.unwrap();
+            service.get_market(&key(id)).await.unwrap();
         }
 
-        service.invalidate_markets(&["btc/eur".to_string()]);
+        service.invalidate_markets(&[key("btc/eur")]);
         assert!(cached(&service, "usd/eur") && !cached(&service, "btc/eur"));
 
         service.invalidate_market_cache();
         assert!(!cached(&service, "usd/eur"));
-        assert!(
-            service
-                .get_market(&"usd/eur".to_string())
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(service.get_market(&key("usd/eur")).await.unwrap().is_some());
     }
 
     /// GIVEN a cached market and a synthetic conversion rate that depends on it,
@@ -775,7 +1100,7 @@ mod tests {
     #[sqlx::test(migrations = "../../migrations")]
     async fn invalidating_a_market_removes_it_and_dependent_conversion_rates(pool: PgPool) {
         let service = service_with(pool, 10, &[("uni", "eur")]).await;
-        let market_id = "uni/eur".to_string();
+        let market_id = key("uni/eur");
         let dependency = ("uni".to_string(), "eur".to_string());
         service.get_market(&market_id).await.unwrap();
         service
@@ -811,8 +1136,8 @@ mod tests {
         assert!(service.get_conversion_rate(query).await.unwrap().is_some());
         assert!(service.pricers.read().contains_key(&pair));
 
-        service.get_market(&"gbp/usd".to_string()).await.unwrap();
-        service.set_price(&"gbp/usd".to_string(), Price::new(2., Timestamp::now()));
+        service.get_market(&key("gbp/usd")).await.unwrap();
+        service.set_price(&key("gbp/usd"), Price::new(2., Timestamp::now()));
 
         assert!(!service.pricers.read().contains_key(&pair));
     }
@@ -840,12 +1165,7 @@ mod tests {
                 Timestamp::from_second(1_700_000_000).unwrap(),
             )),
         );
-        let provider = if market.is_fiat() {
-            PriceProvider::Yahoo
-        } else {
-            PriceProvider::Kraken
-        };
-        repo.store_market(&market, provider).await.unwrap();
+        repo.store_market(&market).await.unwrap();
     }
 
     fn kraken(symbol: &str) -> AssetRef {
@@ -860,7 +1180,7 @@ mod tests {
         let (service, _) = quote_service(pool.clone()).await;
         pool.close().await;
 
-        let result = service.get_market(&"btc/usd".to_string()).await;
+        let result = service.get_market(&key("btc/usd")).await;
 
         assert!(
             matches!(result, Err(DcaError::DatabaseError(_))),
@@ -892,10 +1212,10 @@ mod tests {
         assert_eq!(fresh[1].status, QuoteStatus::Unavailable);
         assert_eq!(fresh[1].price, None);
 
-        let id = "btc/usd".to_string();
+        let id = key("btc/usd");
         let failure = PriceFailure::provider_error("Kraken answered HTTP 503");
         repo.record_price_failures(&[MarketPriceFailure {
-            market_id: &id,
+            market: &id,
             failure: &failure,
         }])
         .await
@@ -912,30 +1232,71 @@ mod tests {
         assert!(stale[0].failed_at.is_some());
     }
 
-    /// GIVEN a Yahoo live provider that answers one symbol and fails another, and a
+    /// Stores a Yahoo listed asset with its market, optionally priced, and returns the symbol.
+    async fn store_listed(
+        pool: &PgPool,
+        repo: &MarketDataRepository,
+        symbol: &str,
+        currency: &str,
+        price: Option<f64>,
+    ) {
+        use crate::{
+            app::domain::{
+                asset::ResolvedAsset,
+                listed::{ListedQuote, ListedSeed},
+                portfolio::AssetClass,
+            },
+            ports::outbound::repository::{
+                asset::AssetDirectory, market_data::ListedMarketStore, postgres::SqlxAssetDirectory,
+            },
+        };
+        let asset = ResolvedAsset {
+            provider: Provider::YF,
+            symbol: symbol.to_uppercase(),
+            name: symbol.to_string(),
+            currency: currency.to_string(),
+            asset_class: AssetClass::Equity,
+        };
+        SqlxAssetDirectory::new(pool.clone())
+            .upsert_resolved(std::slice::from_ref(&asset))
+            .await
+            .unwrap();
+        repo.store_listed_markets(&[ListedSeed {
+            asset: AssetRef::new(Provider::YF, symbol),
+            first_price: price.map(|price| ListedQuote {
+                price,
+                currency: currency.to_string(),
+                observed_at: Some(Timestamp::from_second(1_700_000_000).unwrap()),
+            }),
+        }])
+        .await
+        .unwrap();
+    }
+
+    /// GIVEN a stored priced Yahoo listed asset, one never priced, one unknown, and a
     /// Kraken asset,
-    /// WHEN prices of all three are requested,
-    /// THEN Yahoo symbols are quoted live in their own currency, the failure is reported
-    /// on its quote only, and the Kraken asset never reaches Yahoo.
+    /// WHEN prices of all are requested,
+    /// THEN the listed price is read from storage in its stored currency, the unpriced
+    /// market is pending, the unknown symbol is unavailable (it alone is asked of Yahoo), and
+    /// each answer keeps its own provider.
     #[sqlx::test(migrations = "../../migrations")]
-    async fn yahoo_prices_are_live_and_never_substituted(pool: PgPool) {
-        let (service, _) = quote_service(pool).await;
-        let mut live = MockLivePriceProvider::new();
-        live.expect_current_price()
-            .times(2)
-            .returning(|symbol| match symbol {
-                "VWCE.DE" => Ok(LivePrice {
-                    price: 131.2,
-                    currency: "EUR".into(),
-                    observed_at: None,
-                }),
-                _ => Err(PriceFailure::malformed("bad chart")),
-            });
-        let service = service.with_live_prices(Arc::new(live));
+    async fn yahoo_prices_are_read_from_storage_and_never_substituted(pool: PgPool) {
+        let (service, repo) = quote_service(pool.clone()).await;
+        // Yahoo cannot price the unknown symbol; it is the only symbol asked of Yahoo.
+        let mut yahoo = MockListedQuoteProvider::new();
+        yahoo
+            .expect_quote()
+            .withf(|symbol, _| symbol == "NOPE")
+            .times(1)
+            .returning(|_, _| Err(PriceFailure::unavailable("Yahoo does not list the symbol")));
+        let service = service.with_listed_quotes(Arc::new(yahoo));
+        store_listed(&pool, &repo, "vwce.de", "EUR", Some(131.2)).await;
+        store_listed(&pool, &repo, "fresh", "USD", None).await;
         let refs = [
             AssetRef::new(Provider::YF, "vwce.de"),
             kraken("btc"),
-            AssetRef::new(Provider::YF, "broken"),
+            AssetRef::new(Provider::YF, "fresh"),
+            AssetRef::new(Provider::YF, "nope"),
         ];
 
         let quotes = service.current_prices(&refs).await.unwrap();
@@ -949,8 +1310,13 @@ mod tests {
             (Some(131.2), Some("EUR"))
         );
         assert_eq!(quotes[0].provider, Provider::YF);
+        assert_eq!(
+            quotes[0].observed_at.map(|t| t.as_second()),
+            Some(1_700_000_000)
+        );
         assert_eq!(quotes[1].status, QuoteStatus::Unavailable);
-        assert_eq!(quotes[2].status, QuoteStatus::Malformed);
+        assert_eq!(quotes[2].status, QuoteStatus::Pending);
+        assert_eq!(quotes[3].status, QuoteStatus::Unavailable);
     }
 
     /// GIVEN stored EUR/USD and GBP/USD prices, with a refresh failure on GBP/USD,
@@ -971,10 +1337,10 @@ mod tests {
         assert_eq!(rate.provider, Some(Provider::YF));
         assert_eq!(rate.source, Some(QuoteSource::Provider));
 
-        let id = "gbp/usd".to_string();
+        let id = key("gbp/usd");
         let failure = PriceFailure::provider_error("HTTP 503");
         repo.record_price_failures(&[MarketPriceFailure {
-            market_id: &id,
+            market: &id,
             failure: &failure,
         }])
         .await
@@ -986,40 +1352,42 @@ mod tests {
         assert_eq!(stale.failure, Some(failure));
     }
 
-    /// GIVEN a Yahoo symbol quoted once, and a symbol whose quote failed,
-    /// WHEN each is requested twice in a row,
-    /// THEN the successful quote is served from the short-lived cache (one provider call)
-    /// while the failure is not cached (two provider calls).
+    /// GIVEN a listed asset whose quote is cached,
+    /// WHEN the price worker records a new price and then a failure in place,
+    /// THEN the cached quote shows them without a database read or an invalidation, and an
+    /// entry that was never cached stays absent.
     #[sqlx::test(migrations = "../../migrations")]
-    async fn live_quotes_are_cached_briefly_but_failures_are_not(pool: PgPool) {
-        let (service, _) = quote_service(pool).await;
-        let mut live = MockLivePriceProvider::new();
-        live.expect_current_price()
-            .withf(|symbol| symbol == "OK")
-            .times(1)
-            .returning(|_| {
-                Ok(LivePrice {
-                    price: 2.0,
-                    currency: "USD".into(),
-                    observed_at: None,
-                })
-            });
-        live.expect_current_price()
-            .withf(|symbol| symbol == "BAD")
-            .times(2)
-            .returning(|_| Err(PriceFailure::provider_error("down")));
-        let service = service.with_live_prices(Arc::new(live));
-        let refs = [
-            AssetRef::new(Provider::YF, "ok"),
-            AssetRef::new(Provider::YF, "bad"),
-        ];
+    async fn listed_quotes_are_updated_in_place(pool: PgPool) {
+        let (service, repo) = quote_service(pool.clone()).await;
+        store_listed(&pool, &repo, "aapl", "USD", Some(100.0)).await;
+        let refs = [AssetRef::new(Provider::YF, "aapl")];
+        service.current_prices(&refs).await.unwrap();
+        let key = listed_quote_cache_key("AAPL");
+        assert!(service.quote_cache.contains_key(&key));
+        let (observed, fetched) = (
+            Timestamp::from_second(1_800_000_000).unwrap(),
+            Timestamp::from_second(1_800_000_100).unwrap(),
+        );
 
-        let first = service.current_prices(&refs).await.unwrap();
-        let second = service.current_prices(&refs).await.unwrap();
+        service.update_listed_price("AAPL", 101.5, observed, fetched);
+        service.update_listed_price("MISSING", 1.0, observed, fetched);
+        let fresh = service.current_prices(&refs).await.unwrap();
+        assert_eq!(fresh[0].price, Some(101.5));
+        assert_eq!(fresh[0].observed_at, Some(observed));
+        assert_eq!(fresh[0].fetched_at, Some(fetched));
+        assert_eq!(fresh[0].source, Some(QuoteSource::Provider));
 
-        assert_eq!(first[0].price, Some(2.0));
-        assert_eq!(second[0].price, Some(2.0));
-        assert_eq!(second[1].status, QuoteStatus::ProviderError);
+        let failure = PriceFailure::provider_error("down");
+        service.update_listed_failure("AAPL", failure.clone(), fetched);
+        let stale = service.current_prices(&refs).await.unwrap();
+        assert_eq!(stale[0].price, Some(101.5));
+        assert_eq!(stale[0].source, Some(QuoteSource::LastKnown));
+        assert_eq!(stale[0].failure, Some(failure));
+        assert!(
+            !service
+                .quote_cache
+                .contains_key(&listed_quote_cache_key("MISSING"))
+        );
     }
 
     /// GIVEN a stored fiat market `eur/usd` priced by Yahoo,
@@ -1034,26 +1402,6 @@ mod tests {
 
         assert_eq!(quotes[0].status, QuoteStatus::Unavailable);
         assert_eq!(quotes[0].price, None);
-    }
-
-    /// GIVEN a Yahoo symbol the provider does not price,
-    /// WHEN it is requested twice,
-    /// THEN the provider is asked once and the second answer is the remembered "unavailable".
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn unavailable_live_quotes_are_remembered_briefly(pool: PgPool) {
-        let (service, _) = quote_service(pool).await;
-        let mut live = MockLivePriceProvider::new();
-        live.expect_current_price()
-            .times(1)
-            .returning(|_| Err(PriceFailure::unavailable("no such symbol")));
-        let service = service.with_live_prices(Arc::new(live));
-        let refs = [AssetRef::new(Provider::YF, "nope")];
-
-        let first = service.current_prices(&refs).await.unwrap();
-        let second = service.current_prices(&refs).await.unwrap();
-
-        assert_eq!(first[0].status, QuoteStatus::Unavailable);
-        assert_eq!(second[0].status, QuoteStatus::Unavailable);
     }
 
     /// GIVEN a catalog that cannot be read,
@@ -1078,7 +1426,7 @@ mod tests {
     #[sqlx::test(migrations = "../../migrations")]
     async fn quotes_read_before_an_invalidation_are_not_cached(pool: PgPool) {
         let (service, _) = quote_service(pool).await;
-        let id = "btc/usd".to_string();
+        let id = key("btc/usd");
         let stale = Some(StoredQuote {
             base: "btc".into(),
             quote: "usd".into(),
@@ -1091,8 +1439,8 @@ mod tests {
         });
 
         for invalidate in [
-            (|s: &MarketDataService, id: &MarketId| s.invalidate_quotes(std::slice::from_ref(id)))
-                as fn(&MarketDataService, &MarketId),
+            (|s: &MarketDataService, id: &MarketKey| s.invalidate_quotes(std::slice::from_ref(id)))
+                as fn(&MarketDataService, &MarketKey),
             |s, _| s.invalidate_market_cache(),
         ] {
             let epoch = service.quote_epoch.load(Ordering::Acquire);
@@ -1104,5 +1452,300 @@ mod tests {
         let fresh_epoch = service.quote_epoch.load(Ordering::Acquire);
         service.cache_loaded_quote(fresh_epoch, &id, &stale);
         assert!(service.quote_cache.get(&id).is_some());
+    }
+
+    /// GIVEN stored markets and a service that has not read any of them,
+    /// WHEN the cache is warmed up,
+    /// THEN every catalog market is cached with one load, FX markets in the pinned cache, and a
+    /// lookup is served from memory even after the rows are gone from the database.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn warm_up_caches_every_market_with_one_load(pool: PgPool) {
+        let service = service_with(pool.clone(), 10, &[("usd", "eur"), ("btc", "eur")]).await;
+        assert!(!cached(&service, "btc/eur"));
+
+        assert_eq!(service.warm_up().await.unwrap(), 2);
+        sqlx::query("DELETE FROM market_price")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert!(cached(&service, "usd/eur") && cached(&service, "btc/eur"));
+        assert!(service.fx_markets.contains_key(&key("usd/eur")));
+        assert!(service.get_market(&key("btc/eur")).await.unwrap().is_some());
+    }
+
+    /// GIVEN a market that is not cached,
+    /// WHEN it is looked up and then its database row changes,
+    /// THEN the first lookup reads the database and caches the market (a miss populates), and
+    /// the second is served from memory without reading it again.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_miss_populates_the_cache_and_the_next_lookup_reads_no_database(pool: PgPool) {
+        let service = service_with(pool.clone(), 10, &[("btc", "eur")]).await;
+        assert!(!cached(&service, "btc/eur"));
+
+        let first = service.get_market(&key("btc/eur")).await.unwrap().unwrap();
+        sqlx::query("UPDATE market_price SET price = 777")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let second = service.get_market(&key("btc/eur")).await.unwrap().unwrap();
+
+        assert!(cached(&service, "btc/eur"));
+        assert_eq!(first.price().unwrap().price, 1.0);
+        assert_eq!(second.price().unwrap().price, 1.0);
+    }
+
+    /// GIVEN a cached market,
+    /// WHEN the price worker replaces its price in place and the database row then changes,
+    /// THEN readers see the worker's price from memory: the write went through the cache and no
+    /// later read of the database happened.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn worker_updates_are_served_from_the_cache_without_a_database_read(pool: PgPool) {
+        let service = service_with(pool.clone(), 10, &[("btc", "eur")]).await;
+        service.get_market(&key("btc/eur")).await.unwrap();
+
+        assert!(service.set_price(&key("btc/eur"), Price::new(42., Timestamp::now())));
+        sqlx::query("UPDATE market_price SET price = 777")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let market = service.get_market(&key("btc/eur")).await.unwrap().unwrap();
+        assert_eq!(market.price().unwrap().price, 42.);
+    }
+
+    /// GIVEN a Kraken market and a Yahoo market with the same id,
+    /// WHEN each is looked up and the Yahoo one is invalidated,
+    /// THEN each key reaches its own market, and invalidating one never evicts the other.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn markets_with_the_same_id_of_two_providers_are_cached_apart(pool: PgPool) {
+        let repo = Arc::new(MarketDataRepository::new(pool.clone()));
+        for asset in [crypto("eth"), fiat("usd"), fiat("eur")] {
+            repo.store_asset(&asset).await.unwrap();
+        }
+        let kraken_eth = Market::new(
+            "eth/usd".into(),
+            crypto("eth"),
+            fiat("usd"),
+            Some(Price::new(3000., Timestamp::now())),
+        );
+        repo.store_market(&kraken_eth).await.unwrap();
+        // A Yahoo market whose id equals the Kraken one: a Yahoo "ETH" listing quoted in USD.
+        store_listed(&pool, &repo, "eth", "USD", Some(30.0)).await;
+        let service = MarketDataService::new(repo);
+
+        let kraken = service
+            .get_market(&MarketKey::kraken("eth/usd"))
+            .await
+            .unwrap();
+        service.invalidate_markets(&[MarketKey::yahoo("eth/usd")]);
+
+        assert_eq!(kraken.unwrap().price().unwrap().price, 3000.);
+        assert!(service.markets.contains_key(&MarketKey::kraken("eth/usd")));
+        // The catalog readers never return the Yahoo listing under that id.
+        assert!(
+            service
+                .get_market(&MarketKey::yahoo("eth/usd"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    fn yahoo_quote(price: f64, currency: &str) -> crate::app::domain::listed::ListedQuote {
+        crate::app::domain::listed::ListedQuote {
+            price,
+            currency: currency.to_string(),
+            observed_at: Some(Timestamp::from_second(1_700_000_000).unwrap()),
+        }
+    }
+
+    fn yahoo_ref(symbol: &str) -> AssetRef {
+        AssetRef::new(Provider::YF, symbol)
+    }
+
+    /// The number of stored asset and market rows.
+    async fn stored_rows(pool: &PgPool) -> (i64, i64) {
+        let assets = sqlx::query_scalar("SELECT COUNT(*) FROM assets_data")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let markets = sqlx::query_scalar("SELECT COUNT(*) FROM market_price")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        (assets, markets)
+    }
+
+    /// GIVEN a Yahoo symbol with no stored market that Yahoo prices in pence,
+    /// WHEN its price is requested twice,
+    /// THEN Yahoo is asked once, the quote is normalized to pounds, nothing is stored, and the
+    /// second quote comes from the short-lived cache with its original fetch time.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn an_unstored_symbol_is_asked_of_yahoo_once_and_kept_in_memory(pool: PgPool) {
+        let (service, _) = quote_service(pool.clone()).await;
+        let mut yahoo = MockListedQuoteProvider::new();
+        yahoo
+            .expect_quote()
+            .withf(|symbol, wait| symbol == "NEW.L" && *wait == UNSTORED_QUOTE_MAX_WAIT)
+            .times(1)
+            .returning(|_, _| Ok(yahoo_quote(250.0, "GBp")));
+        let service = service.with_listed_quotes(Arc::new(yahoo));
+        let before = stored_rows(&pool).await;
+
+        let first = service.current_prices(&[yahoo_ref("new.l")]).await.unwrap();
+        let second = service.current_prices(&[yahoo_ref("new.l")]).await.unwrap();
+
+        assert_eq!(
+            (
+                first[0].price,
+                first[0].currency.as_deref(),
+                first[0].status
+            ),
+            (Some(2.5), Some("GBP"), QuoteStatus::Usable)
+        );
+        assert_eq!(first, second);
+        assert_eq!(stored_rows(&pool).await, before);
+        service.unstored_quotes.run_pending_tasks();
+        assert_eq!(service.unstored_quotes.entry_count(), 1);
+    }
+
+    /// GIVEN Yahoo cannot price an unstored symbol,
+    /// WHEN it is requested twice,
+    /// THEN both answers are `unavailable` and Yahoo is asked once: the absence of a price is
+    /// kept as a `None` entry in the same cache.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_symbol_yahoo_cannot_price_is_cached_as_absent(pool: PgPool) {
+        let (service, _) = quote_service(pool).await;
+        let mut yahoo = MockListedQuoteProvider::new();
+        yahoo
+            .expect_quote()
+            .times(1)
+            .returning(|_, _| Err(PriceFailure::unavailable("Yahoo does not list the symbol")));
+        let service = service.with_listed_quotes(Arc::new(yahoo));
+
+        for _ in 0..2 {
+            let quotes = service.current_prices(&[yahoo_ref("nope")]).await.unwrap();
+            assert_eq!(quotes[0].status, QuoteStatus::Unavailable);
+        }
+
+        assert_eq!(service.unstored_quotes.get(&yahoo_ref("nope")), Some(None));
+    }
+
+    /// GIVEN our own Yahoo limiter is saturated, then Yahoo is down, then it answers,
+    /// WHEN an unstored symbol is requested each time,
+    /// THEN the first is `busy` (retry shortly, never a provider outage), the second a
+    /// provider error, the third a price, and only the price is remembered.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn busy_and_outage_answers_are_distinct_and_never_remembered(pool: PgPool) {
+        let (service, _) = quote_service(pool).await;
+        let mut yahoo = MockListedQuoteProvider::new();
+        let mut answers = vec![
+            Err(PriceFailure::busy("Yahoo rate limit reached; retry later")),
+            Err(PriceFailure::provider_error("Yahoo answered HTTP 503")),
+            Ok(yahoo_quote(10.0, "USD")),
+        ]
+        .into_iter();
+        yahoo
+            .expect_quote()
+            .times(3)
+            .returning(move |_, _| answers.next().unwrap());
+        let service = service.with_listed_quotes(Arc::new(yahoo));
+        let asset = [yahoo_ref("flaky")];
+
+        let busy = service.current_prices(&asset).await.unwrap();
+        assert_eq!(busy[0].status, QuoteStatus::Busy);
+        assert_eq!(
+            busy[0].failure.as_ref().map(|f| f.kind),
+            Some(FailureKind::Busy)
+        );
+        service.unstored_quotes.run_pending_tasks();
+        assert_eq!(service.unstored_quotes.entry_count(), 0);
+
+        let outage = service.current_prices(&asset).await.unwrap();
+        assert_eq!(outage[0].status, QuoteStatus::ProviderError);
+        assert_eq!(service.unstored_quotes.entry_count(), 0);
+
+        let priced = service.current_prices(&asset).await.unwrap();
+        assert_eq!(priced[0].status, QuoteStatus::Usable);
+    }
+
+    /// GIVEN stored Yahoo assets (priced, never priced, and one stored without a market because
+    /// it has no currency) and a Yahoo that fails the test on any request,
+    /// WHEN their prices are requested,
+    /// THEN none of them reaches Yahoo: the unpriced market is pending and the asset without a
+    /// market is unavailable.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_stored_asset_never_makes_a_yahoo_request(pool: PgPool) {
+        use crate::{
+            app::domain::{asset::ResolvedAsset, portfolio::AssetClass},
+            ports::outbound::repository::{asset::AssetDirectory, postgres::SqlxAssetDirectory},
+        };
+        let (service, repo) = quote_service(pool.clone()).await;
+        let mut yahoo = MockListedQuoteProvider::new();
+        yahoo.expect_quote().never();
+        let service = service.with_listed_quotes(Arc::new(yahoo));
+        store_listed(&pool, &repo, "priced", "EUR", Some(5.0)).await;
+        store_listed(&pool, &repo, "unpriced", "EUR", None).await;
+        SqlxAssetDirectory::new(pool.clone())
+            .upsert_resolved(&[ResolvedAsset {
+                provider: Provider::YF,
+                symbol: "NOCCY".into(),
+                name: "No currency".into(),
+                currency: String::new(),
+                asset_class: AssetClass::Equity,
+            }])
+            .await
+            .unwrap();
+
+        let quotes = service
+            .current_prices(&[
+                yahoo_ref("priced"),
+                yahoo_ref("unpriced"),
+                yahoo_ref("noccy"),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            quotes.iter().map(|q| q.status).collect::<Vec<_>>(),
+            [
+                QuoteStatus::Usable,
+                QuoteStatus::Pending,
+                QuoteStatus::Unavailable
+            ]
+        );
+    }
+
+    /// GIVEN an unstored symbol and a Yahoo that fails the test on any request,
+    /// WHEN the stored-only read (used by imports) asks for it,
+    /// THEN it is unavailable and Yahoo is not contacted.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn stored_prices_never_ask_yahoo(pool: PgPool) {
+        let (service, _) = quote_service(pool).await;
+        let mut yahoo = MockListedQuoteProvider::new();
+        yahoo.expect_quote().never();
+        let service = service.with_listed_quotes(Arc::new(yahoo));
+
+        let quotes = service.stored_prices(&[yahoo_ref("new")]).await.unwrap();
+
+        assert_eq!(quotes[0].status, QuoteStatus::Unavailable);
+    }
+
+    /// GIVEN more unstored symbols than the cache holds,
+    /// WHEN they are all quoted,
+    /// THEN the cache stays within its capacity (the oldest entries are evicted).
+    #[test]
+    fn the_unstored_quote_cache_is_bounded() {
+        let cache: Cache<AssetRef, Option<UnstoredQuote>> =
+            Cache::builder().max_capacity(3).build();
+        for i in 0..10 {
+            cache.insert(yahoo_ref(&format!("s{i}")), None);
+        }
+        cache.run_pending_tasks();
+
+        assert!(cache.entry_count() <= 3);
+        assert_eq!(UNSTORED_QUOTE_CAPACITY, 10_000);
+        assert_eq!(UNSTORED_QUOTE_TTL, Duration::from_secs(60));
     }
 }

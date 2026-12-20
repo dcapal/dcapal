@@ -1012,7 +1012,7 @@
         "spec": {
           "id": 11,
           "title": "Yahoo local limiter pressure",
-          "description": "p95 wait per backend instance from the limiter-wait summary. The 10 requests/s figure is the app-local configured ceiling, not Yahoo’s published quota.",
+          "description": "p95 wait per backend instance from the limiter-wait summary. The 30 requests/s figure is the app-local configured ceiling, not Yahoo’s published quota.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1638,7 +1638,7 @@
         "spec": {
           "id": 17,
           "title": "Yahoo call rate vs app limit · per instance",
-          "description": "Yahoo calls actually sent upstream per backend instance, reconstructed from non-limiter-rejected provider outcomes plus upstream HTTP 429s. Red threshold is the application-configured local limiter ceiling (10 req/s per instance), not Yahoo’s external quota. No data means no samples or an old backend without the required counters.",
+          "description": "Yahoo calls actually sent upstream per backend instance, reconstructed from non-limiter-rejected provider outcomes plus upstream HTTP 429s. Red threshold is the application-configured local limiter ceiling (30 req/s per instance), not Yahoo’s external quota. No data means no samples or an old backend without the required counters.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1701,7 +1701,7 @@
                         "color": "green"
                       },
                       {
-                        "value": 10,
+                        "value": 30,
                         "color": "red"
                       }
                     ]

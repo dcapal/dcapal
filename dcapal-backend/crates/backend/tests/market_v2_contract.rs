@@ -13,10 +13,9 @@ mod common;
 use common::{FakeProvider, ProviderUrls, Reply, bearer_token, serve};
 use dcapal_backend::{
     app::domain::{
-        entity::{Asset, Crypto, Fiat, Market, Price},
+        entity::{Asset, Crypto, Fiat, Market, MarketKey, Price},
         market_quote::PriceFailure,
     },
-    config::PriceProvider,
     ports::outbound::repository::market_data::{MarketDataRepository, MarketPriceFailure},
 };
 
@@ -48,14 +47,8 @@ fn fiat(id: &str) -> Asset {
     Asset::Fiat(Fiat::new(id.into(), id.to_uppercase()))
 }
 
-/// Stores `base`/`quote` with a fresh price, priced by `provider`.
-async fn store_priced(
-    repo: &MarketDataRepository,
-    base: &Asset,
-    quote: &Asset,
-    price: f64,
-    provider: PriceProvider,
-) {
+/// Stores `base`/`quote` with a fresh price.
+async fn store_priced(repo: &MarketDataRepository, base: &Asset, quote: &Asset, price: f64) {
     for asset in [base, quote] {
         repo.store_asset(asset).await.unwrap();
     }
@@ -65,11 +58,7 @@ async fn store_priced(
         quote.clone(),
         Some(Price::new(price, Timestamp::now())),
     );
-    repo.store_market(&market, provider).await.unwrap();
-}
-
-fn chart_meta(meta: &str) -> String {
-    format!(r#"{{"chart":{{"result":[{{"meta":{meta}}}],"error":null}}}}"#)
+    repo.store_market(&market).await.unwrap();
 }
 
 /// A Yahoo fake answering searches with the given quotes and chart queries with `chart`.
@@ -166,7 +155,6 @@ async fn kraken_search_reads_the_catalog_and_never_asks_yahoo(pool: PgPool) {
         &Asset::Crypto(Crypto::new_with_id("btc".into())),
         &usd,
         44_000.0,
-        PriceProvider::Kraken,
     )
     .await;
     repo.store_asset(&Asset::Crypto(Crypto::new_with_id("btt".into())))
@@ -215,11 +203,15 @@ async fn search_rejects_unsupported_providers_and_blank_queries(pool: PgPool) {
     }
 }
 
-/// GIVEN a stored BTC/USD price, a Yahoo fake that quotes one ETF and fails another, and an
-/// unknown Kraken asset,
+/// GIVEN a stored BTC/USD price, stored Yahoo markets (one priced ETF quoted in pence, one
+/// unpriced, one whose refresh failed), an unknown Kraken asset, an unstored Yahoo symbol that
+/// Yahoo cannot price, and a Yahoo fake that fails the test on any request but the one for that
+/// symbol,
 /// WHEN their prices are requested together,
-/// THEN each entry reports its own provider, currency, status and failure in request order,
-/// nothing is converted, and the answer must be revalidated because some prices are missing.
+/// THEN each entry reports its own provider, currency, status and failure in request order
+/// from storage, a pence price is served in pounds, nothing is converted, Yahoo is asked once
+/// for the unstored symbol only (never for a stored asset), and the answer must be revalidated
+/// because some prices are missing.
 #[sqlx::test(migrations = "../../migrations")]
 async fn prices_report_each_asset_with_its_own_provenance(pool: PgPool) {
     let repo = MarketDataRepository::new(pool.clone());
@@ -228,18 +220,25 @@ async fn prices_report_each_asset_with_its_own_provenance(pool: PgPool) {
         &Asset::Crypto(Crypto::new_with_id("btc".into())),
         &fiat("usd"),
         44_000.25,
-        PriceProvider::Kraken,
     )
     .await;
+    common::store_listed(&pool, "vwce.de", "EUR", Some((131.2, 1_700_000_000))).await;
+    common::store_listed(&pool, "vod.l", "GBp", Some((71.5, 1_700_000_000))).await;
+    common::store_listed(&pool, "fresh", "USD", None).await;
+    common::store_listed(&pool, "broken", "USD", None).await;
+    let failure = PriceFailure::provider_error("Yahoo answered HTTP 503");
+    let broken = MarketKey::yahoo("broken/usd");
+    repo.record_price_failures(&[MarketPriceFailure {
+        market: &broken,
+        failure: &failure,
+    }])
+    .await
+    .unwrap();
     let fake = yahoo(Reply::ok(r#"{"quotes":[]}"#), |target| {
-        if target.contains("/VWCE.DE") {
-            Reply::ok(chart_meta(
-                r#"{"currency":"EUR","regularMarketPrice":131.2,"regularMarketTime":1700000000}"#,
-            ))
-        } else if target.contains("/BROKEN") {
-            Reply::status(503, "down")
+        if target.contains("/chart/JUNK?") {
+            Reply::status(404, "{}")
         } else {
-            Reply::ok("<html>")
+            Reply::status(500, "no Yahoo request is expected")
         }
     })
     .await;
@@ -247,7 +246,7 @@ async fn prices_report_each_asset_with_its_own_provenance(pool: PgPool) {
 
     let answer = get(
         addr,
-        "/markets/v2/prices?asset=kraken:btc&asset=yf:vwce.de&asset=yf:broken&asset=kraken:doge&asset=yf:junk",
+        "/markets/v2/prices?asset=kraken:btc&asset=yf:vwce.de&asset=yf:broken&asset=kraken:doge&asset=yf:junk&asset=yf:fresh&asset=yf:vod.l",
     )
     .await;
 
@@ -284,8 +283,122 @@ async fn prices_report_each_asset_with_its_own_provenance(pool: PgPool) {
     assert_eq!(prices[2]["price"], Value::Null);
     assert_eq!(prices[2]["error"]["kind"], "providerError");
     assert_eq!(prices[3]["status"], "unavailable");
-    assert_eq!(prices[4]["status"], "malformed");
+    assert_eq!(prices[4]["status"], "unavailable");
+    assert_eq!(prices[5]["status"], "pending");
+    assert_eq!(prices[6]["price"], "0.715");
+    assert_eq!(prices[6]["currency"], "GBP");
     assert_eq!(answer.cache_control.as_deref(), Some("no-cache"));
+    // Only the symbol nobody stored is asked of Yahoo, and nothing is stored for it.
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(requests[0].contains("/chart/JUNK?"), "{requests:?}");
+    let junk: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assets_data WHERE symbol = 'JUNK'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(junk, 0);
+}
+
+/// A Yahoo chart reply for `currency` and `price`.
+fn chart(currency: &str, price: f64) -> Reply {
+    Reply::ok(format!(
+        r#"{{"chart":{{"result":[{{"meta":{{"currency":"{currency}","regularMarketPrice":{price},"regularMarketTime":1700000000,"longName":"Listed","instrumentType":"EQUITY"}}}}],"error":null}}}}"#
+    ))
+}
+
+/// The number of `assets_data` and `market_price` rows.
+async fn stored_rows(pool: &PgPool) -> (i64, i64) {
+    let assets = sqlx::query_scalar("SELECT COUNT(*) FROM assets_data")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let markets = sqlx::query_scalar("SELECT COUNT(*) FROM market_price")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    (assets, markets)
+}
+
+/// GIVEN a Yahoo symbol that no Portfolio holds (a search result) and that Yahoo prices in
+/// pence,
+/// WHEN its price is requested twice,
+/// THEN Yahoo is asked once, the price is served normalized to pounds with Yahoo's
+/// observation time, nothing is stored for the symbol, and the second answer comes from the
+/// short-lived in-memory cache without another Yahoo request.
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_unstored_symbol_is_quoted_once_by_yahoo_and_never_stored(pool: PgPool) {
+    let fake = yahoo(Reply::ok(r#"{"quotes":[]}"#), |target| {
+        if target.contains("/chart/NEW.L?") {
+            chart("GBp", 250.0)
+        } else {
+            Reply::status(500, "unexpected request")
+        }
+    })
+    .await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let before = stored_rows(&pool).await;
+
+    let first = get(addr, "/markets/v2/prices?asset=yf:new.l").await;
+    let second = get(addr, "/markets/v2/prices?asset=yf:new.l").await;
+
+    for answer in [&first, &second] {
+        let price = &answer.body["prices"][0];
+        assert_eq!(
+            (
+                price["price"].as_str(),
+                price["currency"].as_str(),
+                price["status"].as_str(),
+                price["observedAt"].as_str()
+            ),
+            (
+                Some("2.5"),
+                Some("GBP"),
+                Some("usable"),
+                Some("2023-11-14T22:13:20Z")
+            )
+        );
+    }
+    assert_eq!(fake.requests().len(), 1, "{:?}", fake.requests());
+    assert_eq!(stored_rows(&pool).await, before);
+}
+
+/// GIVEN a Yahoo symbol that nobody stored and that Yahoo cannot price,
+/// WHEN its price is requested twice,
+/// THEN it is `unavailable` both times, Yahoo is asked once (the absence of a price is
+/// cached like a price), and nothing is stored.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_symbol_yahoo_cannot_price_is_asked_once(pool: PgPool) {
+    let fake = yahoo(Reply::ok(r#"{"quotes":[]}"#), |_| Reply::status(404, "{}")).await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let before = stored_rows(&pool).await;
+
+    for _ in 0..2 {
+        let answer = get(addr, "/markets/v2/prices?asset=yf:nope").await;
+        assert_eq!(answer.body["prices"][0]["status"], "unavailable");
+    }
+
+    assert_eq!(fake.requests().len(), 1, "{:?}", fake.requests());
+    assert_eq!(stored_rows(&pool).await, before);
+}
+
+/// GIVEN a Yahoo outage (HTTP 503) for an unstored symbol,
+/// WHEN its price is requested twice,
+/// THEN it is a `providerError` both times and Yahoo is asked again: only a price or "Yahoo
+/// cannot price this" is remembered.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_provider_outage_for_an_unstored_symbol_is_not_remembered(pool: PgPool) {
+    let fake = yahoo(Reply::ok(r#"{"quotes":[]}"#), |_| {
+        Reply::status(503, "down")
+    })
+    .await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+
+    for _ in 0..2 {
+        let answer = get(addr, "/markets/v2/prices?asset=yf:flaky").await;
+        assert_eq!(answer.body["prices"][0]["status"], "providerError");
+    }
+
+    assert_eq!(fake.requests().len(), 2, "{:?}", fake.requests());
 }
 
 /// GIVEN a stored BTC/USD price and a recorded refresh failure,
@@ -300,7 +413,6 @@ async fn last_known_price_is_flagged_after_a_failed_refresh(pool: PgPool) {
         &Asset::Crypto(Crypto::new_with_id("btc".into())),
         &fiat("usd"),
         44_000.25,
-        PriceProvider::Kraken,
     )
     .await;
     let addr = serve(&pool, ProviderUrls::default()).await;
@@ -314,10 +426,10 @@ async fn last_known_price_is_flagged_after_a_failed_refresh(pool: PgPool) {
     assert_eq!(fresh.body["prices"][0]["source"], "provider");
     assert_eq!(fresh.body["prices"][0]["error"], Value::Null);
 
-    let id = "btc/usd".to_string();
+    let id = MarketKey::kraken("btc/usd");
     let failure = PriceFailure::provider_error("Kraken answered HTTP 503");
     repo.record_price_failures(&[MarketPriceFailure {
-        market_id: &id,
+        market: &id,
         failure: &failure,
     }])
     .await
@@ -372,15 +484,8 @@ async fn prices_reject_invalid_references(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn fx_rates_report_their_derivation(pool: PgPool) {
     let repo = MarketDataRepository::new(pool.clone());
-    store_priced(
-        &repo,
-        &fiat("eur"),
-        &fiat("usd"),
-        1.25,
-        PriceProvider::Yahoo,
-    )
-    .await;
-    store_priced(&repo, &fiat("gbp"), &fiat("usd"), 1.5, PriceProvider::Yahoo).await;
+    store_priced(&repo, &fiat("eur"), &fiat("usd"), 1.25).await;
+    store_priced(&repo, &fiat("gbp"), &fiat("usd"), 1.5).await;
     let addr = serve(&pool, ProviderUrls::default()).await;
 
     let direct = get(addr, "/markets/v2/fx?base=EUR&quote=USD").await;
@@ -432,18 +537,11 @@ async fn fx_rates_report_their_derivation(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn fx_rate_flags_a_failed_refresh(pool: PgPool) {
     let repo = MarketDataRepository::new(pool.clone());
-    store_priced(
-        &repo,
-        &fiat("eur"),
-        &fiat("usd"),
-        1.25,
-        PriceProvider::Yahoo,
-    )
-    .await;
-    let id = "eur/usd".to_string();
+    store_priced(&repo, &fiat("eur"), &fiat("usd"), 1.25).await;
+    let id = MarketKey::yahoo("eur/usd");
     let failure = PriceFailure::malformed("empty chart.result");
     repo.record_price_failures(&[MarketPriceFailure {
-        market_id: &id,
+        market: &id,
         failure: &failure,
     }])
     .await
@@ -463,14 +561,7 @@ async fn fx_rate_flags_a_failed_refresh(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn kraken_references_do_not_resolve_to_fiat_markets(pool: PgPool) {
     let repo = MarketDataRepository::new(pool.clone());
-    store_priced(
-        &repo,
-        &fiat("eur"),
-        &fiat("usd"),
-        1.25,
-        PriceProvider::Yahoo,
-    )
-    .await;
+    store_priced(&repo, &fiat("eur"), &fiat("usd"), 1.25).await;
     let addr = serve(&pool, ProviderUrls::default()).await;
 
     let answer = get(addr, "/markets/v2/prices?asset=kraken:EUR").await;

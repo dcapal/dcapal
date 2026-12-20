@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 use common::{ProviderUrls, serve};
 use dcapal_backend::{
     app::domain::entity::{Asset, Crypto, Fiat, Market, Price},
-    config::PriceProvider,
     ports::outbound::repository::market_data::MarketDataRepository,
 };
 use serde_json::{Value, json};
@@ -62,9 +61,7 @@ async fn v1_market_data_responses_keep_their_shape(pool: PgPool) {
             quote.clone(),
             Some(Price::new(px, ts)),
         );
-        repo.store_market(&market, PriceProvider::Kraken)
-            .await
-            .unwrap();
+        repo.store_market(&market).await.unwrap();
     }
     // Shared asset rows that are not part of the catalog (client-supplied crypto, and a
     // currency ticker confirmed by Yahoo) must never show up in the v1 lists.

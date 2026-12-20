@@ -18,7 +18,7 @@ _Avoid_: Application data store; application database
 ## Market data language
 
 **Market asset**:
-A provider-confirmed `assets_data` row usable as the base or quote side of a market: Kraken crypto, or one of the eight catalog fiat currencies (Yahoo cash). It is the same shared asset metadata portfolios reference, not a separate catalog.
+A provider-confirmed `assets_data` row usable as the base or quote side of a market: Kraken crypto, or a Yahoo cash currency (the eight catalog fiat currencies, and any other currency a Yahoo market is quoted in, which the catalog lists do not show). It is the same shared asset metadata portfolios reference, not a separate catalog.
 _Avoid_: Asset, when the distinction from a portfolio asset matters; portfolio asset
 
 **Portfolio asset**:
@@ -38,8 +38,16 @@ An optional class stored on a Portfolio Asset relationship. Null means that the 
 _Avoid_: shared default Asset Class; provider asset type
 
 **Market**:
-A priced pair of two market assets: a base asset and a quote asset, stored as one latest-price row keyed by both. Kraken prices crypto markets; Yahoo prices fiat against fiat markets (FX). A market may have a current market price.
+A priced pair of two market assets: a base asset and a quote asset, stored as one latest-price row keyed by both. Kraken prices crypto markets; Yahoo prices fiat against fiat markets (FX) and the markets of listed assets (see Yahoo market). A market may have a current market price.
 _Avoid_: Portfolio asset; asset, when referring to the pair
+
+**Yahoo market**:
+The market of a Yahoo listed asset (equity, fund or ETF: a Yahoo asset whose class is not cash), stored in the same table as the catalog markets. Its id is the natural one (`vwce.de/eur`); a market is identified by its provider (that of its base asset) and its id together, so a Yahoo `ETH` quoted in USD and the Kraken `ETH` (both `eth/usd`) never collide, its quote asset is a Yahoo cash row of the asset's currency created on demand, and it exists for every listed asset (created at onboarding, by the forward migration for existing assets, and by the price worker for assets stored by other paths). It is created unpriced and gets its first price from the lookup response; the price worker refreshes every Yahoo market, one quote at a time 200 ms apart, so a pass takes about 0.2 seconds per listed market (1,500 in five minutes, 10,000 in about 33 minutes) and stored prices age with the number of listed assets. Catalog readers and hourly reconciliation never see Yahoo markets.
+_Avoid_: Portfolio asset; catalog market
+
+**Minor-unit normalization**:
+Yahoo quotes some listings in a hundredth of a currency (`GBp` or `GBX` pence, `ZAc` cents, `ILA` or `ILa` agorot, matched case-sensitively). Such prices are stored in the major currency (GBP, ZAR, ILS), divided by 100, and reported that way. Yahoo labelling a pence price `GBP` cannot be detected.
+_Avoid_: Currency conversion
 
 **Market price**:
 A time-stamped observation of the value of one unit of a market's base asset expressed in its quote asset.
@@ -83,6 +91,14 @@ _Avoid_: Saved portfolio; portfolio synchronization
 A bidirectional exchange of a user's saved portfolios between the client and backend. A later client version updates the saved portfolio, while a later server version is returned to the client; synchronization also reports saved portfolio deletions and does not execute trades.
 _Avoid_: Trade synchronization; portfolio import
 
+**Portfolio import (v2)**:
+The creation of a new saved Portfolio from an Imported portfolio. It maps the normalized v1 transfer document to a Simple-mode v2 aggregate with a new identity and saves it through portfolio synchronization, atomically. Assets of unsupported providers are filtered and unheld assets no provider knows are dropped; a duplicate asset, a malformed field, an invalid fee or target, or an unknown held asset rejects the whole import. Every asset, held or not, is priced from stored prices when it can be, with no request to any provider (an asset resolved by this very import is priced by the first price of its lookup): a usable stored price replaces the imported price, otherwise a positive imported price is kept as the manual price. A held asset with neither rejects the import (502 when its stored refresh failed with a provider error and no imported price exists). An import of more than 50 assets is rejected. The Imported portfolio is not consumed and stays readable until it expires.
+_Avoid_: Portfolio synchronization; Imported portfolio, when the saved result is meant
+
+**Portfolio clone**:
+A new saved Portfolio that copies the settings, Strategic data, holdings, targets, fee policies, basis costs and manual prices of one of the user's live Portfolios, under a new identity and fresh synchronization metadata. It shares no Portfolio rows with its source and never changes it; provider and last-known prices, derived values, selection and refresh or deletion state are not copied.
+_Avoid_: Shared portfolio; Imported portfolio; restore
+
 **Asset reference**:
 A provider (`yf` or `kraken`) and an upper-case symbol identifying an asset. The v2 synchronization contract carries assets only as references; the backend resolves their shared metadata from the shared asset directory or the provider, and a Portfolio Asset is identified by its Portfolio and asset reference (see ADR 0005).
 _Avoid_: Portfolio Asset ID in the v2 contract; client-supplied asset metadata
@@ -112,13 +128,21 @@ The provider identity carried by shared asset metadata. It is different from the
 _Avoid_: Market data provider; broker
 
 **Price quote**:
-The current price of one asset reference, in the asset's own currency, with the provider that supplied it, when it was observed and fetched, its source (`provider`, or `lastKnown` when the latest refresh failed) and a status (`usable`, `unavailable`, `providerError`, `malformed` or `pending`). A missing, zero, negative or non-finite price is unavailable, never zero (see ADR 0008).
+The current price of one asset reference, in the asset's own currency, with the provider that supplied it, when it was observed and fetched, its source (`provider`, or `lastKnown` when the latest refresh failed) and a status (`usable`, `unavailable`, `providerError`, `malformed`, `pending` or `busy`). A missing, zero, negative or non-finite price is unavailable, never zero (see ADR 0008). A stored asset is read from storage and never fetched at request time: a market never priced is pending. Only a Yahoo symbol that is not stored at all is quoted on demand (see Unstored quote); `busy` means our own Yahoo limiter had no capacity and the client may retry.
 _Avoid_: Manual price, which belongs to a Portfolio Asset; historical price
 
 **FX rate**:
 The value of one unit of a fiat currency in another, read directly, inverted or triangulated through USD from stored Yahoo markets, reported with its legs and oldest observation. Clients convert values by multiplying a price by the rate.
 _Avoid_: Conversion of holdings on the server
 
+**Unstored quote**:
+The price of a Yahoo symbol that no Portfolio holds and that is not in `assets_data` (a search result), asked of Yahoo on demand by `/v2/prices`. Nothing is stored for it; the answer, or that Yahoo cannot price the symbol, is kept in memory for 60 seconds under (provider, symbol). It is stored (with its first price) only when a user adds the asset to a Portfolio.
+_Avoid_: Stored price; Yahoo market
+
+**Never stale**:
+A stored price is served however old it is, never replaced by an error because it aged. Its observation and fetch times (and a recorded refresh failure, which makes it `lastKnown`) let readers judge it. A long price worker outage is therefore silent to imports except through those fields and the worker failure metrics.
+_Avoid_: Expired price; stale-while-revalidate
+
 **Price failure**:
-The visible reason a price could not be produced or refreshed: `unavailable`, `providerError` or `malformed`. It is stored next to the last known price and never replaced by another provider's value.
+The visible reason a price could not be produced or refreshed: `unavailable`, `providerError`, `malformed` or `busy` (never stored). It is stored next to the last known price and never replaced by another provider's value.
 _Avoid_: Silent fallback; provider substitution

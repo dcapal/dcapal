@@ -156,9 +156,9 @@ impl AssetSearchService {
                     query,
                     outcome: match failure.kind {
                         FailureKind::Malformed => SearchOutcome::Malformed,
-                        FailureKind::Unavailable | FailureKind::ProviderError => {
-                            SearchOutcome::ProviderError
-                        }
+                        FailureKind::Unavailable
+                        | FailureKind::ProviderError
+                        | FailureKind::Busy => SearchOutcome::ProviderError,
                     },
                     results: Vec::new(),
                     failure: Some(failure),

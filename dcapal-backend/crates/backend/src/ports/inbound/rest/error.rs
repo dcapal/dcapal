@@ -7,6 +7,8 @@ use hyper::StatusCode;
 use crate::{
     app::{
         commands::{
+            clone_portfolio_v2::ClonePortfolioV2CommandError,
+            import_portfolio_v2::ImportPortfolioV2CommandError,
             lookup_assets::LookupAssetsCommandError, market_quotes::MarketCommandError,
             sync_portfolios_v2::SyncPortfoliosV2CommandError,
         },
@@ -33,6 +35,9 @@ const LOOKUP_INVALID_MESSAGE: &str = "The asset lookup request is invalid.";
 const ASSET_INTERNAL_MESSAGE: &str = "The assets could not be resolved.";
 const MARKET_INVALID_MESSAGE: &str = "The market-data request is invalid.";
 const MARKET_INTERNAL_MESSAGE: &str = "The market data could not be read.";
+const NOT_FOUND_CODE: &str = "not_found";
+const IMPORT_NOT_FOUND_MESSAGE: &str = "The imported Portfolio does not exist or has expired.";
+const CLONE_NOT_FOUND_MESSAGE: &str = "The Portfolio to clone does not exist.";
 const RATE_LIMITED_CODE: &str = "rate_limited";
 const RATE_LIMITED_MESSAGE: &str = "The provider rate limit is exhausted; retry later.";
 const PROVIDER_UNAVAILABLE_CODE: &str = "provider_unavailable";
@@ -46,6 +51,10 @@ pub enum V2HttpError {
     Validation(#[from] V2ValidationError),
     #[error("v2 command construction failed")]
     Command(#[from] SyncPortfoliosV2CommandError),
+    #[error("v2 Portfolio import failed")]
+    ImportCommand(#[from] ImportPortfolioV2CommandError),
+    #[error("v2 Portfolio clone failed")]
+    CloneCommand(#[from] ClonePortfolioV2CommandError),
     #[error("v2 Portfolio synchronization failed")]
     Service(#[from] PortfolioServiceError),
     #[error("v2 asset lookup request is invalid")]
@@ -95,8 +104,12 @@ fn asset_internal() -> (StatusCode, V2ErrorResponse) {
     )
 }
 
-/// Builds the response of a Portfolio synchronization that failed internally.
-fn sync_internal() -> (StatusCode, V2ErrorResponse) {
+/// Builds the generic 500 response of a failed Portfolio operation.
+///
+/// Shared by synchronization, import and clone, so the body always carries the
+/// synchronization wording of `INTERNAL_MESSAGE`, even for an import or clone
+/// that failed while reading storage or market data.
+fn portfolio_internal() -> (StatusCode, V2ErrorResponse) {
     plain(
         StatusCode::INTERNAL_SERVER_ERROR,
         INTERNAL_CODE,
@@ -118,25 +131,67 @@ fn ownership(field: String) -> (StatusCode, V2ErrorResponse) {
     )
 }
 
+/// Builds the response of a failed v2 synchronization command.
+fn sync_command_response(error: SyncPortfoliosV2CommandError) -> (StatusCode, V2ErrorResponse) {
+    match error {
+        SyncPortfoliosV2CommandError::Validation(error) => (
+            StatusCode::BAD_REQUEST,
+            V2ValidationError::from(error).response(),
+        ),
+        SyncPortfoliosV2CommandError::Ownership(location) => {
+            ownership(location.field_path().render())
+        }
+        SyncPortfoliosV2CommandError::ProviderUnavailable(_) => provider_unavailable(),
+        SyncPortfoliosV2CommandError::Directory(_) => asset_internal(),
+        SyncPortfoliosV2CommandError::Repository(_) => portfolio_internal(),
+    }
+}
+
+/// Builds the response of a failed Portfolio import.
+fn import_command_response(error: ImportPortfolioV2CommandError) -> (StatusCode, V2ErrorResponse) {
+    match error {
+        ImportPortfolioV2CommandError::NotFound => plain(
+            StatusCode::NOT_FOUND,
+            NOT_FOUND_CODE,
+            IMPORT_NOT_FOUND_MESSAGE,
+            Vec::new(),
+        ),
+        ImportPortfolioV2CommandError::Validation(error) => (
+            StatusCode::BAD_REQUEST,
+            V2ValidationError::from(error).response(),
+        ),
+        ImportPortfolioV2CommandError::Sync(error) => sync_command_response(error),
+        ImportPortfolioV2CommandError::PriceProviderUnavailable(_) => provider_unavailable(),
+        ImportPortfolioV2CommandError::Storage(_)
+        | ImportPortfolioV2CommandError::MarketData(_) => portfolio_internal(),
+    }
+}
+
+/// Builds the response of a failed Portfolio clone.
+fn clone_command_response(error: ClonePortfolioV2CommandError) -> (StatusCode, V2ErrorResponse) {
+    match error {
+        ClonePortfolioV2CommandError::NotFound => plain(
+            StatusCode::NOT_FOUND,
+            NOT_FOUND_CODE,
+            CLONE_NOT_FOUND_MESSAGE,
+            Vec::new(),
+        ),
+        ClonePortfolioV2CommandError::Ownership => ownership("id".to_string()),
+        ClonePortfolioV2CommandError::Repository(_) => portfolio_internal(),
+        ClonePortfolioV2CommandError::Sync(error) => sync_command_response(error),
+    }
+}
+
 impl IntoResponse for V2HttpError {
     fn into_response(self) -> Response {
         // Rendered up front because matching consumes the error; only server errors log it.
         let chain = ErrorChain(&self).to_string();
         let (status, body) = match self {
             Self::Validation(error) => (StatusCode::BAD_REQUEST, error.response()),
-            Self::Command(SyncPortfoliosV2CommandError::Validation(error)) => (
-                StatusCode::BAD_REQUEST,
-                V2ValidationError::from(error).response(),
-            ),
-            Self::Command(SyncPortfoliosV2CommandError::Ownership(location)) => {
-                ownership(location.field_path().render())
-            }
-            Self::Command(SyncPortfoliosV2CommandError::ProviderUnavailable(_)) => {
-                provider_unavailable()
-            }
-            Self::Command(SyncPortfoliosV2CommandError::Directory(_))
-            | Self::Service(PortfolioServiceError::Asset(_))
-            | Self::Asset(_) => asset_internal(),
+            Self::Command(error) => sync_command_response(error),
+            Self::ImportCommand(error) => import_command_response(error),
+            Self::CloneCommand(error) => clone_command_response(error),
+            Self::Service(PortfolioServiceError::Asset(_)) | Self::Asset(_) => asset_internal(),
             Self::Service(PortfolioServiceError::CannotUpdate(_)) => {
                 ownership("portfolios".to_string())
             }
@@ -181,9 +236,7 @@ impl IntoResponse for V2HttpError {
                 MARKET_INTERNAL_MESSAGE,
                 Vec::new(),
             ),
-            Self::Command(SyncPortfoliosV2CommandError::Repository(_)) | Self::Service(_) => {
-                sync_internal()
-            }
+            Self::Service(_) => portfolio_internal(),
         };
 
         if status.is_server_error() {

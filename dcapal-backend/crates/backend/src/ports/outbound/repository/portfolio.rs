@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::{
-    app::domain::portfolio_sync::{SyncPlan, SyncSnapshot},
+    app::domain::portfolio_sync::{OwnedPortfolio, SyncPlan, SyncSnapshot},
     ports::{
         inbound::rest::types::sync_portfolios::PortfolioRequest,
         outbound::repository::postgres::types::{PortfolioAssetRow, PortfolioRow},
@@ -93,6 +93,14 @@ pub trait PortfolioRepository: Send + Sync {
     /// Stored data that cannot be decoded is reported as
     /// [`PortfolioRepositoryError::CorruptData`].
     async fn load_sync_snapshot(&self, user_id: Uuid) -> Result<SyncSnapshot>;
+
+    /// Reads the one Portfolio `portfolio_id` (a tombstone included) with its owner in a
+    /// consistent read, or `None` when no such Portfolio exists. Other Portfolios of the
+    /// owner are not read.
+    ///
+    /// Stored data that cannot be decoded is reported as
+    /// [`PortfolioRepositoryError::CorruptData`].
+    async fn load_portfolio(&self, portfolio_id: Uuid) -> Result<Option<OwnedPortfolio>>;
 
     /// Atomically applies a v2 synchronization plan in one short transaction.
     ///

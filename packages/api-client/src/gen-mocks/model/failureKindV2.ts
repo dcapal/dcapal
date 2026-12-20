@@ -15,4 +15,5 @@ export const FailureKindV2 = {
   unavailable: 'unavailable',
   providerError: 'providerError',
   malformed: 'malformed',
+  busy: 'busy',
 } as const;

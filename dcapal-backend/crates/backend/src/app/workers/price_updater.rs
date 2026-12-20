@@ -7,7 +7,8 @@ use crate::{
     AppContext,
     app::{
         domain::{
-            entity::{MarketId, Price},
+            entity::{MarketKey, Price},
+            listed::ListedMarket,
             market_data_utils::{fetch_market_price, price_provider_for},
             market_quote::PriceFailure,
         },
@@ -17,7 +18,7 @@ use crate::{
     config::PriceProvider,
     error::{ErrorChain, Result},
     ports::outbound::{
-        adapter::{AsYahooMarket, PriceProviders},
+        adapter::{Admission, AsYahooMarket, PriceProviders, YahooProvider},
         repository::market_data::{MarketDataRepository, MarketPriceFailure, MarketPriceUpdate},
     },
 };
@@ -27,6 +28,16 @@ const MARKET_PACING: Duration = Duration::from_millis(500);
 
 /// Number of fetched prices written to the database by a single flush.
 const FLUSH_BATCH_SIZE: usize = 50;
+
+/// Pause between two Yahoo listed-asset quote requests (five requests per second), which
+/// leaves most of the shared Yahoo limiter budget to user-facing lookups. A pass lasts
+/// about `listings * LISTED_PACING`: five minutes for 1,500 listings, about 33 minutes
+/// for 10,000.
+const LISTED_PACING: Duration = Duration::from_millis(200);
+
+/// Number of listed-asset results written to the database by a single flush. Smaller than
+/// [`FLUSH_BATCH_SIZE`] so a fetched price waits only about five seconds in memory.
+const LISTED_FLUSH_BATCH_SIZE: usize = 25;
 
 /// Worker periodically updating market prices. As of today, prices are
 /// refreshed every 5 minutes.
@@ -62,8 +73,25 @@ impl PriceUpdaterWorker {
                 _ = should_stop(&mut stop_token) => break,
             }
 
-            if let Err(e) = self.update_prices().await {
+            // The crypto and FX pass is paced and can last far longer than a period, so
+            // the listed-asset pass runs beside it instead of after it.
+            let (markets, listed) = tokio::join!(
+                self.update_prices(),
+                update_listed_prices(
+                    &self.market_data_repo,
+                    &self.market_data_service,
+                    &self.providers.yahoo,
+                    LISTED_PACING,
+                )
+            );
+            if let Err(e) = markets {
                 error!("Error occurred while updating prices: {e:?}");
+            }
+            if let Err(e) = listed {
+                error!(
+                    "Error occurred while updating listed asset prices: {}",
+                    ErrorChain(&e)
+                );
             }
 
             sleep = tokio::time::sleep(self.period);
@@ -89,8 +117,8 @@ impl PriceUpdaterWorker {
         // Get all known markets
         let markets = self.market_data_repo.load_markets().await?;
 
-        let mut batch: Vec<(MarketId, Price, PriceProvider)> = Vec::with_capacity(FLUSH_BATCH_SIZE);
-        let mut failures: Vec<(MarketId, PriceFailure)> = Vec::new();
+        let mut batch: Vec<(MarketKey, Price)> = Vec::with_capacity(FLUSH_BATCH_SIZE);
+        let mut failures: Vec<(MarketKey, PriceFailure)> = Vec::new();
         for m in markets {
             let provider = price_provider_for(&m, self.price_provider);
             // Yahoo is never asked about a market it has no ticker for.
@@ -100,7 +128,7 @@ impl PriceUpdaterWorker {
                 Ok(price) => price,
                 Err(failure) => {
                     warn!("Failed to fetch price update for market {}", m.id);
-                    failures.push((m.id, failure));
+                    failures.push((m.key(), failure));
                     if failures.len() >= FLUSH_BATCH_SIZE {
                         self.flush_failures(&mut failures).await;
                     }
@@ -113,8 +141,9 @@ impl PriceUpdaterWorker {
                 }
             };
 
-            self.market_data_service.set_price(&m.id, price);
-            batch.push((m.id, price, provider));
+            let key = m.key();
+            self.market_data_service.set_price(&key, price);
+            batch.push((key, price));
 
             if batch.len() >= FLUSH_BATCH_SIZE {
                 self.flush(&mut batch).await;
@@ -133,14 +162,14 @@ impl PriceUpdaterWorker {
     /// Records and clears the pending refresh failures, keeping the last known prices.
     ///
     /// Logs instead of failing the pass.
-    async fn flush_failures(&self, failures: &mut Vec<(MarketId, PriceFailure)>) {
+    async fn flush_failures(&self, failures: &mut Vec<(MarketKey, PriceFailure)>) {
         if failures.is_empty() {
             return;
         }
 
         let pending = failures
             .iter()
-            .map(|(market_id, failure)| MarketPriceFailure { market_id, failure })
+            .map(|(market, failure)| MarketPriceFailure { market, failure })
             .collect::<Vec<_>>();
         if let Err(e) = self.market_data_repo.record_price_failures(&pending).await {
             error!(
@@ -159,17 +188,16 @@ impl PriceUpdaterWorker {
     }
 
     /// Stores and clears the pending prices, logging instead of failing the pass.
-    async fn flush(&self, batch: &mut Vec<(MarketId, Price, PriceProvider)>) {
+    async fn flush(&self, batch: &mut Vec<(MarketKey, Price)>) {
         if batch.is_empty() {
             return;
         }
 
         let updates = batch
             .iter()
-            .map(|(market_id, price, provider)| MarketPriceUpdate {
-                market_id,
+            .map(|(market, price)| MarketPriceUpdate {
+                market,
                 price: *price,
-                provider: *provider,
             })
             .collect::<Vec<_>>();
 
@@ -180,8 +208,144 @@ impl PriceUpdaterWorker {
                 ErrorChain(&e)
             );
         }
-        let ids = batch.iter().map(|(id, ..)| id.clone()).collect::<Vec<_>>();
+        let ids = batch.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
         self.market_data_service.invalidate_quotes(&ids);
         batch.clear();
     }
+}
+
+/// Refreshes the stored price of every Yahoo listed asset.
+///
+/// Missing markets are created first (assets stored by paths that skip onboarding), then
+/// the quotes are fetched one at a time, `pacing` apart, waiting for the shared Yahoo
+/// limiter, and flushed in batches of [`LISTED_FLUSH_BATCH_SIZE`]. The production pacing
+/// is [`LISTED_PACING`]. A price is stored with the time Yahoo observed it; a failed
+/// refresh (including a currency that no longer matches the market) is recorded next to
+/// the last price, which stays. Cached quotes are updated in place after each flush and
+/// never invalidated.
+pub async fn update_listed_prices(
+    repo: &MarketDataRepository,
+    service: &MarketDataService,
+    yahoo: &YahooProvider,
+    pacing: Duration,
+) -> Result<()> {
+    if let Err(e) = repo.ensure_listed_markets().await {
+        warn!(
+            "Cannot create missing listed asset markets: {}",
+            ErrorChain(&e)
+        );
+    }
+    let markets = repo.load_listed_markets().await?;
+    info!("Refreshing {} listed asset prices", markets.len());
+
+    let mut prices: Vec<(ListedMarket, Price)> = Vec::with_capacity(LISTED_FLUSH_BATCH_SIZE);
+    let mut failures: Vec<(ListedMarket, PriceFailure)> = Vec::new();
+    for market in markets {
+        match fetch_listed_price(yahoo, &market).await {
+            Ok(price) => prices.push((market, price)),
+            Err(failure) => {
+                warn!(
+                    mkt = market.key.id,
+                    "Failed to refresh listed price: {failure}"
+                );
+                failures.push((market, failure));
+            }
+        }
+        if prices.len() >= LISTED_FLUSH_BATCH_SIZE {
+            flush_listed_prices(repo, service, &mut prices).await;
+        }
+        if failures.len() >= LISTED_FLUSH_BATCH_SIZE {
+            flush_listed_failures(repo, service, &mut failures).await;
+        }
+        tokio::time::sleep(pacing).await;
+    }
+    flush_listed_prices(repo, service, &mut prices).await;
+    flush_listed_failures(repo, service, &mut failures).await;
+    Ok(())
+}
+
+/// Fetches the price of a listed market in the major unit of its currency.
+///
+/// Yahoo is waited for, not rejected. A price quoted in another currency than the
+/// market's is a failure: storing it would silently change the unit of the price.
+async fn fetch_listed_price(
+    yahoo: &YahooProvider,
+    market: &ListedMarket,
+) -> std::result::Result<Price, PriceFailure> {
+    let quote = yahoo
+        .fetch_listed_quote(&market.symbol, Admission::Wait)
+        .await?;
+    let normalized = quote.normalized(Timestamp::now())?;
+    if normalized.currency != market.quote_currency {
+        return Err(PriceFailure::malformed(format!(
+            "Yahoo quotes {} in {} instead of {}",
+            market.symbol, normalized.currency, market.quote_currency
+        )));
+    }
+    Ok(Price::new(normalized.price, normalized.observed_at))
+}
+
+/// Stores the fetched prices, then updates the cached quotes in place.
+async fn flush_listed_prices(
+    repo: &MarketDataRepository,
+    service: &MarketDataService,
+    prices: &mut Vec<(ListedMarket, Price)>,
+) {
+    if prices.is_empty() {
+        return;
+    }
+    let updates = prices
+        .iter()
+        .map(|(market, price)| MarketPriceUpdate {
+            market: &market.key,
+            price: *price,
+        })
+        .collect::<Vec<_>>();
+    match repo.upsert_prices(&updates).await {
+        Ok(_) => {
+            let fetched_at = Timestamp::now();
+            for (market, price) in prices.iter() {
+                service.update_listed_price(&market.symbol, price.price, price.ts, fetched_at);
+            }
+        }
+        Err(e) => error!(
+            "Failed to store {} listed price updates: {}",
+            prices.len(),
+            ErrorChain(&e)
+        ),
+    }
+    prices.clear();
+}
+
+/// Records the failed refreshes next to the last known prices, then updates the cached
+/// quotes in place.
+async fn flush_listed_failures(
+    repo: &MarketDataRepository,
+    service: &MarketDataService,
+    failures: &mut Vec<(ListedMarket, PriceFailure)>,
+) {
+    if failures.is_empty() {
+        return;
+    }
+    let pending = failures
+        .iter()
+        .map(|(market, failure)| MarketPriceFailure {
+            market: &market.key,
+            failure,
+        })
+        .collect::<Vec<_>>();
+    match repo.record_price_failures(&pending).await {
+        Ok(_) => {
+            let failed_at = Timestamp::now();
+            for (market, failure) in failures.iter() {
+                service.update_listed_failure(&market.symbol, failure.clone(), failed_at);
+            }
+        }
+        Err(e) => error!(
+            "Failed to record {} listed price failures: {}",
+            failures.len(),
+            ErrorChain(&e)
+        ),
+    }
+    failures.clear();
 }

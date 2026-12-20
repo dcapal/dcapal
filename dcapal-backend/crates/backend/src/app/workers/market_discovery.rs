@@ -189,12 +189,7 @@ impl MarketDiscoveryWorker {
     /// Idempotently stores the fiat catalog and the FX markets (see
     /// [`seed_fx_catalog`]); prices are the startup gate's and the price updater's job.
     async fn seed_fx_catalog(&self) -> Result<()> {
-        seed_fx_catalog(
-            &self.market_data_repo,
-            &self.market_data_service,
-            self.price_provider,
-        )
-        .await
+        seed_fx_catalog(&self.market_data_repo, &self.market_data_service).await
     }
 
     async fn discover_new_markets(&self) -> Result<()> {
@@ -226,7 +221,7 @@ impl MarketDiscoveryWorker {
     /// Fetches the price of each market and stores them in batches instead of one
     /// transaction per market.
     async fn store_priced_markets(&self, markets: Vec<Market>) -> Result<()> {
-        let mut batch: Vec<(Market, PriceProvider)> = Vec::with_capacity(MARKET_FLUSH_SIZE);
+        let mut batch: Vec<Market> = Vec::with_capacity(MARKET_FLUSH_SIZE);
         for mut m in markets {
             info!("Fetching price for market '{}'", m.id);
             let provider = price_provider_for(&m, self.price_provider);
@@ -235,7 +230,7 @@ impl MarketDiscoveryWorker {
             };
 
             m.set_price(price);
-            batch.push((m, provider));
+            batch.push(m);
 
             if batch.len() >= MARKET_FLUSH_SIZE {
                 self.flush_markets(&mut batch).await?;
@@ -246,16 +241,13 @@ impl MarketDiscoveryWorker {
 
     /// Stores and clears the pending priced markets in one transaction.
     ///
-    async fn flush_markets(&self, batch: &mut Vec<(Market, PriceProvider)>) -> Result<()> {
+    async fn flush_markets(&self, batch: &mut Vec<Market>) -> Result<()> {
         if batch.is_empty() {
             return Ok(());
         }
 
         info!("Storing {} markets", batch.len());
-        let markets = batch
-            .iter()
-            .map(|(market, provider)| (market, *provider))
-            .collect::<Vec<_>>();
+        let markets = batch.iter().collect::<Vec<_>>();
         let result = self.market_data_repo.store_markets(&markets).await;
         batch.clear();
         result

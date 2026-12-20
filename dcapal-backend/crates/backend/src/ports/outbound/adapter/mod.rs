@@ -6,7 +6,7 @@ mod fiat_asset;
 mod ipapi;
 mod kraken;
 mod kraken_asset;
-mod live_price;
+mod listed_quote;
 mod yahoo;
 
 use std::sync::Arc;
@@ -22,7 +22,9 @@ pub use fiat_asset::CatalogFiatAssetProvider;
 pub use ipapi::*;
 pub use kraken::*;
 pub use kraken_asset::KrakenAssetProvider;
-pub use live_price::*;
+pub use listed_quote::ListedQuoteProvider;
+#[cfg(test)]
+pub use listed_quote::MockListedQuoteProvider;
 pub use yahoo::*;
 
 use crate::app::domain::market_quote::{FailureKind, PriceFailure};
@@ -57,11 +59,12 @@ impl PriceCallError {
         }
     }
 
-    /// A provider error because the local rate limiter had no capacity: the provider
-    /// was never asked, so it is not a provider failure for the metrics.
+    /// A busy failure because the local rate limiter had no capacity: the provider
+    /// was never asked, so it is neither a provider outage nor a provider failure for the
+    /// metrics.
     pub(crate) fn rate_limited(message: impl Into<String>) -> Self {
         Self {
-            failure: PriceFailure::provider_error(message),
+            failure: PriceFailure::busy(message),
             timed_out: false,
             rate_limited: true,
         }

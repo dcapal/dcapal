@@ -38,6 +38,7 @@ impl AssetProvider for CatalogFiatAssetProvider {
                     asset_class: AssetClass::Cash,
                 },
                 name_authoritative: true,
+                first_price: None,
             })),
             None => self.inner.lookup(asset).await,
         }

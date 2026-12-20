@@ -33,7 +33,9 @@ import type {
   FxRateV2Response,
   ImportPortfolioBody,
   ImportPortfolioResponse,
+  ImportPortfolioV2Request,
   LookupAssetsV2Response,
+  PortfolioV2Response,
   Price,
   PricesV2Response,
   SearchAssetsV2Response,
@@ -89,6 +91,18 @@ export const getGetPriceResponseMock = (overrideResponse: Partial<Extract<Price,
 export const getSyncPortfoliosResponseTransactionFeesResponseMock = (overrideResponse: Partial<TransactionFeesResponse> = {}): TransactionFeesResponse => ({...{feeStructure: faker.helpers.arrayElement([{type: faker.helpers.arrayElement(['zeroFee'] as const)},{feeAmount: faker.string.alpha({length: {min: 10, max: 20}}), type: faker.helpers.arrayElement(['fixed'] as const)},{feeRate: faker.string.alpha({length: {min: 10, max: 20}}), maxFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), minFee: faker.string.alpha({length: {min: 10, max: 20}}), type: faker.helpers.arrayElement(['variable'] as const)},]), maxFeeImpact: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null])}, ...overrideResponse});
 
 export const getSyncPortfoliosResponseMock = (overrideResponse: Partial<Extract<SyncPortfoliosResponse, object>> = {}): SyncPortfoliosResponse => ({deletedPortfolios: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => (faker.string.uuid())), updatedPortfolios: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({assets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({aclass: faker.helpers.arrayElement(['EQUITY','BOND','CURRENCY','CRYPTO','COMMODITY','OTHER'] as const), averageBuyPrice: faker.string.alpha({length: {min: 10, max: 20}}), baseCcy: faker.string.alpha({length: {min: 10, max: 20}}), fees: faker.helpers.arrayElement([{...getSyncPortfoliosResponseTransactionFeesResponseMock()},null,]), name: faker.string.alpha({length: {min: 10, max: 20}}), price: faker.string.alpha({length: {min: 10, max: 20}}), provider: faker.helpers.arrayElement(['DCAPal','YF'] as const), qty: faker.string.alpha({length: {min: 10, max: 20}}), symbol: faker.string.alpha({length: {min: 10, max: 20}}), targetWeight: faker.string.alpha({length: {min: 10, max: 20}})})), fees: faker.helpers.arrayElement([{...getSyncPortfoliosResponseTransactionFeesResponseMock()},null,]), id: faker.string.uuid(), lastUpdatedAt: faker.date.past().toISOString().slice(0, 19) + 'Z', name: faker.string.alpha({length: {min: 10, max: 20}}), quoteCcy: faker.string.alpha({length: {min: 10, max: 20}})})), ...overrideResponse})
+
+export const getImportPortfolioV2ResponseTransactionFeesV2ResponseMock = (overrideResponse: Partial<TransactionFeesV2Response> = {}): TransactionFeesV2Response => ({...{feeStructure: faker.helpers.arrayElement([{type: faker.helpers.arrayElement(['zeroFee'] as const)},{feeAmount: faker.string.alpha({length: {min: 10, max: 20}}), type: faker.helpers.arrayElement(['fixed'] as const)},{feeRate: faker.string.alpha({length: {min: 10, max: 20}}), maxFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), minFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), type: faker.helpers.arrayElement(['variable'] as const)},]), maxFeeImpact: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null])}, ...overrideResponse});
+
+export const getImportPortfolioV2ResponseStrategicAllocationV2ResponseMock = (overrideResponse: Partial<StrategicAllocationV2Response> = {}): StrategicAllocationV2Response => ({...{assetClassTargets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({assetClass: faker.helpers.arrayElement(['equity','bond','cash','crypto','commodity','other'] as const), targetWeight: faker.string.alpha({length: {min: 10, max: 20}})})), assetTargets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({asset: {provider: faker.helpers.arrayElement(['yf','kraken'] as const), symbol: faker.string.alpha({length: {min: 10, max: 20}})}, relativeTargetWeight: faker.string.alpha({length: {min: 10, max: 20}})}))}, ...overrideResponse});
+
+export const getImportPortfolioV2ResponseMock = (overrideResponse: Partial<Extract<PortfolioV2Response, object>> = {}): PortfolioV2Response => ({allocationMode: faker.helpers.arrayElement(Object.values(AllocationModeWire)), assets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({aclassOverride: faker.helpers.arrayElement([faker.helpers.arrayElement(['equity','bond','cash','crypto','commodity','other'] as const), null]), asset: {provider: faker.helpers.arrayElement(['yf','kraken'] as const), symbol: faker.string.alpha({length: {min: 10, max: 20}})}, averageBuyPrice: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), fees: faker.helpers.arrayElement([{...getImportPortfolioV2ResponseTransactionFeesV2ResponseMock()},null,]), manualPrice: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), quantity: faker.string.alpha({length: {min: 10, max: 20}}), targetWeight: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null])})), driftBand: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), fees: faker.helpers.arrayElement([{...getImportPortfolioV2ResponseTransactionFeesV2ResponseMock()},null,]), id: faker.string.uuid(), lastUpdatedAt: faker.date.past().toISOString().slice(0, 19) + 'Z', name: faker.string.alpha({length: {min: 10, max: 20}}), quoteCurrency: faker.string.alpha({length: {min: 10, max: 20}}), strategicAllocation: faker.helpers.arrayElement([{...getImportPortfolioV2ResponseStrategicAllocationV2ResponseMock()},null,]), ...overrideResponse})
+
+export const getClonePortfolioV2ResponseTransactionFeesV2ResponseMock = (overrideResponse: Partial<TransactionFeesV2Response> = {}): TransactionFeesV2Response => ({...{feeStructure: faker.helpers.arrayElement([{type: faker.helpers.arrayElement(['zeroFee'] as const)},{feeAmount: faker.string.alpha({length: {min: 10, max: 20}}), type: faker.helpers.arrayElement(['fixed'] as const)},{feeRate: faker.string.alpha({length: {min: 10, max: 20}}), maxFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), minFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), type: faker.helpers.arrayElement(['variable'] as const)},]), maxFeeImpact: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null])}, ...overrideResponse});
+
+export const getClonePortfolioV2ResponseStrategicAllocationV2ResponseMock = (overrideResponse: Partial<StrategicAllocationV2Response> = {}): StrategicAllocationV2Response => ({...{assetClassTargets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({assetClass: faker.helpers.arrayElement(['equity','bond','cash','crypto','commodity','other'] as const), targetWeight: faker.string.alpha({length: {min: 10, max: 20}})})), assetTargets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({asset: {provider: faker.helpers.arrayElement(['yf','kraken'] as const), symbol: faker.string.alpha({length: {min: 10, max: 20}})}, relativeTargetWeight: faker.string.alpha({length: {min: 10, max: 20}})}))}, ...overrideResponse});
+
+export const getClonePortfolioV2ResponseMock = (overrideResponse: Partial<Extract<PortfolioV2Response, object>> = {}): PortfolioV2Response => ({allocationMode: faker.helpers.arrayElement(Object.values(AllocationModeWire)), assets: Array.from({ length: faker.number.int({min: 1, max: 10}) }, (_, i) => i + 1).map(() => ({aclassOverride: faker.helpers.arrayElement([faker.helpers.arrayElement(['equity','bond','cash','crypto','commodity','other'] as const), null]), asset: {provider: faker.helpers.arrayElement(['yf','kraken'] as const), symbol: faker.string.alpha({length: {min: 10, max: 20}})}, averageBuyPrice: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), fees: faker.helpers.arrayElement([{...getClonePortfolioV2ResponseTransactionFeesV2ResponseMock()},null,]), manualPrice: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), quantity: faker.string.alpha({length: {min: 10, max: 20}}), targetWeight: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null])})), driftBand: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), fees: faker.helpers.arrayElement([{...getClonePortfolioV2ResponseTransactionFeesV2ResponseMock()},null,]), id: faker.string.uuid(), lastUpdatedAt: faker.date.past().toISOString().slice(0, 19) + 'Z', name: faker.string.alpha({length: {min: 10, max: 20}}), quoteCurrency: faker.string.alpha({length: {min: 10, max: 20}}), strategicAllocation: faker.helpers.arrayElement([{...getClonePortfolioV2ResponseStrategicAllocationV2ResponseMock()},null,]), ...overrideResponse})
 
 export const getSyncPortfoliosV2ResponseTransactionFeesV2ResponseMock = (overrideResponse: Partial<TransactionFeesV2Response> = {}): TransactionFeesV2Response => ({...{feeStructure: faker.helpers.arrayElement([{type: faker.helpers.arrayElement(['zeroFee'] as const)},{feeAmount: faker.string.alpha({length: {min: 10, max: 20}}), type: faker.helpers.arrayElement(['fixed'] as const)},{feeRate: faker.string.alpha({length: {min: 10, max: 20}}), maxFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), minFee: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null]), type: faker.helpers.arrayElement(['variable'] as const)},]), maxFeeImpact: faker.helpers.arrayElement([faker.string.alpha({length: {min: 10, max: 20}}), null])}, ...overrideResponse});
 
@@ -252,6 +266,30 @@ export const getSyncPortfoliosMockHandler = (overrideResponse?: SyncPortfoliosRe
   }, options)
 }
 
+export const getImportPortfolioV2MockHandler = (overrideResponse?: PortfolioV2Response | ((info: Parameters<HttpResponseResolver<PathParams, ImportPortfolioV2Request>>[0]) => Promise<PortfolioV2Response> | PortfolioV2Response), options?: RequestHandlerOptions) => {
+  return http.post<PathParams, ImportPortfolioV2Request>('*/v2/portfolios/import', async (info: Parameters<HttpResponseResolver<PathParams, ImportPortfolioV2Request>>[0]) => {
+
+
+    return HttpResponse.json(overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getImportPortfolioV2ResponseMock(),
+      { status: 201
+      })
+  }, options)
+}
+
+export const getClonePortfolioV2MockHandler = (overrideResponse?: PortfolioV2Response | ((info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => Promise<PortfolioV2Response> | PortfolioV2Response), options?: RequestHandlerOptions) => {
+  return http.post<{ id: string }>('*/v2/portfolios/:id/clone', async (info: Parameters<HttpResponseResolver<{ id: string }>>[0]) => {
+
+
+    return HttpResponse.json(overrideResponse !== undefined
+    ? (typeof overrideResponse === "function" ? await overrideResponse(info) : overrideResponse)
+    : getClonePortfolioV2ResponseMock(),
+      { status: 201
+      })
+  }, options)
+}
+
 export const getSyncPortfoliosV2MockHandler = (overrideResponse?: SyncPortfoliosV2Response | ((info: Parameters<HttpResponseResolver<PathParams, SyncPortfoliosV2Request>>[0]) => Promise<SyncPortfoliosV2Response> | SyncPortfoliosV2Response), options?: RequestHandlerOptions) => {
   return http.post<PathParams, SyncPortfoliosV2Request>('*/v2/sync/portfolios', async (info: Parameters<HttpResponseResolver<PathParams, SyncPortfoliosV2Request>>[0]) => {
 
@@ -277,5 +315,7 @@ export const getDCAPalAPIsMock = () => [
   getGetPricesV2MockHandler(),
   getGetPriceMockHandler(),
   getSyncPortfoliosMockHandler(),
+  getImportPortfolioV2MockHandler(),
+  getClonePortfolioV2MockHandler(),
   getSyncPortfoliosV2MockHandler()
 ]

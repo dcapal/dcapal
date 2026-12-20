@@ -18,7 +18,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tower::ServiceBuilder;
 use tower_http::trace::TraceLayer;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::{
     app::{
@@ -33,7 +33,7 @@ use crate::{
         workers::{market_discovery::MarketDiscoveryWorker, price_updater::PriceUpdaterWorker},
     },
     config::{Config, Postgres},
-    error::{DcaError, Result},
+    error::{DcaError, ErrorChain, Result},
     ports::{
         inbound::rest,
         outbound::{
@@ -44,6 +44,7 @@ use crate::{
             repository::{
                 ImportedRepository, MiscRepository, StatsRepository,
                 asset::AssetDirectory,
+                asset_cache::CachedAssetDirectory,
                 market_data::MarketDataRepository,
                 portfolio::PortfolioRepository,
                 postgres::{SqlxAssetDirectory, SqlxPortfolioRepository, SqlxUserRepository},
@@ -148,7 +149,9 @@ impl DcaServer {
             stats: Arc::new(StatsRepository::new(postgres.clone())),
             imported: Arc::new(ImportedRepository::new(postgres.clone())),
             portfolio: Arc::new(SqlxPortfolioRepository::new(postgres.clone())),
-            asset: Arc::new(SqlxAssetDirectory::new(postgres.clone())),
+            asset: Arc::new(CachedAssetDirectory::new(Arc::new(
+                SqlxAssetDirectory::new(postgres.clone()),
+            ))),
             user: Arc::new(SqlxUserRepository::new(postgres.clone())),
         });
 
@@ -161,17 +164,20 @@ impl DcaServer {
             ipapi: Arc::new(IpApi::new(http.clone(), &config.app.providers)),
         });
 
-        let asset_service = Arc::new(AssetService::new(
-            repos.asset.clone(),
-            Arc::new(ProviderRoutedAssetProvider::new(
-                Arc::new(CatalogFiatAssetProvider::new(providers.yahoo.clone())),
-                Arc::new(KrakenAssetProvider::new(repos.mkt_data.clone())),
-            )),
-        ));
+        let asset_service = Arc::new(
+            AssetService::new(
+                repos.asset.clone(),
+                Arc::new(ProviderRoutedAssetProvider::new(
+                    Arc::new(CatalogFiatAssetProvider::new(providers.yahoo.clone())),
+                    Arc::new(KrakenAssetProvider::new(repos.mkt_data.clone())),
+                )),
+            )
+            .with_listed_markets(repos.mkt_data.clone()),
+        );
         let services = Services {
             mkt_data: Arc::new(
                 MarketDataService::new(repos.mkt_data.clone())
-                    .with_live_prices(providers.yahoo.clone()),
+                    .with_listed_quotes(providers.yahoo.clone()),
             ),
             portfolio: Arc::new(PortfolioService::new(
                 repos.portfolio.clone(),
@@ -247,10 +253,16 @@ impl DcaServer {
             &self.ctx.repos.mkt_data,
             &self.ctx.services.mkt_data,
             &YahooFxFetcher::new(self.ctx.providers.clone()),
-            self.ctx.config.app.providers.price_provider,
             FxStartupPolicy::default(),
         )
         .await?;
+
+        // One query loads every catalog market, so the first readers find them in memory.
+        // A failure is not fatal: a cold cache reads through to the database.
+        match self.ctx.services.mkt_data.warm_up().await {
+            Ok(count) => info!("Warmed the market cache with {count} markets"),
+            Err(e) => warn!("Cannot warm the market cache: {}", ErrorChain(&e)),
+        }
 
         info!("Starting MarketDiscovery worker");
         {

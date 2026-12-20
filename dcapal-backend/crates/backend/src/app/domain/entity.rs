@@ -2,7 +2,10 @@ use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::{DateTime, app::infra::utils::Expiring};
+use crate::{
+    DateTime,
+    app::{domain::portfolio::Provider, infra::utils::Expiring},
+};
 
 /// Stable identifier used for a supported asset.
 pub type AssetId = String;
@@ -17,6 +20,39 @@ pub type MarketId = String;
 /// always have distinct market ids (`ab`+`cd` and `a`+`bcd` do not collide).
 pub fn market_id(base: &str, quote: &str) -> MarketId {
     format!("{base}/{quote}")
+}
+
+/// The identity of a stored market: the provider of its base asset and its [`MarketId`].
+///
+/// A market id alone is not unique: a Yahoo listing `ETH` quoted in USD and the Kraken
+/// crypto `ETH` are both `eth/usd`. Every lookup, update and cache of markets is keyed by
+/// provider and id together.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MarketKey {
+    /// Provider of the market's base asset (Kraken crypto, Yahoo cash and listings).
+    pub provider: Provider,
+    /// Id of the market within that provider.
+    pub id: MarketId,
+}
+
+impl MarketKey {
+    /// Creates the key of the market `id` of `provider`.
+    pub fn new(provider: Provider, id: impl Into<MarketId>) -> Self {
+        Self {
+            provider,
+            id: id.into(),
+        }
+    }
+
+    /// Key of a Kraken crypto market.
+    pub fn kraken(id: impl Into<MarketId>) -> Self {
+        Self::new(Provider::Kraken, id)
+    }
+
+    /// Key of a Yahoo market (fiat against fiat, or a listed asset).
+    pub fn yahoo(id: impl Into<MarketId>) -> Self {
+        Self::new(Provider::YF, id)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
@@ -69,6 +105,14 @@ impl Asset {
         match self {
             Asset::Crypto(a) => &a.id,
             Asset::Fiat(a) => &a.id,
+        }
+    }
+
+    /// Returns the provider that lists the asset: Kraken for crypto, Yahoo for fiat.
+    pub fn provider(&self) -> Provider {
+        match self {
+            Asset::Crypto(_) => Provider::Kraken,
+            Asset::Fiat(_) => Provider::YF,
         }
     }
 
@@ -259,6 +303,11 @@ impl Market {
             quote,
             price,
         }
+    }
+
+    /// Returns the identity of the market: its base asset's provider and its id.
+    pub fn key(&self) -> MarketKey {
+        MarketKey::new(self.base.provider(), self.id.clone())
     }
 
     /// Returns the latest cached price, if one is available.

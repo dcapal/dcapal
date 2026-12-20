@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use itertools::Itertools;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use rust_decimal::Decimal;
-use sqlx::query_as;
+use sqlx::{AssertSqlSafe, query_as, query_scalar};
 use uuid::Uuid;
 
 use crate::app::domain::{
@@ -19,7 +19,8 @@ use crate::app::domain::{
         is_percentage,
     },
     portfolio_sync::{
-        PortfolioContent, PortfolioVersion, StoredAsset, StoredPortfolio, SyncSnapshot,
+        OwnedPortfolio, PortfolioContent, PortfolioVersion, StoredAsset, StoredPortfolio,
+        SyncSnapshot,
     },
 };
 use crate::ports::outbound::repository::portfolio::PortfolioRepositoryError;
@@ -300,17 +301,8 @@ fn decode_snapshot(
     Ok(SyncSnapshot { portfolios })
 }
 
-impl SqlxPortfolioRepository {
-    /// Loads and decodes the complete v2 aggregate snapshot for one user in a
-    /// single repeatable-read, read-only transaction, so that the Portfolio
-    /// rows and their class targets come from the same state.
-    pub(super) async fn load_snapshot(&self, user_id: Uuid) -> Result<SyncSnapshot> {
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            .await?;
-        let rows = query_as::<_, SnapshotRow>(
-            "SELECT p.id AS portfolio_id,
+/// The columns and joins of the snapshot rows; callers add the `WHERE` and `ORDER BY`.
+const SNAPSHOT_ROWS_SQL: &str = "SELECT p.id AS portfolio_id,
                     p.name AS portfolio_name, p.currency AS portfolio_currency,
                     p.deleted AS portfolio_deleted,
                     p.last_updated_at AS portfolio_last_updated_at,
@@ -336,26 +328,80 @@ impl SqlxPortfolioRepository {
              LEFT JOIN assets_data AS ad ON ad.id = pa.assets_data_id
              LEFT JOIN portfolio_asset_allocation AS paa
                ON paa.portfolio_id = pa.portfolio_id
-              AND paa.portfolio_asset_id = pa.id
+              AND paa.portfolio_asset_id = pa.id";
+
+/// The class-target columns and joins; callers add the `WHERE` and `ORDER BY`.
+const CLASS_TARGET_ROWS_SQL: &str = "SELECT t.portfolio_id, t.asset_class, t.target_weight
+     FROM strategic_asset_class_targets AS t
+     JOIN portfolios AS p ON p.id = t.portfolio_id";
+
+impl SqlxPortfolioRepository {
+    /// Loads and decodes the complete v2 aggregate snapshot for one user in a
+    /// single repeatable-read, read-only transaction, so that the Portfolio
+    /// rows and their class targets come from the same state.
+    pub(super) async fn load_snapshot(&self, user_id: Uuid) -> Result<SyncSnapshot> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await?;
+        let rows = query_as::<_, SnapshotRow>(AssertSqlSafe(format!(
+            "{SNAPSHOT_ROWS_SQL}
              WHERE p.user_id = $1
-             ORDER BY p.id, pa.id",
-        )
+             ORDER BY p.id, pa.id"
+        )))
         .bind(user_id)
         .fetch_all(&mut *tx)
         .await?;
         // Class targets are loaded apart so they do not multiply the asset rows;
         // soft-deleted Portfolios are tombstones and need neither assets nor targets.
-        let class_target_rows = query_as::<_, ClassTargetRow>(
-            "SELECT t.portfolio_id, t.asset_class, t.target_weight
-             FROM strategic_asset_class_targets AS t
-             JOIN portfolios AS p ON p.id = t.portfolio_id
+        let class_target_rows = query_as::<_, ClassTargetRow>(AssertSqlSafe(format!(
+            "{CLASS_TARGET_ROWS_SQL}
              WHERE p.user_id = $1 AND NOT p.deleted
-             ORDER BY t.portfolio_id, t.asset_class",
-        )
+             ORDER BY t.portfolio_id, t.asset_class"
+        )))
         .bind(user_id)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         decode_snapshot(rows, class_target_rows)
+    }
+
+    /// Loads and decodes the one Portfolio `portfolio_id` (a tombstone included) with its
+    /// owner, in a single repeatable-read, read-only transaction, or `None` when no such
+    /// Portfolio exists. No other Portfolio of the owner is read.
+    pub(super) async fn load_one(&self, portfolio_id: Uuid) -> Result<Option<OwnedPortfolio>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await?;
+        let owner = query_scalar::<_, Uuid>("SELECT user_id FROM portfolios WHERE id = $1")
+            .bind(portfolio_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let rows = query_as::<_, SnapshotRow>(AssertSqlSafe(format!(
+            "{SNAPSHOT_ROWS_SQL}
+             WHERE p.id = $1
+             ORDER BY pa.id"
+        )))
+        .bind(portfolio_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let class_target_rows = query_as::<_, ClassTargetRow>(AssertSqlSafe(format!(
+            "{CLASS_TARGET_ROWS_SQL}
+             WHERE p.id = $1 AND NOT p.deleted
+             ORDER BY t.asset_class"
+        )))
+        .bind(portfolio_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let portfolio = decode_snapshot(rows, class_target_rows)?
+            .portfolios
+            .into_iter()
+            .next();
+        Ok(portfolio.map(|portfolio| OwnedPortfolio { owner, portfolio }))
     }
 }

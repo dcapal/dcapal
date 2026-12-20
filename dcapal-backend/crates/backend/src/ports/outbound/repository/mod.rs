@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::{DateTime, error::Result};
 pub mod asset;
+pub mod asset_cache;
 pub mod market_data;
 pub mod portfolio;
 /// PostgreSQL-backed repository implementations.

@@ -8,12 +8,19 @@ use crate::{
     DateTime,
     app::{
         commands::lookup_assets::LookupAssetsCommand,
-        domain::asset::{AssetRef, MetadataSource, ResolvedAsset, StoredAsset},
+        domain::{
+            asset::{AssetRef, MetadataSource, ResolvedAsset, StoredAsset},
+            listed::{FirstPrice, ListedSeed},
+            portfolio::{AssetClass, Provider},
+        },
         infra::stats::{SyncEvent, SyncStage, record_sync_event},
     },
     ports::outbound::{
-        adapter::{AssetProvider, AssetProviderError},
-        repository::asset::{AssetDirectory, AssetDirectoryError},
+        adapter::{AssetProvider, AssetProviderError, ProviderAsset},
+        repository::{
+            asset::{AssetDirectory, AssetDirectoryError},
+            market_data::ListedMarketStore,
+        },
     },
 };
 
@@ -75,6 +82,9 @@ pub struct ResolvedAssets {
     /// is recorded and the row is not retried before [`CONFIRM_RETRY_COOLDOWN`].
     /// Provider outages are not recorded.
     pub attempted: Vec<AssetRef>,
+    /// The latest price each Yahoo lookup of `to_upsert` carried, when it carried a
+    /// usable one. Stored as the first price of the asset's market at onboarding.
+    pub first_prices: Vec<FirstPrice>,
 }
 
 impl ResolvedAssets {
@@ -98,6 +108,7 @@ enum LookupPurpose {
 pub struct AssetService {
     directory: Arc<dyn AssetDirectory>,
     provider: Arc<dyn AssetProvider>,
+    listed_markets: Option<Arc<dyn ListedMarketStore>>,
 }
 
 impl AssetService {
@@ -106,7 +117,15 @@ impl AssetService {
         Self {
             directory,
             provider,
+            listed_markets: None,
         }
+    }
+
+    /// Makes onboarding create the market (and store the first price) of every Yahoo
+    /// listed asset it stores.
+    pub fn with_listed_markets(mut self, store: Arc<dyn ListedMarketStore>) -> Self {
+        self.listed_markets = Some(store);
+        self
     }
 
     /// Reads the directory only, never contacting a provider.
@@ -192,6 +211,7 @@ impl AssetService {
             .await;
 
         let mut to_upsert = Vec::new();
+        let mut first_prices = Vec::new();
         let mut to_confirm = Vec::new();
         let mut attempted = Vec::new();
         let mut unresolved = Vec::new();
@@ -201,12 +221,14 @@ impl AssetService {
             match (purpose, outcome) {
                 (LookupPurpose::New, Ok(Some(found))) => {
                     new_resolved += 1;
+                    first_prices.extend(first_price_of(&found));
                     to_upsert.push(found.asset);
                 }
                 (LookupPurpose::New, Ok(None)) => unresolved.push(reference),
                 (LookupPurpose::New, Err(error)) => outage = outage.or(Some(error)),
                 (LookupPurpose::Refresh, Ok(Some(found))) => {
                     if found.name_authoritative {
+                        first_prices.extend(first_price_of(&found));
                         to_upsert.push(found.asset);
                     } else {
                         // The provider does not vouch for the name, which
@@ -241,10 +263,12 @@ impl AssetService {
         to_upsert.sort_by_cached_key(|asset| order.get(&AssetRef::from(asset)).copied());
         to_confirm.sort_by_key(|reference| order.get(reference).copied());
         attempted.sort_by_key(|reference| order.get(reference).copied());
+        first_prices.sort_by_key(|first: &FirstPrice| order.get(&first.asset).copied());
         Ok(ResolvedAssets {
             to_upsert,
             to_confirm,
             attempted,
+            first_prices,
         })
     }
 
@@ -257,10 +281,12 @@ impl AssetService {
         to_upsert: &[ResolvedAsset],
         to_confirm: &[AssetRef],
         attempted: &[AssetRef],
+        first_prices: &[FirstPrice],
     ) -> Result<(), AssetDirectoryError> {
         let _timer = SyncStage::Onboard.timer();
         if !to_upsert.is_empty() {
             self.directory.upsert_resolved(to_upsert).await?;
+            self.onboard_listed_markets(to_upsert, first_prices).await;
         }
         if !to_confirm.is_empty() {
             self.directory.confirm(to_confirm).await?;
@@ -272,6 +298,54 @@ impl AssetService {
         }
         Ok(())
     }
+
+    /// Gives every Yahoo listed asset among `stored` its market, priced with the first
+    /// price its lookup carried.
+    ///
+    /// A failure is logged and not reported: the asset is stored and the price worker
+    /// creates any missing market on its next pass, so a synchronization never fails
+    /// because of it.
+    async fn onboard_listed_markets(&self, stored: &[ResolvedAsset], first_prices: &[FirstPrice]) {
+        let Some(store) = &self.listed_markets else {
+            return;
+        };
+        let first_quotes = first_prices
+            .iter()
+            .map(|first| (&first.asset, &first.quote))
+            .collect::<HashMap<_, _>>();
+        let seeds = stored
+            .iter()
+            .filter(|asset| is_listed_in_yahoo(asset.provider, asset.asset_class))
+            .map(|asset| {
+                let asset = AssetRef::from(asset);
+                let first_price = first_quotes.get(&asset).map(|quote| (*quote).clone());
+                ListedSeed { asset, first_price }
+            })
+            .collect::<Vec<_>>();
+        if seeds.is_empty() {
+            return;
+        }
+        if let Err(error) = store.store_listed_markets(&seeds).await {
+            tracing::warn!(
+                count = seeds.len(),
+                "Cannot store the markets of onboarded listed assets: {}",
+                crate::error::ErrorChain(&error)
+            );
+        }
+    }
+}
+
+/// Tells whether an asset is Yahoo listed: a Yahoo asset that is not cash.
+pub fn is_listed_in_yahoo(provider: Provider, class: AssetClass) -> bool {
+    provider == Provider::YF && class != AssetClass::Cash
+}
+
+/// The first price a provider lookup carried, tagged with the asset it belongs to.
+fn first_price_of(found: &ProviderAsset) -> Option<FirstPrice> {
+    found.first_price.clone().map(|quote| FirstPrice {
+        asset: AssetRef::from(&found.asset),
+        quote,
+    })
 }
 
 /// Tells whether a client-supplied row may be refreshed now: it was never
@@ -346,6 +420,7 @@ mod tests {
         ProviderAsset {
             asset,
             name_authoritative: true,
+            first_price: None,
         }
     }
 
@@ -508,6 +583,7 @@ mod tests {
                     ..asset(r.symbol())
                 },
                 name_authoritative: false,
+                first_price: None,
             }))
         });
 
@@ -752,10 +828,108 @@ mod tests {
         let service = service(directory, MockAssetProvider::new());
 
         service
-            .onboard(&[asset("A")], &[reference("C")], &[reference("D")])
+            .onboard(&[asset("A")], &[reference("C")], &[reference("D")], &[])
             .await
             .unwrap();
-        service.onboard(&[], &[], &[]).await.unwrap();
+        service.onboard(&[], &[], &[], &[]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn onboarding_gives_listed_assets_their_market_with_the_first_price() {
+        // GIVEN a Yahoo equity, a Yahoo cash asset and a Kraken crypto asset to upsert, and
+        // the first price the equity's lookup carried,
+        // WHEN they are onboarded with a listed-market store,
+        // THEN the store receives the equity alone, with its first price.
+        use crate::{
+            app::domain::listed::ListedQuote,
+            ports::outbound::repository::market_data::MockListedMarketStore,
+        };
+        let mut directory = MockAssetDirectory::new();
+        directory.expect_upsert_resolved().returning(|_| Ok(()));
+        let cash = ResolvedAsset {
+            asset_class: AssetClass::Cash,
+            ..asset("EUR")
+        };
+        let crypto = ResolvedAsset {
+            provider: Provider::Kraken,
+            asset_class: AssetClass::Crypto,
+            ..asset("BTC")
+        };
+        let quote = ListedQuote {
+            price: 12.5,
+            currency: "EUR".into(),
+            observed_at: None,
+        };
+        let expected = quote.clone();
+        let mut store = MockListedMarketStore::new();
+        store
+            .expect_store_listed_markets()
+            .withf(move |seeds| {
+                seeds.len() == 1
+                    && seeds[0].asset == reference("VWCE")
+                    && seeds[0].first_price.as_ref() == Some(&expected)
+            })
+            .times(1)
+            .returning(|_| Ok(()));
+        let service =
+            service(directory, MockAssetProvider::new()).with_listed_markets(Arc::new(store));
+        let first = FirstPrice {
+            asset: reference("VWCE"),
+            quote,
+        };
+
+        service
+            .onboard(&[asset("VWCE"), cash, crypto], &[], &[], &[first])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failing_listed_market_store_does_not_fail_onboarding() {
+        // GIVEN a listed-market store that fails,
+        // WHEN a listed asset is onboarded,
+        // THEN onboarding still succeeds: the price worker creates the market later.
+        use crate::ports::outbound::repository::market_data::MockListedMarketStore;
+        let mut directory = MockAssetDirectory::new();
+        directory.expect_upsert_resolved().returning(|_| Ok(()));
+        let mut store = MockListedMarketStore::new();
+        store
+            .expect_store_listed_markets()
+            .returning(|_| Err(crate::error::DcaError::Generic("db down".into())));
+        let service =
+            service(directory, MockAssetProvider::new()).with_listed_markets(Arc::new(store));
+
+        let result = service.onboard(&[asset("VWCE")], &[], &[], &[]).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn resolving_carries_the_first_price_of_new_listed_assets() {
+        // GIVEN a provider whose lookup of an unknown asset carries a price,
+        // WHEN the asset is resolved,
+        // THEN the resolution reports the price next to the asset to upsert.
+        let directory = directory_with(vec![]);
+        let mut provider = MockAssetProvider::new();
+        provider.expect_lookup().returning(|r| {
+            Ok(Some(ProviderAsset {
+                first_price: Some(crate::app::domain::listed::ListedQuote {
+                    price: 3.0,
+                    currency: "GBp".into(),
+                    observed_at: None,
+                }),
+                ..vouched(asset(r.symbol()))
+            }))
+        });
+
+        let resolved = service(directory, provider)
+            .resolve(&[reference("VOD.L")])
+            .await
+            .unwrap();
+
+        assert_eq!(resolved.first_prices.len(), 1);
+        assert_eq!(resolved.first_prices[0].asset, reference("VOD.L"));
+        assert_eq!(resolved.first_prices[0].quote.price, 3.0);
     }
 
     #[tokio::test]
@@ -864,9 +1038,9 @@ mod tests {
         let service = service(directory, MockAssetProvider::new());
 
         service
-            .onboard(&[], &[], &[reference("A"), reference("B")])
+            .onboard(&[], &[], &[reference("A"), reference("B")], &[])
             .await
             .unwrap();
-        service.onboard(&[], &[], &[]).await.unwrap();
+        service.onboard(&[], &[], &[], &[]).await.unwrap();
     }
 }
