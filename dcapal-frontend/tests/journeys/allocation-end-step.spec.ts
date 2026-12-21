@@ -9,6 +9,20 @@ import {
 
 const INVEST_STEP = 40;
 
+/*
+ * These journeys run the real wasm optimizer in a Web Worker. Under the e2e
+ * MSW service worker, Firefox never completes the worker's synchronous
+ * importScripts() chunk loading (a blob worker calling importScripts hangs while
+ * the service worker controls the page, and works with serviceWorkers
+ * blocked), so the worker never sends its init message. The app itself is not
+ * affected: production has no service worker and the production-mock journey
+ * covers the solver on a production build.
+ */
+test.skip(
+  ({ browserName }) => browserName === "firefox",
+  "MSW service worker blocks worker importScripts in Firefox"
+);
+
 /** Opens the Invest step of a seeded portfolio. */
 const openInvestStep = async (page: Page, portfolio: PortfolioFixture) => {
   await seedPersistedState(page, {
