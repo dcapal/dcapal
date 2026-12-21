@@ -1,0 +1,61 @@
+{
+  "description": "GIVEN two assets with the same 33 EUR price and 50% targets, one forceFractional and one wholeOnly. WHEN 200 EUR are allocated. THEN the forceFractional asset receives its full 100 EUR as a fractional quantity (3.03030303 units) while the wholeOnly asset buys 3 whole units (99 EUR) and leaves 1 EUR unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 200,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FORCE"
+        },
+        "quantity": 0,
+        "price": 33,
+        "unit": "forceFractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WHOLE"
+        },
+        "quantity": 0,
+        "price": 33,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FORCE"
+        },
+        "proposedQuantity": 3.03030303,
+        "proposedValue": 100,
+        "action": "buy"
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WHOLE"
+        },
+        "proposedQuantity": 3,
+        "proposedValue": 99,
+        "action": "buy"
+      }
+    ],
+    "totals": {
+      "unallocatedCash": 1
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "description": "GIVEN a zero-fee portfolio policy, one asset with an explicit 2 EUR fixed fee and one with a 1% variable fee clamped to 1..10 EUR. WHEN 1000 EUR are split 50/50. THEN each buys 500 EUR, the fixed asset pays 2 EUR (0.4% impact), the variable one pays 5 EUR (1% impact) and the total fees are 7 EUR.",
+  "input": {
+    "version": 1,
+    "budget": 1000,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FIXED"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50,
+        "fees": {
+          "mode": "explicit",
+          "feeStructure": {
+            "type": "fixed",
+            "feeAmount": 2
+          }
+        }
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "VARIABLE"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50,
+        "fees": {
+          "mode": "explicit",
+          "feeStructure": {
+            "type": "variable",
+            "feeRate": 0.01,
+            "minFee": 1,
+            "maxFee": 10
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FIXED"
+        },
+        "tradeValue": 500,
+        "fee": 2,
+        "feeImpact": 0.004
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "VARIABLE"
+        },
+        "tradeValue": 500,
+        "fee": 5,
+        "feeImpact": 0.01
+      }
+    ],
+    "totals": {
+      "totalFees": 7,
+      "allocatedBudget": 1000
+    }
+  }
+}

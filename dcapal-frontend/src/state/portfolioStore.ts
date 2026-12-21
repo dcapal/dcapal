@@ -9,6 +9,7 @@ import type { SyncPortfoliosResponse } from "@dcapal/api-client";
 import { syncPortfoliosAPI } from "@/api/portfolioSync";
 import { REFRESH_PRICE_INTERVAL_SEC } from "@app/config";
 import { roundAmount, roundPrice } from "@utils/index.js";
+import { roundWeight } from "@utils/precision";
 import {
   ACLASS,
   FeeType,
@@ -761,7 +762,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
               ...pfolio.assets,
               [symbol]: {
                 ...pfolio.assets[symbol],
-                targetWeight: weight || 0,
+                targetWeight: roundWeight(weight || 0),
               },
             },
             lastUpdatedAt: Date.now(),

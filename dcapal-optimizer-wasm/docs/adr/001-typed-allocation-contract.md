@@ -1,0 +1,21 @@
+# ADR 001: Typed allocation contract on the existing optimizer
+
+The optimizer's advanced path now speaks a versioned, typed camelCase contract (`src/contract/`): a typed input and a typed result with structured errors, replacing the previous string-keyed maps and `Err(String)` validation. The existing `AdvancedOptimizer` algorithm is extended in place; there is no second optimizer, and the Analyze path (`suggestions.rs`) and its input are unchanged.
+
+## Decisions
+
+- **One optimizer, low-level settings.** The input carries `buyOnly` and `useAllBudget`. Product wording such as "operation" stays in the frontend. Buy-only never decreases a quantity; buy-and-sell sells over-allocated assets under the same unit rules and fee policy as buys, and the proceeds fund buys.
+- **Strategic targets are derived by the optimizer.** The input is either absolute target weights or Asset Class targets plus per-asset relative weights, from which the optimizer derives `classTarget * relativeTarget / 100`. This departs from the earlier plan (#747/#771) in which the caller sends already-normalized absolute weights; keeping the derivation next to the allocation removes a second place where totals and blocked classes must be validated. Exact 100% totals are required (within `WEIGHT_SUM_TOLERANCE`, 0.005 percentage points, to absorb floating-point noise), and a positive class target with no assets is a blocking error.
+- **Structured outcomes.** Results are `solved`, `partial` (asset-level blockers; valid rows stay visible), `noOp` or `invalidInput` (global errors, no rows). Errors carry a machine-readable code and, when relevant, the asset or class. All problems found are reported together, in an order independent of the input order. Only a value that does not match the wire shape is rejected at the wasm boundary as an exception.
+- **Determinism.** Assets are keyed and iterated by `(provider, symbol)`; ties (including in `unblock_ties`) are broken by that order. The test runner re-solves every scenario with reversed and rotated asset order and requires identical output.
+- **Preserve holdings.** Existing fractional holdings of whole-unit assets are no longer truncated; only newly traded units are rounded.
+- **Units on the wire.** Weights are percentages in `[0, 100]`; rates (`maxFeeImpact`, `feeRate`) are fractions in `[0, 1]`. Unit-rule resolution (`unknown` to the class default) is the caller's job; `forceFractional` behaves as `fractional` and records the investor's override.
+- **Precision.** Weights are rounded to 6 decimals as a fraction (4 decimals of a percent) after normalization to 100 (totals within `WEIGHT_SUM_TOLERANCE`, 0.005 percentage points). A positive weight that rounds to zero is rejected with `targetWeightTooSmall` naming the asset, since rounding it to zero would liquidate the asset; this matters most with strategic targets, where class target times relative weight can fall below the precision. Prices keep 10 decimals (`PRICE_DECIMALS`) and are validated as positive after rounding, so a price below 1e-10 is `invalidPrice` instead of a division by zero; amounts keep 4 decimals and shares 8. A fractional asset whose remaining gap buys zero shares is closed, and the allocation loop is capped at `MAX_ALLOCATION_STEPS` (10,000) rounds, closing the assets still open, so no input can keep the optimizer looping.
+- **Fees.** Each asset inherits the portfolio fee policy, overrides it with zero, or supplies its own. Fees (fixed, or variable with `minFee <= maxFee`) are reported per trade with their fee impact, and trades above the maximum fee impact are blocked with their fee-rejected allocation. Sell fees are deducted from sale proceeds. Fees are reported, not reserved out of the budget (unchanged behavior).
+- **Drift bands are reserved.** The optional `driftBand` input field exists so the contract can grow (#778); any value is rejected with `driftBandUnsupported` until it is implemented.
+
+## Considered options
+
+- A second, strict optimizer next to the existing one: rejected; the extra inputs generalize today's behavior, and two optimizers would diverge.
+- Caller-normalized absolute weights only: rejected for the validation duplication described above. Plain absolute weights remain supported.
+- Silently renormalizing weights that do not sum to 100%: rejected; it hides data errors from the investor.

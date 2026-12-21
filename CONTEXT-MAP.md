@@ -9,7 +9,7 @@
 ## Relationships
 
 - **Frontend → Backend**: requests asset data, prices, and imported portfolio data; authenticated users can synchronize saved portfolios.
-- **Frontend → Optimizer**: sends the current portfolio, target weights, investment budget, fee policy, buy-only mode, budget-use preference, and unit rules; receives an allocation recommendation, any fee-rejected allocation, and unallocated cash.
+- **Frontend → Optimizer**: sends a versioned, typed input (current holdings with unit rules and fee overrides, budget, buy-only and budget-use settings, portfolio fee policy, and either absolute target weights or strategic Asset Class targets with relative weights); receives a typed allocation recommendation (status, structured errors, one row per asset with signed trades, fees, fee impact and reason codes, fee-rejected allocations, and totals including unallocated cash and sale proceeds). The optimizer derives absolute weights from strategic targets. See the [optimizer contract ADR](./dcapal-optimizer-wasm/docs/adr/001-typed-allocation-contract.md).
 
 ## Shared language
 

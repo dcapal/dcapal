@@ -54,7 +54,17 @@
       "portfolioUpdated": "Portfoglio aggiornato",
       "portfolioAlreadyUpdated": "Il portafoglio è già stato aggiornato",
       "assetsUpdated": "asset aggiornati",
-      "noAssetsToUpdate": "Nessun asset da aggiornare"
+      "noAssetsToUpdate": "Nessun asset da aggiornare",
+      "blocked": "Non allocabile",
+      "reasonsLabel": "Motivi",
+      "noOpNotice": "Il tuo portafoglio è già allineato ai target: nessuna operazione necessaria.",
+      "partialNotice": "Alcuni asset non possono essere allocati. Controlla i motivi evidenziati qui sotto.",
+      "reason": {
+        "priceTooHigh": "Una singola unità costa più del budget disponibile per questo asset.",
+        "feeImpactTooHigh": "Le commissioni su questa operazione supererebbero l'impatto massimo impostato.",
+        "sellUnitTooLarge": "Vendere un'unità intera supererebbe il peso target.",
+        "aboveTarget": "Sopra il peso target: lasciato invariato perché sono consentiti solo acquisti."
+      }
     },
     "assetCard": {
       "price": "Prezzo",

@@ -1,9 +1,10 @@
 import { useMediaQuery } from "@react-hook/media-query";
 import React from "react";
 import { MEDIA_SMALL } from "@app/config";
-import { UNALLOCATED_CASH } from ".";
+import { UNALLOCATED_CASH } from "./allocationView";
 import { roundAmount, roundDecimals } from "@utils/index.js";
-import { ACLASS, FeeType, useCurrentPortfolio } from "@/state/portfolioStore";
+import { formatPrice } from "@utils/precision";
+import { ACLASS, useCurrentPortfolio } from "@/state/portfolioStore";
 import { useTranslation } from "react-i18next";
 
 const amtFmt = {
@@ -26,41 +27,24 @@ const feeImpactFmt = {
   maximumFractionDigits: 4,
 };
 
-const feeAmount = (fees, amount) => {
-  if (!fees || !amount) return 0;
-
-  switch (fees.feeStructure.type) {
-    case FeeType.ZERO_FEE:
-      return 0;
-    case FeeType.FIXED:
-      return amount > 0 ? fees.feeStructure.feeAmount : 0;
-    case FeeType.VARIABLE:
-      return Math.min(
-        Math.max(
-          (fees.feeStructure.feeRate * amount) / 100,
-          fees.feeStructure.minFee
-        ),
-        fees.feeStructure.maxFee || Infinity
-      );
-    default:
-      return 0;
-  }
-};
-
 export const AllocateCard = ({
   symbol,
   name,
   aclass,
   qty,
-  oldQty,
   price,
   amount,
   oldAmount,
   weight,
   oldWeight,
   targetWeight,
-  fees,
-  theoAlloc,
+  tradeQty,
+  fee,
+  feeImpact,
+  action,
+  status,
+  reasonCodes,
+  feeRejected,
 }) => {
   const { t, i18n } = useTranslation();
   const quoteCcy = useCurrentPortfolio()?.quoteCcy || "";
@@ -73,30 +57,22 @@ export const AllocateCard = ({
     priceFmt
   );
 
-  const actionIcon = qty === oldQty ? "🏦" : qty > oldQty ? "📈" : "📉";
+  const isBlocked = status === "blocked" || action === "blocked";
+  const actionIcon = isBlocked
+    ? "⚠️"
+    : tradeQty > 0
+      ? "📈"
+      : tradeQty < 0
+        ? "📉"
+        : "🏦";
 
-  const amountFees = feeAmount(fees, Math.abs(diffAmount));
-  const feeImpact =
-    diffAmount === 0 ? 0 : (amountFees / Math.abs(diffAmount)) * 100;
+  const amountFees = fee || 0;
 
-  const theo = (() => {
-    if (!theoAlloc || theoAlloc.shares === oldQty) return null;
-
-    const diffQty = Math.abs(theoAlloc.shares - oldQty);
-    const action =
-      theoAlloc.shares > oldQty ? "endStep.bought" : "endStep.sold";
-
-    const diffAmount = Math.abs(theoAlloc.amount - (oldAmount || 0));
-    const feeImpact = (theoAlloc.fees / diffAmount) * 100;
-
-    return {
-      diffQty: diffQty,
-      action: action,
-      fees: theoAlloc.fees,
-      amount: diffAmount,
-      feeImpact: feeImpact,
-    };
-  })();
+  // Buy (or sell) that the optimizer dropped because of its fee impact
+  const theo = feeRejected && {
+    ...feeRejected,
+    actionKey: feeRejected.action === "buy" ? "endStep.bought" : "endStep.sold",
+  };
 
   const bgColor =
     diffAmount > 0
@@ -160,21 +136,24 @@ export const AllocateCard = ({
         {qty >= 0 && (
           <div className="flex gap-1 px-3 py-2 mt-[5px] rounded-md bg-blue-100/50">
             <span>{actionIcon}</span>
-            {qty > oldQty && (
+            {tradeQty > 0 && (
               <span className="font-light">
-                {t("endStep.buy")} {roundDecimals(qty - oldQty, 6)}{" "}
+                {t("endStep.buy")} {roundDecimals(tradeQty, 6)}{" "}
                 <span className="uppercase">{symbol}</span> @ {price}{" "}
                 <span className="uppercase">{quoteCcy}</span>
               </span>
             )}
-            {qty < oldQty && (
+            {tradeQty < 0 && (
               <span className="font-light">
-                {t("endStep.sell")} {roundDecimals(oldQty - qty, 6)}{" "}
+                {t("endStep.sell")} {roundDecimals(-tradeQty, 6)}{" "}
                 <span className="uppercase">{symbol}</span> @ {price}{" "}
                 <span className="uppercase">{quoteCcy}</span>
               </span>
             )}
-            {qty === oldQty && (
+            {isBlocked && (
+              <span className="font-light italic">{t("endStep.blocked")}</span>
+            )}
+            {tradeQty === 0 && !isBlocked && (
               <span className="font-light italic">
                 {aclass === ACLASS.CRYPTO
                   ? t("endStep.nothingToTradeHodl")
@@ -182,6 +161,18 @@ export const AllocateCard = ({
               </span>
             )}
           </div>
+        )}
+        {reasonCodes?.length > 0 && (
+          <ul
+            className="flex flex-col gap-1 px-3 py-2 mt-[5px] rounded-md bg-amber-100/60"
+            aria-label={t("endStep.reasonsLabel")}
+          >
+            {reasonCodes.map((code) => (
+              <li key={code} className="font-light italic">
+                {t(`endStep.reason.${code}`)}
+              </li>
+            ))}
+          </ul>
         )}
         {qty < 0 && symbol === quoteCcy && (
           <div className="flex gap-1 px-3 py-2 mt-[5px] rounded-md bg-blue-100/50">
@@ -322,10 +313,10 @@ export const AllocateCard = ({
             <div className="flex gap-1 px-3 py-2 mt-[5px] rounded-md bg-gray-200/50">
               <span>ℹ️</span>
               <span className="font-light italic">
-                {t("endStep.shouldHave")} {t(theo?.action)}{" "}
-                {roundDecimals(theo?.diffQty, 6)}{" "}
+                {t("endStep.shouldHave")} {t(theo?.actionKey)}{" "}
+                {roundDecimals(theo?.quantity, 6)}{" "}
                 <span className="uppercase">{symbol}</span> @{" "}
-                {price.toLocaleString(i18n.language, priceFmt)}{" "}
+                {formatPrice(price, i18n.language)}{" "}
                 <span className="uppercase">{quoteCcy}</span> (
                 {roundAmount(theo?.amount).toLocaleString(
                   i18n.language,
@@ -333,7 +324,7 @@ export const AllocateCard = ({
                 )}{" "}
                 <span className="uppercase">{quoteCcy}</span>){" "}
                 {t("endStep.butWouldHavePaid")}{" "}
-                {theo?.fees.toLocaleString(i18n.language, amtFmt)}{" "}
+                {theo?.fee.toLocaleString(i18n.language, amtFmt)}{" "}
                 <span className="uppercase">{quoteCcy}</span>{" "}
                 {t("endStep.worthOfFees")} (
                 {theo?.feeImpact.toLocaleString(i18n.language, feeImpactFmt)}%{" "}

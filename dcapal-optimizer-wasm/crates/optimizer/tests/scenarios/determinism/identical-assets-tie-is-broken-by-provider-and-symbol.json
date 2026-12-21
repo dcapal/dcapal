@@ -1,0 +1,94 @@
+{
+  "description": "GIVEN four identical whole-unit assets (10 EUR each, 25% target, none held) and a 20 EUR budget that must all be used, so no asset can reach its own 5 EUR target and the leftover goes to a tie. WHEN the budget is allocated, whatever the order in which the assets are supplied (the runner also re-solves reversed and rotated copies of every scenario). THEN the asset that wins the tie is always the first by provider and then symbol (a/A), which buys both units.",
+  "input": {
+    "version": 1,
+    "budget": 20,
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "b",
+          "symbol": "D"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "a",
+          "symbol": "C"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "b",
+          "symbol": "B"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "a",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "a",
+          "symbol": "A"
+        },
+        "proposedQuantity": 2,
+        "action": "buy"
+      },
+      {
+        "id": {
+          "provider": "a",
+          "symbol": "C"
+        },
+        "proposedQuantity": 0
+      },
+      {
+        "id": {
+          "provider": "b",
+          "symbol": "B"
+        },
+        "proposedQuantity": 0
+      },
+      {
+        "id": {
+          "provider": "b",
+          "symbol": "D"
+        },
+        "proposedQuantity": 0
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 20,
+      "unallocatedCash": 0
+    }
+  }
+}

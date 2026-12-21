@@ -1,0 +1,68 @@
+{
+  "description": "GIVEN a buy-only portfolio where a whole-unit asset holds 10.5 units and is above its target weight, and a fractional asset is empty. WHEN 100 EUR are allocated. THEN the over-allocated asset keeps exactly 10.5 units (the fractional holding is not truncated and nothing is sold) with a hold action, and all the budget goes to the fractional asset.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WHOLE"
+        },
+        "quantity": 10.5,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FRAC"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 70
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "totals": {
+      "allocatedBudget": 100,
+      "unallocatedCash": 0,
+      "saleProceeds": 0,
+      "projectedValue": 205
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WHOLE"
+        },
+        "proposedQuantity": 10.5,
+        "tradeQuantity": 0,
+        "action": "hold",
+        "status": "ok",
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FRAC"
+        },
+        "proposedQuantity": 100,
+        "tradeValue": 100,
+        "action": "buy"
+      }
+    ]
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "description": "GIVEN a 50% whole-unit asset priced 100 EUR and a 50% fractional asset, and a 60 EUR budget. WHEN the budget is allocated. THEN a single unit of the whole-unit asset is unaffordable, so it is blocked with priceTooHigh while the valid fractional row is still returned and bought up to its 30 EUR target. The result is partial.",
+  "input": {
+    "version": 1,
+    "budget": 60,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EXPENSIVE"
+        },
+        "quantity": 0,
+        "price": 100,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "CHEAP"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EXPENSIVE"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "priceTooHigh"
+        ],
+        "tradeQuantity": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "CHEAP"
+        },
+        "action": "buy",
+        "status": "ok",
+        "tradeValue": 30
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 30,
+      "unallocatedCash": 30
+    }
+  }
+}

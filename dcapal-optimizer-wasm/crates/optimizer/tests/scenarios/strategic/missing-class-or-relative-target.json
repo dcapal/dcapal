@@ -1,0 +1,58 @@
+{
+  "description": "GIVEN strategic targets where one asset has no asset class, one belongs to a class without a class target, and one has no relative target. WHEN the optimizer is asked to allocate. THEN each is reported (missingAssetClass, unknownAssetClass, missingTarget).",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 100
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional"
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "ghost",
+        "relativeTarget": 100
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "C"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "equity"
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "missingAssetClass",
+      "unknownAssetClass",
+      "missingTarget"
+    ]
+  }
+}

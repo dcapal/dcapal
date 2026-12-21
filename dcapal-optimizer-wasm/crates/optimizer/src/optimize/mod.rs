@@ -6,6 +6,30 @@ use serde::{Deserialize, Serialize};
 
 use crate::AMOUNT_DECIMALS;
 
+/// Stable identity of an asset: the market data provider and the symbol within
+/// it. The derived ordering is by provider and then symbol, and is the order
+/// used everywhere the optimizer iterates over assets.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AssetId {
+    pub provider: String,
+    pub symbol: String,
+}
+
+/// Machine-readable explanation of why a recommendation for an asset differs
+/// from what its target weight alone would ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReasonCode {
+    /// A whole-unit asset costs more than the budget available to it.
+    PriceTooHigh,
+    /// The fee impact of the candidate trade exceeds the accepted maximum.
+    FeeImpactTooHigh,
+    /// The asset is over-allocated but a single whole unit is more than the excess.
+    SellUnitTooLarge,
+    /// Buy-only: the asset is above its target weight and is left untouched.
+    AboveTarget,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactionFees {

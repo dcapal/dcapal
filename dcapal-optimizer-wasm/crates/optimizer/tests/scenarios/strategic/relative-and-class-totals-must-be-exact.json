@@ -1,0 +1,49 @@
+{
+  "description": "GIVEN strategic targets where the class targets sum to 90% and the equity assets' relative weights sum to 90%. WHEN the optimizer is asked to allocate. THEN both problems are reported as separate structured errors (classTargetSumInvalid and relativeTargetSumInvalid) instead of silently renormalizing.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 90
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ1"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 60
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ2"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 30
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "classTargetSumInvalid",
+      "relativeTargetSumInvalid"
+    ]
+  }
+}

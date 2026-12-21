@@ -1,47 +1,24 @@
 import { Solver } from "dcapal-optimizer-wasm";
 import { expose } from "threads/worker";
 
-const buildProblemInput = (
-  budget,
-  assets,
-  pfolioCcy,
-  fees,
-  isBuyOnly,
-  useAllBudget
-) => {
-  return {
-    type: "advanced",
-    budget: budget,
-    pfolio_ccy: pfolioCcy,
-    assets: {
-      ...assets,
-    },
-    is_buy_only: isBuyOnly,
-    use_all_budget: useAllBudget,
-    fees: fees,
-  };
-};
-
 expose({
-  async makeAndSolve(budget, assets, pfolioCcy, fees, isBuyOnly, useAllBudget) {
-    if (Number.isNaN(budget) || budget < 0) return null;
-    if (!assets || Object.keys(assets).length === 0) return null;
-
-    const input = buildProblemInput(
-      budget,
-      assets,
-      pfolioCcy,
-      fees,
-      isBuyOnly,
-      useAllBudget
-    );
-
-    const handle = Solver.build_problem(input);
-    const solution = Solver.solve(handle);
-    if (!Solver.delete_problem(handle)) {
-      console.error(`Failed to delete solved problem (handle=${handle})`);
+  /**
+   * Solves a typed advanced problem. Domain errors come back inside the result
+   * (`status: "invalidInput"`); only shape mismatches and runtime failures
+   * throw. The problem handle is always released.
+   */
+  async makeAndSolve(input) {
+    const handle = Solver.build_problem({ ...input, type: "advanced" });
+    try {
+      return Solver.solve(handle);
+    } finally {
+      try {
+        if (!Solver.delete_problem(handle)) {
+          console.error(`Failed to delete solved problem (handle=${handle})`);
+        }
+      } catch (error) {
+        console.error(`Failed to delete problem (handle=${handle})`, error);
+      }
     }
-
-    return solution;
   },
 });

@@ -1,0 +1,61 @@
+{
+  "description": "GIVEN a portfolio exactly on its 50/50 targets and no budget. WHEN the optimizer is asked to allocate. THEN nothing is traded, nothing is blocked and the status is noOp.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 10,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 10,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "action": "hold",
+        "tradeQuantity": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "action": "hold",
+        "tradeQuantity": 0
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 0,
+      "unallocatedCash": 0,
+      "totalFees": 0
+    }
+  }
+}

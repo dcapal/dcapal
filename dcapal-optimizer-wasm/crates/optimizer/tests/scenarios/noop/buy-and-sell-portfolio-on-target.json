@@ -1,0 +1,42 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio exactly on its 50/50 targets and no budget. WHEN the optimizer is asked to rebalance. THEN there is nothing to sell or buy and the status is noOp.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 10,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 10,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "errors": [],
+    "totals": {
+      "saleProceeds": 0,
+      "allocatedBudget": 0
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio where a whole-unit asset (20 units at 10 EUR) is only 5 EUR above its target. WHEN the portfolio is rebalanced. THEN a whole unit cannot be sold without overshooting, so the asset is held slightly overbalanced with the informational reason sellUnitTooLarge, nothing is traded and the result is noOp rather than partial.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "quantity": 20,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 97.5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OTHER"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 2.5
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "action": "hold",
+        "status": "ok",
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ],
+        "tradeQuantity": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OTHER"
+        },
+        "action": "hold",
+        "tradeValue": 0
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0,
+      "allocatedBudget": 0
+    }
+  }
+}

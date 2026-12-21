@@ -3,40 +3,50 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-use optimize::{
-    FeeStructure, FeeStructureFixed, FeeStructureVariable, TransactionFees,
-    advanced::{self, TheoreticalAllocation},
-};
+use contract::AdvancedInput;
 use rand::{RngExt, distr};
-use rust_decimal::{
-    Decimal,
-    prelude::{One, ToPrimitive},
-};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use utils::{parse_amount, parse_percentage, parse_shares};
 use wasm_bindgen::prelude::*;
 
 use crate::optimize::suggestions;
 
+pub mod contract;
 pub mod optimize;
 mod utils;
 
+/// Decimal places of monetary amounts (budget, values, fees).
 const AMOUNT_DECIMALS: u32 = 4;
+/// Decimal places of unit prices. Higher than amounts so that sub-cent prices
+/// (e.g. 0.0000813) are not distorted. The smallest supported price is 1e-10.
+const PRICE_DECIMALS: u32 = 10;
+/// Decimal places of fractions (weights, fee rates): 6, i.e. 4 decimals of a percent.
 const PERCENTAGE_DECIMALS: u32 = 6;
+/// Decimal places of share quantities.
 const SHARES_DECIMALS: u32 = 8;
 
-static ADVANCED_PROBLEMS: LazyLock<Mutex<HashMap<String, optimize::advanced::Problem>>> =
+static ADVANCED_PROBLEMS: LazyLock<Mutex<HashMap<String, AdvancedInput>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SUGGESTION_PROBLEMS: LazyLock<Mutex<HashMap<String, optimize::suggestions::Problem>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static NUMERIC_DIST: LazyLock<distr::Uniform<u8>> =
     LazyLock::new(|| distr::Uniform::new_inclusive(0, 9).unwrap());
 
+/// Entry point of the optimizer for the JS caller.
+///
+/// Build a problem with [`Solver::build_problem`], solve it with
+/// [`Solver::solve`] and always release it with [`Solver::delete_problem`].
 #[wasm_bindgen]
 pub struct Solver {}
 
 #[wasm_bindgen]
 impl Solver {
+    /// Register a problem described by a [`JsProblemOptions`] object.
+    ///
+    /// Only a value that does not match the contract shape is rejected here.
+    /// Domain problems of an `advanced` input (bad weights, negative prices,
+    /// ...) are reported by [`Solver::solve`] as structured errors.
     pub fn build_problem(options: JsValue) -> Result<ProblemHandle, JsValue> {
         utils::require_init();
 
@@ -46,12 +56,11 @@ impl Solver {
         let id = generate_problem_id();
 
         match options {
-            JsProblemOptions::Advanced(options) => {
-                let options = advanced::ProblemOptions::try_from(options)?;
-                let problem = optimize::advanced::Problem::new(options);
-
+            JsProblemOptions::Advanced(input) => {
+                // Domain validation is deferred to `solve`, which reports it as
+                // structured errors in the result
                 let mut problems = ADVANCED_PROBLEMS.lock().unwrap();
-                problems.insert(id.clone(), problem);
+                problems.insert(id.clone(), input);
 
                 Ok(ProblemHandle {
                     id,
@@ -73,6 +82,9 @@ impl Solver {
         }
     }
 
+    /// Solve a registered problem. An `advanced` problem yields an
+    /// [`contract::AdvancedResult`]; an `analyze` problem yields the suggested
+    /// amount to invest.
     pub fn solve(handle: &ProblemHandle) -> Result<JsValue, JsValue> {
         utils::require_init();
 
@@ -84,44 +96,13 @@ impl Solver {
 
     fn solve_advanced(id: &str) -> Result<JsValue, JsValue> {
         let problems = ADVANCED_PROBLEMS.lock().unwrap();
-        let problem = problems
+        let input = problems
             .get(id)
             .ok_or_else(|| format!("Invalid problem id {id}"))?;
 
-        let solution = problem.solve();
+        let result = contract::solve_advanced(input);
 
-        if !solution.is_solved {
-            let js_solution = JsAdvancedSolution::default();
-            return Ok(serde_wasm_bindgen::to_value(&js_solution).unwrap());
-        }
-
-        let budget_left = solution.budget_left.to_f64().unwrap();
-
-        let amounts = solution
-            .assets
-            .iter()
-            .map(|(aid, v)| (aid.clone(), v.amount.to_f64().unwrap()))
-            .collect();
-
-        let shares = solution
-            .assets
-            .iter()
-            .map(|(aid, v)| (aid.clone(), v.shares.to_f64().unwrap()))
-            .collect();
-
-        let theo_allocs = solution
-            .assets
-            .iter()
-            .filter_map(|(aid, v)| v.theo_alloc.clone().map(|t| (aid.clone(), t.into())))
-            .collect();
-
-        let js_solution = JsAdvancedSolution {
-            budget_left,
-            amounts,
-            shares,
-            theo_allocs,
-        };
-        Ok(serde_wasm_bindgen::to_value(&js_solution).unwrap())
+        serde_wasm_bindgen::to_value(&result).map_err(|e| e.to_string().into())
     }
 
     fn suggest_amount_to_invest(id: &str) -> Result<JsValue, JsValue> {
@@ -176,62 +157,19 @@ fn generate_problem_id() -> String {
         .collect()
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
-pub struct JsAdvancedSolution {
-    pub budget_left: f64,
-    pub amounts: HashMap<String, f64>,
-    pub shares: HashMap<String, f64>,
-    pub theo_allocs: HashMap<String, JsTheoreticalAllocation>,
-}
-
-#[derive(Debug, Clone, Serialize, Default)]
-pub struct JsTheoreticalAllocation {
-    pub shares: f64,
-    pub amount: f64,
-    pub fees: f64,
-}
-
-impl From<TheoreticalAllocation> for JsTheoreticalAllocation {
-    fn from(value: TheoreticalAllocation) -> Self {
-        Self {
-            shares: value.shares.to_f64().unwrap(),
-            amount: value.amount.to_f64().unwrap(),
-            fees: value.fees.to_f64().unwrap(),
-        }
-    }
-}
-
+/// Problem description accepted by [`Solver::build_problem`], discriminated by `type`.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum JsProblemOptions {
-    Advanced(JsAdvancedOptions),
+    /// Typed buy-only / buy-and-sell allocation, see [`contract`].
+    Advanced(AdvancedInput),
+    /// Estimate of the amount to invest to bring the most over-weighted asset to target.
     Analyze(JsAnalyzeOptions),
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct JsAdvancedOptions {
-    pub budget: f64,
-    pub pfolio_ccy: String,
-    pub assets: HashMap<String, JsAdvancedAsset>,
-    pub fees: Option<JsTransactionFees>,
-    pub is_buy_only: bool,
-    #[serde(default)]
-    pub use_all_budget: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct JsAnalyzeOptions {
     pub assets: HashMap<String, JsAnalyzeAsset>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct JsAdvancedAsset {
-    pub symbol: String,
-    pub shares: f64,
-    pub price: f64,
-    pub target_weight: f64,
-    pub is_whole_shares: bool,
-    pub fees: Option<JsTransactionFees>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -241,96 +179,6 @@ pub struct JsAnalyzeAsset {
     pub price: f64,
     pub target_weight: f64,
     pub is_whole_shares: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JsTransactionFees {
-    /// Maximum acceptable fee impact (as a rate, in [0..1] range)
-    pub max_fee_impact: Option<f64>,
-    pub fee_structure: JsFeeStructure,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum JsFeeStructure {
-    ZeroFee,
-    Fixed(JsFeeStructureFixed),
-    Variable(JsFeeStructureVariable),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JsFeeStructureFixed {
-    pub fee_amount: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JsFeeStructureVariable {
-    pub min_fee: Option<f64>,
-    pub max_fee: Option<f64>,
-    pub fee_rate: Option<f64>,
-}
-
-impl TryFrom<JsAdvancedOptions> for advanced::ProblemOptions {
-    type Error = String;
-
-    fn try_from(options: JsAdvancedOptions) -> Result<Self, Self::Error> {
-        if options.budget < 0. {
-            return Err(format!(
-                "Invalid budget ({}). Must be positive",
-                options.budget
-            ));
-        }
-
-        let assets = options
-            .assets
-            .into_iter()
-            .map(|(aid, a)| advanced::ProblemAsset::try_from(a).map(|a| (aid, a)))
-            .collect::<Result<HashMap<_, _>, _>>()?;
-
-        let target_total = assets
-            .values()
-            .map(|a| a.target_weight)
-            .sum::<Decimal>()
-            .round_dp(AMOUNT_DECIMALS);
-
-        if target_total != Decimal::one() {
-            return Err(format!(
-                "Invalid target weights. Sum must be equal to 1 ({target_total} instead)"
-            ));
-        }
-
-        let budget = parse_amount(options.budget);
-        let current_total = assets
-            .values()
-            .map(|a| a.price * a.shares)
-            .sum::<Decimal>()
-            .round_dp(AMOUNT_DECIMALS);
-
-        if budget + current_total <= Decimal::ZERO {
-            return Err(format!(
-                "Invalid input. Budget + portfolio value must be positive. (budget={budget} portfolio_value={current_total})"
-            ));
-        }
-
-        let fees = options
-            .fees
-            .map(TransactionFees::try_from)
-            .transpose()?
-            .unwrap_or_default();
-
-        Ok(advanced::ProblemOptions {
-            pfolio_ccy: options.pfolio_ccy,
-            current_pfolio_amount: current_total,
-            assets,
-            budget,
-            fees,
-            is_buy_only: options.is_buy_only,
-            use_all_budget: options.use_all_budget,
-        })
-    }
 }
 
 impl TryFrom<JsAnalyzeOptions> for suggestions::ProblemOptions {
@@ -352,64 +200,6 @@ impl TryFrom<JsAnalyzeOptions> for suggestions::ProblemOptions {
         Ok(suggestions::ProblemOptions {
             current_pfolio_amount: current_total,
             assets,
-        })
-    }
-}
-
-impl TryFrom<JsAdvancedAsset> for advanced::ProblemAsset {
-    type Error = String;
-
-    fn try_from(asset: JsAdvancedAsset) -> Result<Self, Self::Error> {
-        let JsAdvancedAsset {
-            symbol,
-            shares,
-            price,
-            target_weight,
-            is_whole_shares,
-            fees,
-        } = asset;
-
-        if symbol.is_empty() {
-            return Err("Invalid symbol. Must not be empty".to_string());
-        }
-
-        if shares < 0. {
-            return Err(format!(
-                "Invalid shares ({shares}). Must be zero or positive"
-            ));
-        }
-
-        if price < 0. {
-            return Err(format!("Invalid price ({price}). Must be zero or positive"));
-        }
-
-        if target_weight < 0. {
-            return Err(format!(
-                "Invalid target weight ({target_weight}). Must be zero or positive"
-            ));
-        }
-
-        if target_weight > 1. {
-            return Err(format!(
-                "Invalid target weight ({target_weight}). Must be less then or equal to 1."
-            ));
-        }
-
-        let shares = if is_whole_shares {
-            shares.trunc()
-        } else {
-            shares
-        };
-
-        let fees = fees.map(TransactionFees::try_from).transpose()?;
-
-        Ok(advanced::ProblemAsset {
-            symbol,
-            shares: parse_shares(shares),
-            price: parse_amount(price),
-            target_weight: parse_percentage(target_weight),
-            is_whole_shares,
-            fees,
         })
     }
 }
@@ -464,83 +254,6 @@ impl TryFrom<JsAnalyzeAsset> for suggestions::ProblemAsset {
             price: parse_amount(price),
             target_weight: parse_percentage(target_weight),
             is_whole_shares,
-        })
-    }
-}
-
-impl TryFrom<JsTransactionFees> for TransactionFees {
-    type Error = String;
-
-    fn try_from(value: JsTransactionFees) -> Result<Self, Self::Error> {
-        if let Some(max) = value.max_fee_impact
-            && !(0.0..=1.0).contains(&max)
-        {
-            return Err(format!(
-                "Invalid max_fee_impact ({max}). Must be in [0, 1] range"
-            ));
-        }
-
-        let max_fee_impact = value
-            .max_fee_impact
-            .map(parse_percentage)
-            .unwrap_or_else(TransactionFees::default_max_fee_impact);
-
-        Ok(Self {
-            max_fee_impact,
-            fee_structure: value.fee_structure.try_into()?,
-        })
-    }
-}
-
-impl TryFrom<JsFeeStructure> for FeeStructure {
-    type Error = String;
-
-    fn try_from(value: JsFeeStructure) -> Result<Self, Self::Error> {
-        Ok(match value {
-            JsFeeStructure::ZeroFee => Self::default(),
-            JsFeeStructure::Fixed(fee) => FeeStructure::Fixed(fee.try_into()?),
-            JsFeeStructure::Variable(fee) => FeeStructure::Variable(fee.try_into()?),
-        })
-    }
-}
-
-impl TryFrom<JsFeeStructureFixed> for FeeStructureFixed {
-    type Error = String;
-
-    fn try_from(value: JsFeeStructureFixed) -> Result<Self, Self::Error> {
-        if let Some(amount) = value.fee_amount
-            && amount < 0.
-        {
-            return Err(format!("Invalid fee_amount ({amount}). Must be positive"));
-        }
-
-        let fee_amount = value.fee_amount.map(parse_amount).unwrap_or(Decimal::ZERO);
-
-        Ok(Self { fee_amount })
-    }
-}
-
-impl TryFrom<JsFeeStructureVariable> for FeeStructureVariable {
-    type Error = String;
-
-    fn try_from(value: JsFeeStructureVariable) -> Result<Self, Self::Error> {
-        if let Some(rate) = value.fee_rate
-            && !(0.0..=1.0).contains(&rate)
-        {
-            return Err(format!(
-                "Invalid fee_rate ({rate}). Must be in [0, 1] range"
-            ));
-        }
-
-        let fee_rate = value
-            .fee_rate
-            .map(parse_percentage)
-            .unwrap_or(Decimal::ZERO);
-
-        Ok(Self {
-            min_fee: value.min_fee.map(parse_amount),
-            max_fee: value.max_fee.map(parse_amount),
-            fee_rate,
         })
     }
 }

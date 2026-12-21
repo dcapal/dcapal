@@ -1,0 +1,88 @@
+{
+  "description": "GIVEN strategic targets of 60% equity and 40% bond, two equity assets weighted 70/30 inside their class and one bond asset at 100% of its class, all empty and fractional. WHEN 1000 EUR are allocated. THEN the optimizer derives absolute targets of 42%, 18% and 40% and buys 420, 180 and 400 EUR.",
+  "input": {
+    "version": 1,
+    "budget": 1000,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 60
+        },
+        {
+          "assetClass": "bond",
+          "targetWeight": 40
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ1"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 70
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ2"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BOND"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "relativeTarget": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ1"
+        },
+        "targetWeight": 42,
+        "tradeValue": 420,
+        "proposedWeight": 42
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ2"
+        },
+        "targetWeight": 18,
+        "tradeValue": 180
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BOND"
+        },
+        "targetWeight": 40,
+        "tradeValue": 400
+      }
+    ]
+  }
+}

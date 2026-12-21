@@ -1,0 +1,84 @@
+{
+  "description": "GIVEN a 3-asset portfolio with absolute targets: TINY is a whole-unit asset holding 1 unit at 48213.77 with a target of 0, OTHER is a fractional asset holding nothing at 10 with a target of 0.0163 percent, and BIG is a fractional asset holding 20 units at 50000 with a target of 99.9837 percent. There is no budget and buy-and-sell mode. The projected value is 1048213.77, so OTHER's target is 170.8588 (0.000163 * 1048213.77) and its remaining gap shrinks below one 8-decimal share while BIG's does not. WHEN the portfolio is rebalanced. THEN it finishes at once instead of looping on ever smaller slices: TINY is sold whole (-48213.77), OTHER buys 17.08588445 units worth 170.8588, BIG buys 0.96085822 units worth 48042.911 (0.96085822 = 48042.9112 / 50000 rounded to 8 decimals), and only 0.0002 of the sale proceeds stays unallocated because of the rounding of BIG's shares.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "TINY"
+        },
+        "quantity": 1,
+        "price": 48213.77,
+        "unit": "wholeOnly",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OTHER"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "fractional",
+        "targetWeight": 0.0163
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "quantity": 20,
+        "price": 50000,
+        "unit": "fractional",
+        "targetWeight": 99.9837
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "totals": {
+      "projectedValue": 1048213.77,
+      "saleProceeds": 48213.77,
+      "allocatedBudget": 48213.7698,
+      "unallocatedCash": 0.0002
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "TINY"
+        },
+        "action": "sell",
+        "tradeQuantity": -1,
+        "tradeValue": -48213.77,
+        "proposedQuantity": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OTHER"
+        },
+        "action": "buy",
+        "tradeQuantity": 17.08588445,
+        "tradeValue": 170.8588
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "action": "buy",
+        "tradeQuantity": 0.96085822,
+        "tradeValue": 48042.911
+      }
+    ]
+  }
+}

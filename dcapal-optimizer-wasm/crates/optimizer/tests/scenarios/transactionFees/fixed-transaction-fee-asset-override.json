@@ -1,135 +1,134 @@
 {
-    "algorithm": "advanced",
+  "description": "Migrated legacy scenario 'transactionFees/fixed-transaction-fee-asset-override'. GIVEN a portfolio of 8 assets and a budget of 2300 eur (buy-only, useAllBudget=false) WHEN the optimizer allocates the budget THEN the listed assets end with the expected quantity, value and weight, exactly as before the typed contract.",
+  "input": {
+    "version": 1,
     "budget": 2300,
-    "isBuyOnly": true,
-    "portfolio": {
-        "quoteCcy": "eur",
-        "fees": {
-            "maxFeeImpact": 0.005,
-            "feeStructure": {
-                "type": "fixed",
-                "feeAmount": 2.95
-            }
-        },
-        "assets": [
-            {
-                "symbol": "VWCE.MI",
-                "name": "Vanguard FTSE All-World UCITS ETF",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 101.49,
-                "qty": 162,
-                "amount": 16441.379999999997,
-                "weight": 59.11647752073499,
-                "targetWeight": 58
-            },
-            {
-                "symbol": "IWMO.MI",
-                "name": "iShares Edge MSCI World Momentum Factor UCITS ETF",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 51.79,
-                "qty": 39,
-                "amount": 2019.81,
-                "weight": 7.26241060428965,
-                "targetWeight": 12
-            },
-            {
-                "symbol": "ZPRV.DU",
-                "name": "SPDR MSCI US.S.C.V.W.UETF",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 51.9,
-                "qty": 36,
-                "amount": 1868.3999999999999,
-                "weight": 6.718002174984172,
-                "targetWeight": 7.2
-            },
-            {
-                "symbol": "ZPRX.DU",
-                "name": "SPDR MSCI EUR.SM.CA.VALUE",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 44.625,
-                "qty": 27,
-                "amount": 1204.875,
-                "weight": 4.332237674258218,
-                "targetWeight": 4.8,
-                "fees": {
-                    "maxFeeImpact": 0.05,
-                    "feeStructure": {
-                        "type": "fixed",
-                        "feeAmount": 0.99
-                    }
-                }
-            },
-            {
-                "symbol": "AGGH.MI",
-                "name": "iShares Core Global Aggregate Bond UCITS ETF",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 4.61,
-                "qty": 797,
-                "amount": 3674.17,
-                "weight": 13.210812487294795,
-                "targetWeight": 10
-            },
-            {
-                "symbol": "EPRA.PA",
-                "name": "Amundi Index Solutions - Amundi Index FTSE EPRA NAREIT Global",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 58.748,
-                "qty": 14,
-                "amount": 822.472,
-                "weight": 2.9572728991990913,
-                "targetWeight": 0
-            },
-            {
-                "symbol": "btc",
-                "name": "Bitcoin",
-                "aclass": "CRYPTO",
-                "baseCcy": "btc",
-                "provider": "DCAPal",
-                "price": 26898.1621,
-                "qty": 0.04474,
-                "amount": 1203.4237723540002,
-                "weight": 4.327019653233693,
-                "targetWeight": 5.6
-            },
-            {
-                "symbol": "eth",
-                "name": "Ethereum",
-                "aclass": "CRYPTO",
-                "baseCcy": "eth",
-                "provider": "DCAPal",
-                "price": 1700.2179,
-                "qty": 0.33955,
-                "amount": 577.308987945,
-                "weight": 2.0757669860053634,
-                "targetWeight": 2.4
-            }
-        ]
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": false,
+    "fees": {
+      "maxFeeImpact": 0.005,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 2.95
+      }
     },
-    "expect": {
-        "result": "solved",
-        "solution": {
-            "ZPRV.DU": {
-                "shares": 36,
-                "amount": 1868.40,
-                "weight": 0.062049
-            },
-            "ZPRX.DU": {
-                "shares": 32,
-                "amount": 1428,
-                "weight": 0.047423
-            }
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "VWCE.MI"
+        },
+        "quantity": 162,
+        "price": 101.49,
+        "unit": "wholeOnly",
+        "targetWeight": 58
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "IWMO.MI"
+        },
+        "quantity": 39,
+        "price": 51.79,
+        "unit": "wholeOnly",
+        "targetWeight": 12
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "ZPRV.DU"
+        },
+        "quantity": 36,
+        "price": 51.9,
+        "unit": "wholeOnly",
+        "targetWeight": 7.2
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "ZPRX.DU"
+        },
+        "quantity": 27,
+        "price": 44.625,
+        "unit": "wholeOnly",
+        "targetWeight": 4.8,
+        "fees": {
+          "mode": "explicit",
+          "maxFeeImpact": 0.05,
+          "feeStructure": {
+            "type": "fixed",
+            "feeAmount": 0.99
+          }
         }
-    }
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "AGGH.MI"
+        },
+        "quantity": 797,
+        "price": 4.61,
+        "unit": "wholeOnly",
+        "targetWeight": 10
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "EPRA.PA"
+        },
+        "quantity": 14,
+        "price": 58.748,
+        "unit": "wholeOnly",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "DCAPal",
+          "symbol": "btc"
+        },
+        "quantity": 0.04474,
+        "price": 26898.1621,
+        "unit": "fractional",
+        "targetWeight": 5.6
+      },
+      {
+        "id": {
+          "provider": "DCAPal",
+          "symbol": "eth"
+        },
+        "quantity": 0.33955,
+        "price": 1700.2179,
+        "unit": "fractional",
+        "targetWeight": 2.4
+      }
+    ]
+  },
+  "expect": {
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "ZPRV.DU"
+        },
+        "proposedQuantity": 36,
+        "proposedValue": 1868.4,
+        "proposedWeight": 6.2049
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "ZPRX.DU"
+        },
+        "proposedQuantity": 32,
+        "proposedValue": 1428,
+        "proposedWeight": 4.7423
+      }
+    ],
+    "status": "partial"
+  }
 }

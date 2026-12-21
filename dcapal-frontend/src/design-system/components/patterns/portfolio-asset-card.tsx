@@ -4,6 +4,7 @@ import { AssetTickerChip, IconButton } from "../ui";
 import {
   assetClassLabels,
   formatCurrency,
+  formatUnitPrice,
   formatPercent,
   type AssetClass,
   type PortfolioAsset,
@@ -148,11 +149,11 @@ export function PortfolioAssetCard({
       {presentation === "detailed" ? (
         <p className="ds-asset-card__details">
           Quantity {asset.quantity ? asset.quantity.toFixed(2) : "—"} · Current
-          price {formatCurrency(asset.price, asset.currency)} · Average cost
+          price {formatUnitPrice(asset.price, asset.currency)} · Average cost
           basis{" "}
           {asset.averageCostBasis === undefined
             ? "—"
-            : formatCurrency(asset.averageCostBasis, asset.currency)}
+            : formatUnitPrice(asset.averageCostBasis, asset.currency)}
         </p>
       ) : null}
     </AssetCardShell>

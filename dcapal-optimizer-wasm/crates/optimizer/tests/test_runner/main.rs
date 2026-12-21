@@ -1,105 +1,444 @@
-mod error;
+//! Scenario-driven integration tests of the advanced optimizer.
+//!
+//! Every `tests/scenarios/**/*.json` is solved through the public contract
+//! ([`solve_advanced`]) and checked against its expectations. On top of those,
+//! every scenario is re-solved with its assets in other orders (the result must
+//! be identical) and checked against invariants that must hold for any input.
+//!
+//! Scenarios are independent: each runs on its own thread, a failure (assertion,
+//! panic or a solve that does not finish in [`SCENARIO_TIMEOUT`]) is collected,
+//! and the test fails once at the end listing every failing scenario.
+
 mod scenario;
 
-#[macro_use]
-mod utils_macros;
-
-use std::{fs::File, io::BufReader, path::Path};
-
-use dcapal_optimizer_wasm::{
-    JsAdvancedOptions, JsProblemOptions,
-    optimize::advanced::{self, Solution},
+use std::{
+    fs::File,
+    io::BufReader,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
-use error::{Error, Result};
+
+use dcapal_optimizer_wasm::contract::{
+    Action, AdvancedInput, AdvancedResult, AssetFees, AssetInput, AssetStatus, ResultStatus,
+    UnitRule, solve_advanced,
+};
 use glob::glob;
 use log::info;
-use scenario::{Expect, ExpectedSolution, Scenario};
+use scenario::{Expect, Scenario};
+use serde_json::Value;
 
 const SCENARIOS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenarios");
+const EPSILON: f64 = 1e-6;
+/// Longest accepted time to check one scenario. A solve that does not finish
+/// is reported as a failure instead of blocking the other scenarios.
+const SCENARIO_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// GIVEN every scenario file
+/// WHEN it is solved through the typed contract
+/// THEN the result matches the scenario expectations, is independent of the
+/// order of the input assets, and satisfies the contract invariants.
 #[test_log::test]
 fn test_runner() -> anyhow::Result<()> {
-    info!("==> 🚀  DcaPal Test Runner - Engine ignited");
-
     let pattern = if let Ok(single_test_path) = std::env::var("SINGLE_TEST") {
         single_test_path
     } else {
         let path = Path::new(SCENARIOS_PATH).canonicalize()?;
-        info!("==> ⚙️  Loading test scenarios from \"{}\"", path.display());
+        info!("Loading test scenarios from \"{}\"", path.display());
         format!("{SCENARIOS_PATH}/**/*.json")
     };
 
-    let scenarios = glob(&pattern)?.filter_map(|e| e.ok()).collect::<Vec<_>>();
-    for path in &scenarios {
-        info!("==> 💿  Running scenario {:?}", path.file_name().unwrap());
-
-        let scenario = read_scenario_from_file(path)?;
-        let (options, expect) = scenario.split();
-
-        // Build problem from options and solve it
-        let res = match options {
-            JsProblemOptions::Advanced(o) => build_solve_advanced(o),
-            JsProblemOptions::Analyze(_) => todo!("Analyze not implemented"),
-        };
-
-        info!("==> 🔬  Checking expectations");
-
-        if matches!(expect, Expect::BuildError) {
-            assert!(res.is_err(), "expect={expect:?} res={res:?}");
-        } else {
-            assert!(res.is_ok(), "expect={expect:?} res={res:?}");
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for path in glob(&pattern)?.filter_map(|e| e.ok()) {
+        let name = path
+            .strip_prefix(SCENARIOS_PATH)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        info!("Running scenario {name}");
+        if let Err(failure) = run_scenario_isolated(&name, path) {
+            failures.push(failure);
         }
-
-        match (expect, res.unwrap()) {
-            (Expect::Solved(expected), TestSolution::Advanced(sol)) => {
-                check_expect_advanced(&expected, &sol)
-            }
-            (Expect::BuildError, _) => unreachable!(),
-        }
+        count += 1;
     }
 
+    assert!(count > 0, "no scenario found for {pattern}");
+    assert!(
+        failures.is_empty(),
+        "{} of {count} scenarios failed:\n{}",
+        failures.len(),
+        failures.join("\n---\n")
+    );
     Ok(())
 }
 
-fn read_scenario_from_file(path: &Path) -> anyhow::Result<Scenario> {
-    let file = File::open(path)?;
-    let reader = BufReader::new(file);
-
-    let scenario: Scenario = serde_json::from_reader(reader)?;
-    Ok(scenario)
+/// Run one scenario on its own thread so a panic or a solver that never
+/// returns fails that scenario only. A timed out thread is left running: the
+/// test process ends shortly after.
+fn run_scenario_isolated(name: &str, path: PathBuf) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    let thread_name = name.to_string();
+    thread::spawn(move || {
+        let outcome = catch_unwind(AssertUnwindSafe(|| run_scenario(&thread_name, &path)))
+            .map_err(|panic| {
+                panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "panicked".to_string())
+            })
+            .and_then(|r| r);
+        let _ = tx.send(outcome);
+    });
+    rx.recv_timeout(SCENARIO_TIMEOUT).unwrap_or_else(|_| {
+        Err(format!(
+            "{name}: did not finish within {SCENARIO_TIMEOUT:?}"
+        ))
+    })
 }
 
-fn build_solve_advanced(options: JsAdvancedOptions) -> Result<TestSolution> {
-    let options = advanced::ProblemOptions::try_from(options).map_err(Error::BadProblemInput)?;
+fn run_scenario(name: &str, path: &Path) -> Result<(), String> {
+    let file = File::open(path).map_err(|e| format!("{name}: {e}"))?;
+    let scenario: Scenario = serde_json::from_reader(BufReader::new(file))
+        .map_err(|e| format!("{name}: does not match the contract: {e}"))?;
+    if scenario.description.trim().is_empty() {
+        return Err(format!("{name}: missing description"));
+    }
 
-    let problem = advanced::Problem::new(options);
-    let solution = problem.solve();
-
-    Ok(TestSolution::Advanced(solution))
+    let result = solve_advanced(&scenario.input);
+    info!("status={:?} totals={:?}", result.status, result.totals);
+    log::debug!("result={}", serde_json::to_string(&result).unwrap());
+    check_expectations(name, &scenario.expect, &result);
+    check_invariants(name, &scenario.input, &result);
+    check_order_independence(name, &scenario.input, &result);
+    Ok(())
 }
 
-fn check_expect_advanced(expected: &ExpectedSolution, sol: &Solution) {
-    assert!(sol.is_solved, "Expected solved problem: sol={sol:?}");
+fn check_expectations(name: &str, expect: &Expect, result: &AdvancedResult) {
+    let actual = serde_json::to_value(result).unwrap();
 
-    let Some(ref expected) = expected.solution else {
-        return;
-    };
-
-    for (id, exp) in expected {
-        let asset = sol.assets.get(id);
-        assert!(
-            asset.is_some(),
-            "Asset not found in solution: id={id} sol={sol:?}"
+    if let Some(status) = &expect.status {
+        assert_eq!(
+            actual["status"].as_str(),
+            Some(status.as_str()),
+            "{name}: status. errors={:?}",
+            result.errors
         );
-        let asset = asset.unwrap();
+    }
 
-        asset_equal_field!(id, exp, asset, shares);
-        asset_equal_field!(id, exp, asset, amount);
-        asset_equal_field!(id, exp, asset, weight);
+    if let Some(codes) = &expect.errors {
+        let mut actual_codes = actual["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["code"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        let mut expected = codes.clone();
+        actual_codes.sort();
+        expected.sort();
+        assert_eq!(actual_codes, expected, "{name}: error codes");
+    }
+
+    if let Some(totals) = &expect.totals {
+        assert_subset(name, "totals", totals, &actual["totals"]);
+    }
+
+    for exp in expect.assets.iter().flatten() {
+        let id = &exp["id"];
+        let row = actual["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| &r["id"] == id)
+            .unwrap_or_else(|| panic!("{name}: no row for asset {id}"));
+        assert_subset(name, &format!("asset {id}"), exp, row);
     }
 }
 
-#[derive(Debug, Clone)]
-pub enum TestSolution {
-    Advanced(advanced::Solution),
+/// Check that every field of `expected` is present in `actual` with the same
+/// value. Numbers are compared within [`EPSILON`].
+fn assert_subset(name: &str, path: &str, expected: &Value, actual: &Value) {
+    match (expected, actual) {
+        (Value::Object(e), Value::Object(a)) => {
+            for (k, ev) in e {
+                let av = a
+                    .get(k)
+                    .unwrap_or_else(|| panic!("{name}: {path}.{k} missing in {actual}"));
+                assert_subset(name, &format!("{path}.{k}"), ev, av);
+            }
+        }
+        (Value::Number(e), Value::Number(a)) => {
+            let (e, a) = (e.as_f64().unwrap(), a.as_f64().unwrap());
+            assert!(
+                (e - a).abs() <= EPSILON,
+                "{name}: {path}: expected={e} actual={a}"
+            );
+        }
+        _ => assert_eq!(expected, actual, "{name}: {path}"),
+    }
+}
+
+/// Invariants that hold for every valid input, whatever the targets.
+///
+/// - Rows: one per asset, ordered by (provider, symbol), no negative holding,
+///   quantities add up, the status matches the rows, the action follows the sign of the trade, blocked rows
+///   do not trade, whole-unit assets trade whole units, buy-only never sells.
+/// - Values: each value is its quantity times the input price, fees are not
+///   negative and a traded row respects the maximum fee impact that applies to
+///   it (asset override, else portfolio policy, else unlimited).
+/// - Cash: totals are the sums of the rows, and the budget plus the sale
+///   proceeds, minus sell fees, minus the buys is exactly the unallocated cash.
+///   Equivalently, proposed holdings + unallocated cash + sell fees equal the
+///   projected portfolio value.
+/// - Weights: echoed target weights sum to 100, and a sell never takes an
+///   asset below its own target value.
+fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) {
+    if result.status == ResultStatus::InvalidInput {
+        assert!(
+            !result.errors.is_empty(),
+            "{name}: invalidInput without errors"
+        );
+        assert!(result.assets.is_empty(), "{name}: rows on invalid input");
+        return;
+    }
+
+    assert!(result.errors.is_empty(), "{name}: errors on valid input");
+    assert_eq!(result.assets.len(), input.assets.len(), "{name}: row count");
+    assert!(
+        result.assets.windows(2).all(|w| w[0].id < w[1].id),
+        "{name}: rows not ordered by (provider, symbol)"
+    );
+
+    // Money is rounded to 4 decimals at every step, so sums of n rows may
+    // drift by a few units of the last decimal
+    let n = result.assets.len() as f64;
+    let money_tol = 1e-4 * n.max(1.) + EPSILON;
+    let t = &result.totals;
+
+    let (mut buys, mut sells, mut sell_fees, mut fees) = (0., 0., 0., 0.);
+    let (mut current_value, mut proposed_value) = (0., 0.);
+    let (mut target_sum, mut current_weight_sum) = (0., 0.);
+    for row in &result.assets {
+        let id = &row.id;
+        let asset = input
+            .assets
+            .iter()
+            .find(|a| a.id == *id)
+            .unwrap_or_else(|| panic!("{name}: row {id:?} is not an input asset"));
+
+        assert!(
+            (row.proposed_quantity - row.current_quantity - row.trade_quantity).abs() < EPSILON,
+            "{name}: {id:?} quantity does not add up"
+        );
+        assert!(
+            row.proposed_quantity >= 0.,
+            "{name}: {id:?} negative holding"
+        );
+        assert_eq!(
+            row.action == Action::Buy,
+            row.trade_quantity > 0.,
+            "{name}: {id:?} action/trade mismatch"
+        );
+        assert_eq!(
+            row.action == Action::Sell,
+            row.trade_quantity < 0.,
+            "{name}: {id:?} action/trade mismatch"
+        );
+        if row.action == Action::Blocked {
+            assert_eq!(row.trade_quantity, 0., "{name}: {id:?} blocked but trades");
+        }
+        if input.buy_only {
+            assert!(
+                row.trade_quantity >= 0.,
+                "{name}: {id:?} buy-only decreased the quantity"
+            );
+            assert!(
+                row.proposed_quantity >= row.current_quantity,
+                "{name}: {id:?} buy-only decreased the quantity"
+            );
+        }
+        if matches!(asset.unit, UnitRule::WholeOnly) {
+            assert!(
+                (row.trade_quantity - row.trade_quantity.round()).abs() < EPSILON,
+                "{name}: {id:?} whole-unit asset trades {}",
+                row.trade_quantity
+            );
+        }
+
+        // Values follow quantity x price. Every allocation step rounds amounts
+        // to 4 decimals and quantities to 8, and the errors add up over steps.
+        let value_tol = 0.01 + asset.price * 1e-7;
+        assert!(
+            (row.current_value - row.current_quantity * asset.price).abs() < value_tol,
+            "{name}: {id:?} current value {} != {} x {}",
+            row.current_value,
+            row.current_quantity,
+            asset.price
+        );
+        assert!(
+            (row.proposed_value - row.proposed_quantity * asset.price).abs() < value_tol,
+            "{name}: {id:?} proposed value {} != {} x {}",
+            row.proposed_value,
+            row.proposed_quantity,
+            asset.price
+        );
+        assert!(
+            (row.trade_value - (row.proposed_value - row.current_value)).abs() < money_tol,
+            "{name}: {id:?} trade value does not add up"
+        );
+
+        // Fees
+        assert!(row.fee >= 0., "{name}: {id:?} negative fee");
+        if row.trade_quantity == 0. {
+            assert_eq!(row.fee, 0., "{name}: {id:?} fee without a trade");
+        } else {
+            assert!(
+                row.fee_impact <= max_fee_impact(input, asset) + EPSILON,
+                "{name}: {id:?} fee impact {} above the maximum {}",
+                row.fee_impact,
+                max_fee_impact(input, asset)
+            );
+        }
+
+        // A sell never goes below the asset's own target value. The slack covers
+        // the rounding of weights to 6 decimals, of amounts to 4 and of
+        // quantities to 8.
+        if row.action == Action::Sell {
+            let target_value = row.target_weight / 100. * t.projected_value;
+            let slack = 0.01 + asset.price * 1e-8 + t.projected_value * 5e-7;
+            assert!(
+                row.proposed_value >= target_value - slack,
+                "{name}: {id:?} sold down to {} below its target value {target_value}",
+                row.proposed_value
+            );
+        }
+
+        if row.trade_value > 0. {
+            buys += row.trade_value;
+        } else {
+            sells -= row.trade_value;
+            sell_fees += row.fee;
+        }
+        fees += row.fee;
+        current_value += row.current_value;
+        proposed_value += row.proposed_value;
+        target_sum += row.target_weight;
+        current_weight_sum += row.current_weight;
+    }
+
+    // The status summarises the rows
+    let status = if result
+        .assets
+        .iter()
+        .any(|r| r.status == AssetStatus::Blocked)
+    {
+        ResultStatus::Partial
+    } else if result.assets.iter().all(|r| r.action == Action::Hold) {
+        ResultStatus::NoOp
+    } else {
+        ResultStatus::Solved
+    };
+    assert_eq!(
+        result.status, status,
+        "{name}: status does not match the rows"
+    );
+
+    // Totals are the sums of the rows
+    assert!(
+        (t.allocated_budget - buys).abs() < money_tol,
+        "{name}: allocatedBudget {} != buys {buys}",
+        t.allocated_budget
+    );
+    assert!(
+        (t.sale_proceeds - sells).abs() < money_tol,
+        "{name}: saleProceeds {} != sells {sells}",
+        t.sale_proceeds
+    );
+    assert!(
+        (t.total_fees - fees).abs() < money_tol,
+        "{name}: totalFees {} != fees {fees}",
+        t.total_fees
+    );
+    assert!(
+        (t.projected_value - (current_value + input.budget)).abs() < money_tol,
+        "{name}: projectedValue {} != holdings {current_value} + budget {}",
+        t.projected_value,
+        input.budget
+    );
+
+    // Cash conservation: what is not spent stays unallocated
+    // Rounding a quantity up to 8 decimals can overspend by one unit of the last
+    // money decimal (0.0001) per trade, never more
+    assert!(t.unallocated_cash >= -money_tol, "{name}: negative cash");
+    let expected_cash = input.budget + t.sale_proceeds - sell_fees - t.allocated_budget;
+    assert!(
+        (t.unallocated_cash - expected_cash).abs() < money_tol,
+        "{name}: unallocatedCash {} != budget {} + sales {} - sell fees {sell_fees} - buys {}",
+        t.unallocated_cash,
+        input.budget,
+        t.sale_proceeds,
+        t.allocated_budget
+    );
+    assert!(
+        (proposed_value + t.unallocated_cash + sell_fees - t.projected_value).abs() < money_tol,
+        "{name}: holdings {proposed_value} + cash {} + sell fees {sell_fees} != projected {}",
+        t.unallocated_cash,
+        t.projected_value
+    );
+    if input.buy_only {
+        assert_eq!(t.sale_proceeds, 0., "{name}: sales in buy-only");
+    }
+
+    // Weights
+    assert!(
+        (target_sum - 100.).abs() < 1e-6 * n.max(1.) + EPSILON,
+        "{name}: target weights sum to {target_sum}"
+    );
+    if current_value > 0. {
+        assert!(
+            (current_weight_sum - 100.).abs() < 1e-4 * n.max(1.) + EPSILON,
+            "{name}: current weights sum to {current_weight_sum}"
+        );
+    }
+}
+
+/// The maximum fee impact (a fraction) that applies to `asset`: its own
+/// override, else the portfolio policy, else unlimited.
+fn max_fee_impact(input: &AdvancedInput, asset: &AssetInput) -> f64 {
+    match &asset.fees {
+        AssetFees::Zero => f64::INFINITY,
+        AssetFees::Explicit { max_fee_impact, .. } => max_fee_impact.unwrap_or(f64::INFINITY),
+        AssetFees::Inherit => input
+            .fees
+            .as_ref()
+            .and_then(|f| f.max_fee_impact)
+            .unwrap_or(f64::INFINITY),
+    }
+}
+
+/// The result must not depend on the order in which assets are supplied.
+fn check_order_independence(name: &str, input: &AdvancedInput, result: &AdvancedResult) {
+    let expected = serde_json::to_value(result).unwrap();
+    let n = input.assets.len();
+
+    let mut variants = Vec::new();
+    let mut reversed = input.clone();
+    reversed.assets.reverse();
+    variants.push(reversed);
+    for k in 1..n {
+        let mut rotated = input.clone();
+        rotated.assets.rotate_left(k);
+        variants.push(rotated);
+    }
+
+    for (i, variant) in variants.iter().enumerate() {
+        let actual = serde_json::to_value(solve_advanced(variant)).unwrap();
+        assert_eq!(
+            actual, expected,
+            "{name}: result differs for order variant {i}"
+        );
+    }
 }

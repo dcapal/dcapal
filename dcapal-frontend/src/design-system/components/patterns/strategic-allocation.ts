@@ -1,4 +1,5 @@
 import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
+import { roundWeight } from "../../../utils/precision";
 import { formatPoints } from "./invest-format";
 import {
   checkTargetTotals,
@@ -61,7 +62,8 @@ export interface WeightInput {
 
 /**
  * Reads a weight typed into a percentage field. Empty text counts as 0
- * without an error. Non-numeric, negative or above-100 text is never clamped:
+ * without an error. Valid text is rounded to the optimizer's weight precision
+ * (4 decimals of a percent). Non-numeric, negative or above-100 text is never clamped:
  * it is reported through `error` and contributes 0 to every total.
  */
 export function readWeightInput(raw: string): WeightInput {
@@ -71,7 +73,7 @@ export function readWeightInput(raw: string): WeightInput {
   if (!Number.isFinite(value) || value < 0 || value > 100) {
     return { value: 0, error: WEIGHT_INPUT_ERROR };
   }
-  return { value, error: null };
+  return { value: roundWeight(value), error: null };
 }
 
 /** Sums weights, ignoring non-finite entries. */

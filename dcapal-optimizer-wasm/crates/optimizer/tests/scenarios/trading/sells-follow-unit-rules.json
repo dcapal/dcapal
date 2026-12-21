@@ -1,0 +1,59 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio where a whole-unit asset (20 units at 10 EUR) is 55 EUR above its 72.5% target. WHEN the portfolio is rebalanced. THEN only whole units are sold (5 units, 50 EUR, rounded down) and the 50 EUR of proceeds buy the fractional asset.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "quantity": 20,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 72.5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BUY"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 27.5
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "tradeQuantity": -5,
+        "tradeValue": -50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BUY"
+        },
+        "tradeValue": 50
+      }
+    ],
+    "totals": {
+      "saleProceeds": 50,
+      "unallocatedCash": 0
+    }
+  }
+}

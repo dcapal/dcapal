@@ -18,6 +18,7 @@ import {
 import {
   assetClassLabels,
   formatCurrency,
+  formatUnitPrice,
   formatPercent,
   type AssetClass,
   type PortfolioAsset,
@@ -261,7 +262,7 @@ function AssetRow({
       case "price":
         return (
           <TableCell key={key} numeric>
-            {formatCurrency(asset.price, asset.currency)}
+            {formatUnitPrice(asset.price, asset.currency)}
           </TableCell>
         );
       case "cost":
@@ -269,7 +270,7 @@ function AssetRow({
           <TableCell key={key} numeric>
             {asset.averageCostBasis === undefined
               ? "—"
-              : formatCurrency(asset.averageCostBasis, asset.currency)}
+              : formatUnitPrice(asset.averageCostBasis, asset.currency)}
           </TableCell>
         );
       case "value":

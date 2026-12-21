@@ -124,6 +124,36 @@ describe("portfolioStore", () => {
     expect(state.pfolios["remote-1"].assets.VWCE.amount).toBe(0);
   });
 
+  /**
+   * GIVEN a portfolio with an asset
+   * WHEN a price below 4 decimals and a weight with extra decimals are set
+   * THEN the price keeps up to 10 decimals and the weight is capped at 4
+   * decimals of a percent.
+   */
+  it("keeps small prices and caps target weight decimals", () => {
+    const pfolio = createPortfolio("pfolio-2", "Small");
+    usePortfolioStore.getState().addPortfolio({ pfolio });
+    usePortfolioStore.getState().selectPortfolio({ id: "pfolio-2" });
+    const store = usePortfolioStore.getState();
+    store.addAsset({
+      symbol: "TINY",
+      name: "Tiny",
+      aclass: ACLASS.CRYPTO,
+      baseCcy: "usd",
+      price: 0.0000813,
+      provider: "YF",
+    });
+    expect(
+      currentPortfolio(usePortfolioStore.getState())?.assets.TINY.price
+    ).toBe(0.0000813);
+
+    store.setPrice({ symbol: "TINY", price: 1e-7 });
+    store.setTargetWeight({ symbol: "TINY", weight: 12.345678 });
+    const asset = currentPortfolio(usePortfolioStore.getState())?.assets.TINY;
+    expect(asset?.price).toBe(1e-7);
+    expect(asset?.targetWeight).toBe(12.3457);
+  });
+
   it("keeps state unchanged when sync response is null", async () => {
     const initial = {
       selected: "local-1",

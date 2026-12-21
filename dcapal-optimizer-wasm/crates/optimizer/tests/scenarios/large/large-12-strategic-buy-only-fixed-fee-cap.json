@@ -1,0 +1,237 @@
+{
+  "description": "GIVEN 12 assets in 4 Asset Classes (equity 37.43, bond 28.91, commodity 21.07, crypto 12.59) with irregular prices, holdings and relative weights, a 12874.39 EUR budget, buy-only, a 1.95 EUR fixed portfolio fee capped at 1.37% fee impact, one free asset, one asset with its own 0.27% variable fee, and an equity ETF whose single unit costs more than the whole budget. WHEN the budget is allocated. THEN assets already above their target are held and flagged aboveTarget without selling, the unit that costs more than the budget is blocked with priceTooHigh (so the status is partial), whole-unit trades are integral, every traded row respects its fee cap, and cash is conserved: unallocated cash equals the budget minus the buys.",
+  "input": {
+    "version": 1,
+    "budget": 12874.39,
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": false,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 37.43
+        },
+        {
+          "assetClass": "bond",
+          "targetWeight": 28.91
+        },
+        {
+          "assetClass": "commodity",
+          "targetWeight": 21.07
+        },
+        {
+          "assetClass": "crypto",
+          "targetWeight": 12.59
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VWCE"
+        },
+        "quantity": 7.3027,
+        "price": 295.9733,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 28.4261
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IWDA"
+        },
+        "quantity": 0,
+        "price": 14283.07,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 16.897
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EIMI"
+        },
+        "quantity": 34.167809,
+        "price": 95.8055,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "relativeTarget": 54.6769
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "AGGH"
+        },
+        "quantity": 1409,
+        "price": 10.553,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 33.9649
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IEAC"
+        },
+        "quantity": 53,
+        "price": 63.4086,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 51.0426
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SEGA"
+        },
+        "quantity": 62,
+        "price": 29.9759,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 14.9925
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SGLD"
+        },
+        "quantity": 1,
+        "price": 706.4515,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 29.3508
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "PHAU"
+        },
+        "quantity": 528.419418,
+        "price": 21.5861,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "relativeTarget": 48.5159
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IGLN"
+        },
+        "quantity": 33,
+        "price": 39.2565,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 22.1333
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "BTC"
+        },
+        "quantity": 0,
+        "price": 26168.8446,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "relativeTarget": 24.4041
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ETH"
+        },
+        "quantity": 1269.51668928,
+        "price": 1.5943,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "relativeTarget": 36.2036,
+        "fees": {
+          "mode": "explicit",
+          "feeStructure": {
+            "type": "variable",
+            "feeRate": 0.0027,
+            "minFee": 0.89,
+            "maxFee": 9.41
+          },
+          "maxFeeImpact": 0.0231
+        }
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "SOL"
+        },
+        "quantity": 0.66373087,
+        "price": 2186.2617,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "relativeTarget": 39.3923,
+        "fees": {
+          "mode": "zero"
+        }
+      }
+    ],
+    "fees": {
+      "maxFeeImpact": 0.0137,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 1.95
+      }
+    }
+  },
+  "expect": {
+    "errors": [],
+    "status": "partial",
+    "totals": {
+      "projectedValue": 55281.1071,
+      "saleProceeds": 0
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "AGGH"
+        },
+        "targetWeight": 9.819253,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 1409,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "PHAU"
+        },
+        "targetWeight": 10.2223,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 528.419418,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IWDA"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 0,
+        "reasonCodes": [
+          "priceTooHigh"
+        ]
+      }
+    ]
+  }
+}

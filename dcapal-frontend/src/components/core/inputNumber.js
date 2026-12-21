@@ -1,6 +1,7 @@
 import classNames from "classnames";
 import React, { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { roundDecimals } from "@utils/precision";
 
 export const InputNumberType = Object.freeze({
   INTEGRAL: 0,
@@ -22,6 +23,7 @@ export const InputNumber = ({
   step,
   textSize,
   leadingNone,
+  maxDecimals,
 }) => {
   const [state, setState] = useState(value || value === 0 ? value : "");
 
@@ -49,6 +51,13 @@ export const InputNumber = ({
 
     if (newValue === NaN || newValue < min || newValue > max) {
       newValue = null;
+    }
+
+    // Round to the field's precision, and show the rounded value even when it
+    // equals the stored one and so would not trigger the effect above.
+    if (maxDecimals != null && newValue != null) {
+      newValue = roundDecimals(newValue, maxDecimals);
+      setState(newValue);
     }
 
     onChange(newValue);

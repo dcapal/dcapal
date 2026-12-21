@@ -1,0 +1,85 @@
+{
+  "description": "GIVEN a portfolio fee policy of 5 EUR fixed with a 5% maximum fee impact, and two fractional assets with 50% targets where one inherits the policy and the other has a zero-fee override. WHEN 100 EUR are allocated. THEN the inheriting asset is blocked (a 5 EUR fee on 50 EUR is a 10% impact) and reports the fee-rejected allocation, while the zero-fee asset buys 50 EUR with no fee. The result is partial.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "fees": {
+      "maxFeeImpact": 0.05,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 5
+      }
+    },
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "INHERIT"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50,
+        "fees": {
+          "mode": "zero"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "INHERIT"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ],
+        "proposedQuantity": 0,
+        "fee": 0,
+        "feeRejectedAllocation": {
+          "quantity": 50,
+          "value": 50,
+          "fee": 5
+        }
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "action": "buy",
+        "status": "ok",
+        "reasonCodes": [],
+        "tradeValue": 50,
+        "fee": 0,
+        "feeImpact": 0
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 50,
+      "unallocatedCash": 50,
+      "totalFees": 0
+    }
+  }
+}

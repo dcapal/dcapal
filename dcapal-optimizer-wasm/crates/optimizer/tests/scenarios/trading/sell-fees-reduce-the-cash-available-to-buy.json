@@ -1,0 +1,68 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio with a 1 EUR fixed fee per trade, where selling 15 units (150 EUR) of an over-allocated asset funds buying a fractional asset. WHEN the portfolio is rebalanced. THEN the sale pays a 1 EUR fee out of the proceeds, so only 149 EUR are bought (also paying 1 EUR), saleProceeds stay gross at 150 and total fees are 2 EUR.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "fees": {
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 1
+      }
+    },
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "quantity": 20,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BUY"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 75
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "tradeValue": -150,
+        "fee": 1
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BUY"
+        },
+        "tradeValue": 149,
+        "fee": 1
+      }
+    ],
+    "totals": {
+      "saleProceeds": 150,
+      "allocatedBudget": 149,
+      "unallocatedCash": 0,
+      "totalFees": 2
+    }
+  }
+}

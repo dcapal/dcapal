@@ -54,7 +54,17 @@
       "portfolioUpdated": "Portfolio updated",
       "portfolioAlreadyUpdated": "Portfolio already Updated",
       "assetsUpdated": "assets updated",
-      "noAssetsToUpdate": "No assets to update"
+      "noAssetsToUpdate": "No assets to update",
+      "blocked": "Cannot be allocated",
+      "reasonsLabel": "Reasons",
+      "noOpNotice": "Your portfolio is already aligned with its targets: no trades are needed.",
+      "partialNotice": "Some assets could not be allocated. Review the highlighted reasons below.",
+      "reason": {
+        "priceTooHigh": "One unit costs more than the budget available for this asset.",
+        "feeImpactTooHigh": "The fees on this trade would exceed your maximum fee impact.",
+        "sellUnitTooLarge": "Selling one whole unit would overshoot the target weight.",
+        "aboveTarget": "Above its target weight: left untouched because only buying is allowed."
+      }
     },
     "assetCard": {
       "price": "Price",
