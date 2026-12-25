@@ -233,8 +233,8 @@ mod test {
         assert_eq!(response.assets[0].price, dec!(100.0));
         assert_eq!(response.assets[0].average_buy_price, Decimal::ZERO);
 
-        // GIVEN a v2 asset with no cost basis, WHEN it is projected through v1,
-        // THEN conversion fails rather than inventing a value.
+        // GIVEN a v2 asset with neither a manual price nor a cost basis, WHEN it is
+        // projected through v1, THEN conversion fails rather than inventing a price.
         let mut missing_all_prices = asset_model;
         missing_all_prices.manual_price = None;
         missing_all_prices.average_buy_price = None;
