@@ -68,12 +68,6 @@ export const AllocateCard = ({
 
   const amountFees = fee || 0;
 
-  // Buy that the optimizer dropped because of its fee impact
-  const theo = feeRejected && {
-    ...feeRejected,
-    actionKey: feeRejected.action === "buy" ? "endStep.bought" : "endStep.sold",
-  };
-
   const bgColor =
     diffAmount > 0
       ? "bg-green-800"
@@ -309,26 +303,30 @@ export const AllocateCard = ({
               </div>
             </div>
           )}
-          {theo && (
+          {/* Buy that the optimizer dropped because of its fee impact */}
+          {feeRejected && (
             <div className="flex gap-1 px-3 py-2 mt-[5px] rounded-md bg-gray-200/50">
               <span>ℹ️</span>
               <span className="font-light italic">
-                {t("endStep.shouldHave")} {t(theo?.actionKey)}{" "}
-                {roundDecimals(theo?.quantity, 6)}{" "}
+                {t("endStep.shouldHave")} {t("endStep.bought")}{" "}
+                {roundDecimals(feeRejected.quantity, 6)}{" "}
                 <span className="uppercase">{symbol}</span> @{" "}
                 {formatPrice(price, i18n.language)}{" "}
                 <span className="uppercase">{quoteCcy}</span> (
-                {roundAmount(theo?.amount).toLocaleString(
+                {roundAmount(feeRejected.amount).toLocaleString(
                   i18n.language,
                   amtFmt
                 )}{" "}
                 <span className="uppercase">{quoteCcy}</span>){" "}
                 {t("endStep.butWouldHavePaid")}{" "}
-                {theo?.fee.toLocaleString(i18n.language, amtFmt)}{" "}
+                {feeRejected.fee.toLocaleString(i18n.language, amtFmt)}{" "}
                 <span className="uppercase">{quoteCcy}</span>{" "}
                 {t("endStep.worthOfFees")} (
-                {theo?.feeImpact.toLocaleString(i18n.language, feeImpactFmt)}%{" "}
-                {t("endStep.impact")})
+                {feeRejected.feeImpact.toLocaleString(
+                  i18n.language,
+                  feeImpactFmt
+                )}
+                % {t("endStep.impact")})
               </span>
             </div>
           )}

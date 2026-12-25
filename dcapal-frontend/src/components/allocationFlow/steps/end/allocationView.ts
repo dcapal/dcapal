@@ -11,9 +11,8 @@ import type {
 /** Name of the synthetic card that shows cash left after the allocation. */
 export const UNALLOCATED_CASH = "Unallocated cash";
 
-/** Buy dropped for its fee impact, as shown on a card (positive magnitudes). */
+/** Buy dropped for its fee impact, as shown on a card. */
 export interface FeeRejectedBuy {
-  action: "buy" | "sell";
   quantity: number;
   amount: number;
   fee: number;
@@ -99,7 +98,6 @@ export const buildCards = (
 
     const amount = row.proposedValue + (isCash ? unallocatedCash : 0);
     const rejected = row.feeRejectedAllocation;
-    const rejectedValue = rejected ? Math.abs(rejected.value) : 0;
 
     return {
       ...base,
@@ -118,12 +116,11 @@ export const buildCards = (
       reasonCodes: row.reasonCodes,
       feeRejected: rejected
         ? {
-            action: rejected.quantity < 0 ? "sell" : "buy",
-            quantity: Math.abs(rejected.quantity),
-            amount: rejectedValue,
+            quantity: rejected.quantity,
+            amount: rejected.value,
             fee: rejected.fee,
             feeImpact:
-              rejectedValue > 0 ? (rejected.fee / rejectedValue) * 100 : 0,
+              rejected.value > 0 ? (rejected.fee / rejected.value) * 100 : 0,
           }
         : null,
     };

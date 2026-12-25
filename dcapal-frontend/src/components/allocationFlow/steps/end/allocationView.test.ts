@@ -164,7 +164,6 @@ describe("allocation view", () => {
     );
 
     expect(cards[0].feeRejected).toEqual({
-      action: "buy",
       quantity: 2,
       amount: 20,
       fee: 2,
