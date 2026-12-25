@@ -68,7 +68,7 @@ export const AllocateCard = ({
 
   const amountFees = fee || 0;
 
-  // Buy (or sell) that the optimizer dropped because of its fee impact
+  // Buy that the optimizer dropped because of its fee impact
   const theo = feeRejected && {
     ...feeRejected,
     actionKey: feeRejected.action === "buy" ? "endStep.bought" : "endStep.sold",

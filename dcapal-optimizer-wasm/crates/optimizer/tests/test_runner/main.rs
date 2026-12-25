@@ -22,8 +22,8 @@ use std::{
 };
 
 use dcapal_optimizer_wasm::contract::{
-    Action, AdvancedInput, AdvancedResult, AssetFees, AssetInput, AssetStatus, ResultStatus,
-    UnitRule, solve_advanced,
+    AdvancedInput, AdvancedResult, AssetAction, AssetFeeOverride, AssetInput, AssetStatus,
+    ResultStatus, UnitRule, solve_advanced,
 };
 use glob::glob;
 use log::info;
@@ -238,16 +238,16 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
             "{name}: {id:?} negative holding"
         );
         assert_eq!(
-            row.action == Action::Buy,
+            row.action == AssetAction::Buy,
             row.trade_quantity > 0.,
             "{name}: {id:?} action/trade mismatch"
         );
         assert_eq!(
-            row.action == Action::Sell,
+            row.action == AssetAction::Sell,
             row.trade_quantity < 0.,
             "{name}: {id:?} action/trade mismatch"
         );
-        if row.action == Action::Blocked {
+        if row.action == AssetAction::Blocked {
             assert_eq!(row.trade_quantity, 0., "{name}: {id:?} blocked but trades");
         }
         if input.buy_only {
@@ -306,7 +306,7 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
         // A sell never goes below the asset's own target value. The slack covers
         // the rounding of weights to 6 decimals, of amounts to 4 and of
         // quantities to 8.
-        if row.action == Action::Sell {
+        if row.action == AssetAction::Sell {
             let target_value = row.target_weight / 100. * t.projected_value;
             let slack = 0.01 + asset.price * 1e-8 + t.projected_value * 5e-7;
             assert!(
@@ -336,7 +336,7 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
         .any(|r| r.status == AssetStatus::Blocked)
     {
         ResultStatus::Partial
-    } else if result.assets.iter().all(|r| r.action == Action::Hold) {
+    } else if result.assets.iter().all(|r| r.action == AssetAction::Hold) {
         ResultStatus::NoOp
     } else {
         ResultStatus::Solved
@@ -409,9 +409,11 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
 /// override, else the portfolio policy, else unlimited.
 fn max_fee_impact(input: &AdvancedInput, asset: &AssetInput) -> f64 {
     match &asset.fees {
-        AssetFees::Zero => f64::INFINITY,
-        AssetFees::Explicit { max_fee_impact, .. } => max_fee_impact.unwrap_or(f64::INFINITY),
-        AssetFees::Inherit => input
+        AssetFeeOverride::Zero => f64::INFINITY,
+        AssetFeeOverride::Explicit { max_fee_impact, .. } => {
+            max_fee_impact.unwrap_or(f64::INFINITY)
+        }
+        AssetFeeOverride::Inherit => input
             .fees
             .as_ref()
             .and_then(|f| f.max_fee_impact)

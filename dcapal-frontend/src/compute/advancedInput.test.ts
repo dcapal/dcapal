@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ACLASS, FeeType, type PortfolioAsset } from "@/state/portfolioDomain";
-import {
-  buildAdvancedInput,
-  strategicAssetKey,
-  toFeePolicy,
-} from "./advancedInput";
+import { buildAdvancedInput, assetKey, toFeePolicy } from "./advancedInput";
 
 const asset = (over: Partial<PortfolioAsset>): PortfolioAsset => ({
   idx: 0,
@@ -189,11 +185,11 @@ describe("buildAdvancedInput", () => {
           { assetClass: "Bonds", targetWeight: 30 },
         ],
         assets: {
-          [strategicAssetKey("yahoo", "VWCE")]: {
+          [assetKey("yahoo", "VWCE")]: {
             assetClass: "Equity",
             relativeTarget: 100,
           },
-          [strategicAssetKey("yahoo", "AGGH")]: {
+          [assetKey("yahoo", "AGGH")]: {
             assetClass: "Bonds",
             relativeTarget: 100,
           },
@@ -235,11 +231,11 @@ describe("buildAdvancedInput", () => {
           { assetClass: "Crypto", targetWeight: 40 },
         ],
         assets: {
-          [strategicAssetKey("yahoo", "VWCE")]: {
+          [assetKey("yahoo", "VWCE")]: {
             assetClass: "Equity",
             relativeTarget: 100,
           },
-          [strategicAssetKey("kraken", "VWCE")]: {
+          [assetKey("kraken", "VWCE")]: {
             assetClass: "Crypto",
             relativeTarget: 100,
           },

@@ -41,8 +41,8 @@ export interface FeePolicy {
   feeStructure?: FeeStructure;
 }
 
-/** Per-asset fee override of the portfolio policy. */
-export type AssetFees =
+/** Asset fee override: how an asset's fees relate to the portfolio fee policy. */
+export type AssetFeeOverride =
   | { mode: "inherit" }
   | { mode: "zero" }
   | {
@@ -57,7 +57,8 @@ export interface ClassTarget {
   targetWeight: number;
 }
 
-export type Targets =
+/** Whether target weights are given per asset or derived from Asset Class targets. */
+export type TargetMode =
   { type: "absolute" } | { type: "strategic"; classTargets: ClassTarget[] };
 
 export interface AssetInput {
@@ -66,7 +67,7 @@ export interface AssetInput {
   /** Strictly positive. */
   price: number;
   unit: UnitRule;
-  fees?: AssetFees;
+  fees?: AssetFeeOverride;
   assetClass?: string;
   /** Absolute target, percent. Used with `targets.type === "absolute"`. */
   targetWeight?: number;
@@ -82,7 +83,7 @@ export interface AdvancedInput {
   buyOnly: boolean;
   useAllBudget?: boolean;
   fees?: FeePolicy;
-  targets: Targets;
+  targets: TargetMode;
   assets: AssetInput[];
 }
 
@@ -140,7 +141,8 @@ export interface ContractError {
   assetClass?: string;
 }
 
-export interface Totals {
+/** Portfolio-level totals of a recommendation. */
+export interface AllocationTotals {
   projectedValue: number;
   allocatedBudget: number;
   unallocatedCash: number;
@@ -157,7 +159,7 @@ export interface AdvancedResult {
   /** Why nothing is traded; present only when `status` is `noOp`. */
   noOpReason?: "onTarget" | "budgetTooSmall";
   assets: AssetResult[];
-  totals: Totals;
+  totals: AllocationTotals;
 }
 
 const RESULT_STATUSES: readonly string[] = [

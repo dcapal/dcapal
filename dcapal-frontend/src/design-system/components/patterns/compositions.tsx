@@ -1,5 +1,5 @@
 import * as React from "react";
-import { formatPlainPrice } from "../../../utils/precision";
+import { formatPriceForInput } from "../../../utils/precision";
 import {
   ArrowLeft,
   ArrowRight,
@@ -970,7 +970,7 @@ export function AddAssetComposition({
                 defaultValue={
                   portfolioAsset.averageCostBasis === undefined
                     ? "0.00"
-                    : formatPlainPrice(portfolioAsset.averageCostBasis)
+                    : formatPriceForInput(portfolioAsset.averageCostBasis)
                 }
                 inputMode="decimal"
                 suffix={portfolioAsset.currency ?? "EUR"}

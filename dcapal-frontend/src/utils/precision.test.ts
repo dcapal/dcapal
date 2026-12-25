@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatPlainPrice,
+  formatPriceForInput,
   formatPrice,
   roundDecimals,
   roundWeight,
@@ -108,15 +108,15 @@ describe("formatPrice", () => {
   });
 });
 
-describe("formatPlainPrice", () => {
+describe("formatPriceForInput", () => {
   /**
    * GIVEN a small and a normal price
    * WHEN formatted for an editable field
    * THEN the small one keeps its digits and the normal one keeps 2 decimals.
    */
   it("keeps small prices editable", () => {
-    expect(formatPlainPrice(0.0000813)).toBe("0.0000813");
-    expect(formatPlainPrice(123.456)).toBe("123.46");
-    expect(formatPlainPrice(0)).toBe("0.00");
+    expect(formatPriceForInput(0.0000813)).toBe("0.0000813");
+    expect(formatPriceForInput(123.456)).toBe("123.46");
+    expect(formatPriceForInput(0)).toBe("0.00");
   });
 });

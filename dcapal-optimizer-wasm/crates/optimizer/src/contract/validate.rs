@@ -8,8 +8,8 @@ use rust_decimal_macros::dec;
 
 use super::{
     input::{
-        AdvancedInput, AssetFees, AssetInput, CONTRACT_VERSION, FeePolicy, FeeStructureInput,
-        Targets,
+        AdvancedInput, AssetFeeOverride, AssetInput, CONTRACT_VERSION, FeePolicy,
+        FeeStructureInput, TargetMode,
     },
     output::{ContractError, ErrorCode},
 };
@@ -53,7 +53,7 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
         ));
     }
 
-    let budget = match number(input.budget).filter(|b| *b >= Decimal::ZERO) {
+    let budget = match parse_finite(input.budget).filter(|b| *b >= Decimal::ZERO) {
         Some(b) => b.round_dp(AMOUNT_DECIMALS),
         None => {
             errors.push(ContractError::new(
@@ -75,7 +75,7 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
     }
 
     let pfolio_fees = match &input.fees {
-        Some(policy) => fee_policy(policy, "portfolio fees")
+        Some(policy) => parse_transaction_fees(policy, "portfolio fees")
             .map_err(|e| errors.push(e))
             .unwrap_or_default(),
         None => TransactionFees::default(),
@@ -91,7 +91,7 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
     let mut assets = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for a in &input.assets {
-        asset(a, &mut assets, &mut seen, &mut errors);
+        parse_asset(a, &mut assets, &mut seen, &mut errors);
     }
 
     let target_percent = resolve_targets(input, &mut errors);
@@ -179,8 +179,8 @@ fn min_price() -> Decimal {
     Decimal::new(1, PRICE_DECIMALS)
 }
 
-/// Validate one asset and, when valid and unique, insert it into `out`.
-fn asset(
+/// Parse one asset into a `ProblemAsset`, keeping it in `out` when valid and unique.
+fn parse_asset(
     a: &AssetInput,
     out: &mut BTreeMap<AssetId, ProblemAsset>,
     seen: &mut BTreeSet<AssetId>,
@@ -199,7 +199,7 @@ fn asset(
         );
     }
 
-    let shares = number(a.quantity).filter(|q| *q >= Decimal::ZERO);
+    let shares = parse_finite(a.quantity).filter(|q| *q >= Decimal::ZERO);
     if shares.is_none() {
         errors.push(
             ContractError::new(
@@ -215,7 +215,7 @@ fn asset(
 
     // Positivity is checked after rounding: a price below the supported
     // precision would otherwise become zero and break the solver
-    let price = number(a.price)
+    let price = parse_finite(a.price)
         .map(|p| p.round_dp(PRICE_DECIMALS))
         .filter(|p| *p > Decimal::ZERO);
     if price.is_none() {
@@ -233,12 +233,12 @@ fn asset(
     }
 
     let fees = match &a.fees {
-        AssetFees::Inherit => None,
-        AssetFees::Zero => Some(TransactionFees::default()),
-        AssetFees::Explicit {
+        AssetFeeOverride::Inherit => None,
+        AssetFeeOverride::Zero => Some(TransactionFees::default()),
+        AssetFeeOverride::Explicit {
             max_fee_impact,
             fee_structure,
-        } => match fee_policy(
+        } => match parse_transaction_fees(
             &FeePolicy {
                 max_fee_impact: *max_fee_impact,
                 fee_structure: fee_structure.clone(),
@@ -291,7 +291,7 @@ fn resolve_targets(
 ) -> BTreeMap<AssetId, Decimal> {
     let mut resolved = BTreeMap::new();
     match &input.targets {
-        Targets::Absolute => {
+        TargetMode::Absolute => {
             for a in &input.assets {
                 match a.target_weight {
                     None => errors.push(
@@ -302,13 +302,14 @@ fn resolve_targets(
                         .for_asset(&a.id),
                     ),
                     Some(w) => {
-                        if let Some(w) = percent(w, &a.id, "target weight", errors) {
+                        if let Some(w) = parse_target_percentage(w, &a.id, "target weight", errors)
+                        {
                             resolved.insert(a.id.clone(), w);
                         }
                     }
                 }
             }
-            check_sum(
+            check_weights_sum_to_100(
                 resolved.values().sum(),
                 resolved.len() == input.assets.len(),
                 ErrorCode::TargetSumInvalid,
@@ -317,14 +318,16 @@ fn resolve_targets(
                 errors,
             );
         }
-        Targets::Strategic { class_targets } => {
-            resolve_strategic(input, class_targets, &mut resolved, errors)
+        TargetMode::Strategic { class_targets } => {
+            resolve_strategic_targets(input, class_targets, &mut resolved, errors)
         }
     }
     resolved
 }
 
-fn resolve_strategic(
+/// Resolve the absolute target weight (percent) of every asset from Asset Class
+/// targets and per-class relative targets, reporting invalid or inconsistent ones.
+fn resolve_strategic_targets(
     input: &AdvancedInput,
     class_targets: &[super::input::ClassTarget],
     resolved: &mut BTreeMap<AssetId, Decimal>,
@@ -333,7 +336,9 @@ fn resolve_strategic(
     let mut classes: BTreeMap<&str, Decimal> = BTreeMap::new();
     let mut classes_ok = true;
     for ct in class_targets {
-        let w = match number(ct.target_weight).filter(|w| (Decimal::ZERO..=dec!(100)).contains(w)) {
+        let w = match parse_finite(ct.target_weight)
+            .filter(|w| (Decimal::ZERO..=dec!(100)).contains(w))
+        {
             Some(w) => w.round_dp(PERCENTAGE_DECIMALS),
             None => {
                 classes_ok = false;
@@ -361,7 +366,7 @@ fn resolve_strategic(
             );
         }
     }
-    check_sum(
+    check_weights_sum_to_100(
         classes.values().sum(),
         classes_ok,
         ErrorCode::ClassTargetSumInvalid,
@@ -409,7 +414,7 @@ fn resolve_strategic(
                 .1 = false;
             continue;
         };
-        let Some(rel) = percent(rel, &a.id, "relative target", errors) else {
+        let Some(rel) = parse_target_percentage(rel, &a.id, "relative target", errors) else {
             relative_sums
                 .entry(class)
                 .or_insert((Decimal::ZERO, true))
@@ -439,7 +444,7 @@ fn resolve_strategic(
                 .for_class(class),
             );
         } else if let Some((sum, complete)) = relative_sums.get(class) {
-            check_sum(
+            check_weights_sum_to_100(
                 *sum,
                 *complete,
                 ErrorCode::RelativeTargetSumInvalid,
@@ -455,9 +460,9 @@ fn resolve_strategic(
     }
 }
 
-/// Push an error when `sum` is not 100 within [`WEIGHT_SUM_TOLERANCE`]. Skipped
-/// when some weights were already reported as invalid or missing.
-fn check_sum(
+/// Report `code` when the weights do not sum to 100 within
+/// [`WEIGHT_SUM_TOLERANCE`]. Skipped when some were already reported.
+fn check_weights_sum_to_100(
     sum: Decimal,
     complete: bool,
     code: ErrorCode,
@@ -477,9 +482,14 @@ fn check_sum(
     }
 }
 
-/// A weight in percent, in `[0, 100]`.
-fn percent(w: f64, id: &AssetId, what: &str, errors: &mut Vec<ContractError>) -> Option<Decimal> {
-    let parsed = number(w).filter(|w| (Decimal::ZERO..=dec!(100)).contains(w));
+/// Parse a target weight percentage in `[0, 100]`, reporting `invalidTargetWeight` otherwise.
+fn parse_target_percentage(
+    w: f64,
+    id: &AssetId,
+    what: &str,
+    errors: &mut Vec<ContractError>,
+) -> Option<Decimal> {
+    let parsed = parse_finite(w).filter(|w| (Decimal::ZERO..=dec!(100)).contains(w));
     if parsed.is_none() {
         errors.push(
             ContractError::new(
@@ -492,8 +502,8 @@ fn percent(w: f64, id: &AssetId, what: &str, errors: &mut Vec<ContractError>) ->
     parsed.map(|w| w.round_dp(PERCENTAGE_DECIMALS))
 }
 
-/// Convert a finite `f64` to a `Decimal`.
-fn number(v: f64) -> Option<Decimal> {
+/// Parse a wire number. `None` when not finite or out of `Decimal` range.
+fn parse_finite(v: f64) -> Option<Decimal> {
     if v.is_finite() {
         Decimal::from_f64(v)
     } else {
@@ -505,18 +515,21 @@ fn invalid_fee(what: &str, msg: String) -> ContractError {
     ContractError::new(ErrorCode::InvalidFee, format!("Invalid {what}: {msg}"))
 }
 
-/// Validate a fee policy and convert it to the solver representation.
-fn fee_policy(policy: &FeePolicy, what: &str) -> Result<TransactionFees, ContractError> {
+/// Parse a wire fee policy into the solver's `TransactionFees`, or an `invalidFee` error.
+fn parse_transaction_fees(
+    policy: &FeePolicy,
+    what: &str,
+) -> Result<TransactionFees, ContractError> {
     let max_fee_impact = match policy.max_fee_impact {
         None => TransactionFees::default_max_fee_impact(),
-        Some(m) => number(m)
+        Some(m) => parse_finite(m)
             .filter(|m| (Decimal::ZERO..=Decimal::ONE).contains(m))
             .ok_or_else(|| invalid_fee(what, format!("maxFeeImpact ({m}) must be in [0, 1]")))?
             .round_dp(PERCENTAGE_DECIMALS),
     };
 
     let money = |v: f64, name: &str| -> Result<Decimal, ContractError> {
-        number(v)
+        parse_finite(v)
             .filter(|v| *v >= Decimal::ZERO)
             .map(|v| v.round_dp(AMOUNT_DECIMALS))
             .ok_or_else(|| invalid_fee(what, format!("{name} ({v}) must be zero or positive")))
@@ -537,7 +550,7 @@ fn fee_policy(policy: &FeePolicy, what: &str) -> Result<TransactionFees, Contrac
         } => {
             let fee_rate = match fee_rate {
                 None => Decimal::ZERO,
-                Some(r) => number(*r)
+                Some(r) => parse_finite(*r)
                     .filter(|r| (Decimal::ZERO..=Decimal::ONE).contains(r))
                     .ok_or_else(|| invalid_fee(what, format!("feeRate ({r}) must be in [0, 1]")))?
                     .round_dp(PERCENTAGE_DECIMALS),

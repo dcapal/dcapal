@@ -1,3 +1,4 @@
+import { assetKey } from "@/compute/advancedInput";
 import { ACLASS, type PortfolioAsset } from "@/state/portfolioDomain";
 import type {
   AdvancedResult,
@@ -11,7 +12,7 @@ import type {
 export const UNALLOCATED_CASH = "Unallocated cash";
 
 /** Buy dropped for its fee impact, as shown on a card (positive magnitudes). */
-export interface FeeRejectedView {
+export interface FeeRejectedBuy {
   action: "buy" | "sell";
   quantity: number;
   amount: number;
@@ -44,11 +45,8 @@ export interface AllocationCard {
   action: AssetAction | null;
   status: AssetStatus;
   reasonCodes: ReasonCode[];
-  feeRejected: FeeRejectedView | null;
+  feeRejected: FeeRejectedBuy | null;
 }
-
-const rowKey = (id: { provider: string; symbol: string }) =>
-  `${id.provider}\u0000${id.symbol}`;
 
 /**
  * Joins the portfolio assets with the optimizer result into card view models.
@@ -62,7 +60,7 @@ export const buildCards = (
   quoteCcy: string
 ): AllocationCard[] => {
   const rows = new Map<string, AssetResult>(
-    result.assets.map((r) => [rowKey(r.id), r])
+    result.assets.map((r) => [assetKey(r.id.provider, r.id.symbol), r])
   );
   const { unallocatedCash, projectedValue } = result.totals;
   const hasCashPosition = quoteCcy in assets;
@@ -70,7 +68,7 @@ export const buildCards = (
     projectedValue > 0 ? (100 * amount) / projectedValue : 0;
 
   const cards: AllocationCard[] = Object.values(assets).map((a) => {
-    const row = rows.get(rowKey({ provider: a.provider, symbol: a.symbol }));
+    const row = rows.get(assetKey(a.provider, a.symbol));
     const isCash = hasCashPosition && a.symbol === quoteCcy;
     const base = {
       symbol: a.symbol,
@@ -157,8 +155,8 @@ export const buildCards = (
   return cards;
 };
 
-/** Cards whose quantity the Update action must write back to the portfolio. */
-export const cardsToUpdate = (cards: AllocationCard[]): AllocationCard[] =>
+/** Cards with a buy or a sell, which Update writes back to the portfolio. */
+export const tradedCards = (cards: AllocationCard[]): AllocationCard[] =>
   cards.filter(
     (c) => c.qty !== -1 && (c.action === "buy" || c.action === "sell")
   );

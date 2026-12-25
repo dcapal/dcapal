@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { solve as runSolver } from "@/compute";
 import { buildAdvancedInput } from "@/compute/advancedInput";
-import { buildCards, cardsToUpdate } from "./allocationView";
+import { buildCards, tradedCards } from "./allocationView";
 
 export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
   const [solution, setSolution] = useState(null);
@@ -28,8 +28,8 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
   const quoteCcy = pfolio?.quoteCcy || "";
   const fees = pfolio?.fees || null;
 
-  const isSolved = !!solution && solution.status !== "invalidInput";
-  const cards = isSolved ? buildCards(assets, solution, quoteCcy) : [];
+  const hasRecommendation = !!solution && solution.status !== "invalidInput";
+  const cards = hasRecommendation ? buildCards(assets, solution, quoteCcy) : [];
 
   useEffect(() => {
     const loadSolution = async () => {
@@ -73,7 +73,7 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
     }
 
     // Buys and sells alike: the portfolio takes the proposed quantities
-    const updatedAssets = cardsToUpdate(cards);
+    const updatedAssets = tradedCards(cards);
 
     if (updatedAssets.length > 0) {
       updatedAssets.forEach((card) => {
@@ -121,7 +121,7 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
           <Spinner />
         </>
       )}
-      {!isLoading && isSolved && (
+      {!isLoading && hasRecommendation && (
         <>
           <div className="mt-2 mb-8 text-3xl font-light">
             <span className="text-4xl">📊</span> {t("endStep.allocationReady")}
@@ -170,7 +170,7 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
           </div>
         </>
       )}
-      {!isLoading && !isSolved && (
+      {!isLoading && !hasRecommendation && (
         <>
           <div className="mt-2 mb-8 text-3xl font-light">
             <span className="text-4xl">⚠️</span> {t("endStep.opsBadHappened")}

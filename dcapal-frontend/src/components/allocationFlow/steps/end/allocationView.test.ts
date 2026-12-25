@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ACLASS, type PortfolioAsset } from "@/state/portfolioDomain";
 import type { AdvancedResult, AssetResult } from "@/compute/types";
-import { UNALLOCATED_CASH, buildCards, cardsToUpdate } from "./allocationView";
+import { UNALLOCATED_CASH, buildCards, tradedCards } from "./allocationView";
 
 const asset = (symbol: string, over: Partial<PortfolioAsset> = {}) =>
   ({
@@ -99,7 +99,7 @@ describe("allocation view", () => {
     expect(cards[1].feeImpact).toBeCloseTo(3.33);
     expect(cards[2].name).toBe(UNALLOCATED_CASH);
     expect(cards[2].amount).toBe(5);
-    expect(cardsToUpdate(cards).map((c) => c.symbol)).toEqual(["A", "B"]);
+    expect(tradedCards(cards).map((c) => c.symbol)).toEqual(["A", "B"]);
   });
 
   it("keeps blocked rows visible with their reason codes and does not update them", () => {
@@ -126,7 +126,7 @@ describe("allocation view", () => {
 
     expect(cards[0].status).toBe("blocked");
     expect(cards[0].reasonCodes).toEqual(["priceTooHigh"]);
-    expect(cardsToUpdate(cards)).toEqual([]);
+    expect(tradedCards(cards)).toEqual([]);
   });
 
   it("adds leftover cash to an existing cash position instead of a new card", () => {

@@ -30,7 +30,7 @@ pub struct AdvancedInput {
     #[serde(default)]
     pub fees: Option<FeePolicy>,
     /// How the target weights of `assets` are specified.
-    pub targets: Targets,
+    pub targets: TargetMode,
     pub assets: Vec<AssetInput>,
     /// Reserved for drift bands (not implemented yet). Any value is rejected
     /// with the `driftBandUnsupported` error code.
@@ -38,10 +38,10 @@ pub struct AdvancedInput {
     pub drift_band: Option<f64>,
 }
 
-/// How target weights are provided.
+/// Whether target weights are given per asset or derived from Asset Class targets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum Targets {
+pub enum TargetMode {
     /// Every asset carries its own `targetWeight`; they must sum to 100.
     Absolute,
     /// Asset Classes carry a target weight and every asset a `relativeTarget`
@@ -95,10 +95,10 @@ pub enum FeeStructureInput {
     },
 }
 
-/// How an asset's fees relate to the portfolio fee policy.
+/// Asset fee override: how an asset's fees relate to the portfolio fee policy.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
-pub enum AssetFees {
+pub enum AssetFeeOverride {
     /// Use the portfolio fee policy.
     #[default]
     Inherit,
@@ -146,7 +146,7 @@ pub struct AssetInput {
     pub price: f64,
     pub unit: UnitRule,
     #[serde(default)]
-    pub fees: AssetFees,
+    pub fees: AssetFeeOverride,
     /// Asset Class. Required with strategic targets.
     #[serde(default)]
     pub asset_class: Option<String>,

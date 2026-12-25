@@ -6,7 +6,7 @@ import {
 } from "@/state/portfolioDomain";
 import type {
   AdvancedInput,
-  AssetFees,
+  AssetFeeOverride,
   AssetInput,
   ClassTarget,
   FeePolicy,
@@ -21,12 +21,12 @@ import type {
  */
 export interface StrategicTargets {
   classTargets: ClassTarget[];
-  /** Keyed by `strategicAssetKey(provider, symbol)`. */
+  /** Keyed by `assetKey(provider, symbol)`. */
   assets: Record<string, { assetClass: string; relativeTarget: number }>;
 }
 
-/** Key of an asset in `StrategicTargets.assets`: the same id the optimizer uses. */
-export const strategicAssetKey = (provider: string, symbol: string) =>
+/** Identity of an asset as a map key: provider and symbol, like the optimizer's `AssetId`. */
+export const assetKey = (provider: string, symbol: string) =>
   `${provider}\u0000${symbol}`;
 
 export interface BuildAdvancedInputParams {
@@ -48,7 +48,8 @@ export interface BuildAdvancedInputParams {
 const percentToFraction = (value: number | null | undefined) =>
   value == null ? undefined : value / 100;
 
-const definedOnly = <T extends object>(obj: T): T =>
+/** Copy of `obj` without the properties whose value is `undefined`. */
+const omitUndefined = <T extends object>(obj: T): T =>
   Object.fromEntries(
     Object.entries(obj).filter(([, v]) => v !== undefined)
   ) as T;
@@ -62,12 +63,12 @@ const toFeeStructure = (
     case "zeroFee":
       return { type: "zeroFee" };
     case "fixed":
-      return definedOnly({
+      return omitUndefined({
         type: "fixed" as const,
         feeAmount: s.feeAmount ?? undefined,
       });
     case "variable":
-      return definedOnly({
+      return omitUndefined({
         type: "variable" as const,
         minFee: s.minFee ?? undefined,
         maxFee: s.maxFee ?? undefined,
@@ -78,7 +79,7 @@ const toFeeStructure = (
   }
 };
 
-/** Converts the portfolio fees to the contract policy; null when unusable. */
+/** Converts the portfolio fees to the contract policy; `undefined` when unusable. */
 export const toFeePolicy = (
   fees: PortfolioFees | undefined
 ): FeePolicy | undefined => {
@@ -87,20 +88,23 @@ export const toFeePolicy = (
   const feeStructure = toFeeStructure(fees);
   if (!feeStructure) return undefined;
 
-  return definedOnly({
+  return omitUndefined({
     maxFeeImpact: percentToFraction(fees.maxFeeImpact),
     feeStructure,
   });
 };
 
-const toAssetFees = (fees: PortfolioFees | undefined): AssetFees => {
+/** Converts the stored fees of an asset to its fee override of the portfolio policy. */
+const toAssetFeeOverride = (
+  fees: PortfolioFees | undefined
+): AssetFeeOverride => {
   if (!fees) return { mode: "inherit" };
 
   const feeStructure = toFeeStructure(fees);
   if (!feeStructure) return { mode: "inherit" };
   if (feeStructure.type === "zeroFee") return { mode: "zero" };
 
-  return definedOnly({
+  return omitUndefined({
     mode: "explicit" as const,
     maxFeeImpact: percentToFraction(fees.maxFeeImpact),
     feeStructure,
@@ -131,12 +135,12 @@ export const buildAdvancedInput = ({
       quantity: a.qty,
       price: a.price,
       unit: toUnitRule(a.aclass, useWholeShares),
-      fees: toAssetFees(a.fees),
+      fees: toAssetFeeOverride(a.fees),
     };
 
     if (!strategic) return { ...base, targetWeight: a.targetWeight };
 
-    const s = strategic.assets[strategicAssetKey(a.provider, a.symbol)];
+    const s = strategic.assets[assetKey(a.provider, a.symbol)];
     if (!s) {
       throw new Error(
         `Missing strategic target for asset ${a.provider}/${a.symbol}`
@@ -151,7 +155,7 @@ export const buildAdvancedInput = ({
 
   const feePolicy = toFeePolicy(fees);
 
-  return definedOnly({
+  return omitUndefined({
     version: 1 as const,
     budget,
     currency,

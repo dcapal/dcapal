@@ -70,11 +70,11 @@ export function formatPrice(value: number, locale?: string): string {
 }
 
 /**
- * Formats a price as plain text for an editable field: no grouping and no
+ * Formats a unit price as the value of an editable field: no grouping and no
  * currency. Prices from 0.01 up keep 2 decimals; smaller ones keep their
  * significant digits so saving the field does not erase them.
  */
-export function formatPlainPrice(value: number): string {
+export function formatPriceForInput(value: number): string {
   const abs = Math.abs(value);
   if (!Number.isFinite(abs) || abs === 0 || abs >= SMALL_PRICE_THRESHOLD) {
     return Number(value).toFixed(2);

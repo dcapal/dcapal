@@ -19,7 +19,7 @@ pub struct AdvancedResult {
     pub no_op_reason: Option<NoOpReason>,
     /// One row per input asset. Empty when the input is invalid.
     pub assets: Vec<AssetResult>,
-    pub totals: Totals,
+    pub totals: AllocationTotals,
 }
 
 /// Why a valid recommendation contains no trade.
@@ -49,7 +49,7 @@ pub enum ResultStatus {
 /// Portfolio-level totals of a recommendation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Totals {
+pub struct AllocationTotals {
     /// Current portfolio value plus the budget. Unallocated cash is part of it.
     pub projected_value: f64,
     /// Gross value of all recommended buys.
@@ -65,7 +65,7 @@ pub struct Totals {
 /// What to do with an asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Action {
+pub enum AssetAction {
     Buy,
     Sell,
     Hold,
@@ -104,7 +104,7 @@ pub struct AssetResult {
     pub fee: f64,
     /// `fee / |tradeValue|` as a fraction. Zero without a trade.
     pub fee_impact: f64,
-    pub action: Action,
+    pub action: AssetAction,
     pub status: AssetStatus,
     pub reason_codes: Vec<ReasonCode>,
     /// The buy that was dropped because of its fee impact, if any.

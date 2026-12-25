@@ -35,7 +35,7 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
                 errors,
                 no_op_reason: None,
                 assets: Vec::new(),
-                totals: Totals::default(),
+                totals: AllocationTotals::default(),
             };
         }
     };
@@ -48,18 +48,18 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
     let assets = solution
         .assets
         .values()
-        .map(|a| asset_result(a, validated.target_percent[&a.id], is_buy_only))
+        .map(|a| build_asset_result(a, validated.target_percent[&a.id], is_buy_only))
         .collect::<Vec<_>>();
 
     let status = if assets.iter().any(|a| a.status == AssetStatus::Blocked) {
         ResultStatus::Partial
-    } else if assets.iter().all(|a| a.action == Action::Hold) {
+    } else if assets.iter().all(|a| a.action == AssetAction::Hold) {
         ResultStatus::NoOp
     } else {
         ResultStatus::Solved
     };
 
-    let totals = totals(&solution, budget, current_total);
+    let totals = build_totals(&solution, budget, current_total);
     let no_op_reason = (status == ResultStatus::NoOp).then_some(if totals.unallocated_cash > 0. {
         NoOpReason::BudgetTooSmall
     } else {
@@ -77,7 +77,8 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
     }
 }
 
-fn totals(solution: &Solution, budget: Decimal, current_total: Decimal) -> Totals {
+/// Portfolio-level totals of the solved allocation.
+fn build_totals(solution: &Solution, budget: Decimal, current_total: Decimal) -> AllocationTotals {
     let allocated: Decimal = solution
         .assets
         .values()
@@ -85,16 +86,17 @@ fn totals(solution: &Solution, budget: Decimal, current_total: Decimal) -> Total
         .sum();
     let fees: Decimal = solution.assets.values().map(|a| a.fee).sum();
 
-    Totals {
-        projected_value: f(current_total + budget),
-        allocated_budget: f(allocated),
-        unallocated_cash: f(solution.budget_left),
-        total_fees: f(fees),
-        sale_proceeds: f(solution.sale_proceeds),
+    AllocationTotals {
+        projected_value: decimal_to_f64(current_total + budget),
+        allocated_budget: decimal_to_f64(allocated),
+        unallocated_cash: decimal_to_f64(solution.budget_left),
+        total_fees: decimal_to_f64(fees),
+        sale_proceeds: decimal_to_f64(solution.sale_proceeds),
     }
 }
 
-fn asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> AssetResult {
+/// Recommendation for one asset: its trade, resulting weights, action and status.
+fn build_asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> AssetResult {
     let trade_value = a.amount - a.current_amount;
     let trade_quantity = a.shares - a.current_shares;
     let mut reason_codes = a.reasons.clone();
@@ -107,13 +109,13 @@ fn asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> AssetR
     // The action follows the trade, so a blocked row that still changes quantity
     // is applied by the caller; the blocker is carried by the row status.
     let action = if blocked && trade_quantity.is_zero() {
-        Action::Blocked
+        AssetAction::Blocked
     } else if trade_quantity > Decimal::ZERO {
-        Action::Buy
+        AssetAction::Buy
     } else if trade_quantity < Decimal::ZERO {
-        Action::Sell
+        AssetAction::Sell
     } else {
-        Action::Hold
+        AssetAction::Hold
     };
 
     // Informational: buy-only leaves an over-allocated asset alone
@@ -129,17 +131,17 @@ fn asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> AssetR
 
     AssetResult {
         id: a.id.clone(),
-        current_quantity: f(a.current_shares),
-        proposed_quantity: f(a.shares),
-        current_value: f(a.current_amount),
-        proposed_value: f(a.amount),
-        current_weight: pct(a.current_weight),
-        proposed_weight: pct(a.weight),
-        target_weight: f(target_percent.round_dp(PERCENTAGE_DECIMALS)),
-        trade_quantity: f(trade_quantity),
-        trade_value: f(trade_value),
-        fee: f(a.fee),
-        fee_impact: f(fee_impact),
+        current_quantity: decimal_to_f64(a.current_shares),
+        proposed_quantity: decimal_to_f64(a.shares),
+        current_value: decimal_to_f64(a.current_amount),
+        proposed_value: decimal_to_f64(a.amount),
+        current_weight: fraction_to_percentage(a.current_weight),
+        proposed_weight: fraction_to_percentage(a.weight),
+        target_weight: decimal_to_f64(target_percent.round_dp(PERCENTAGE_DECIMALS)),
+        trade_quantity: decimal_to_f64(trade_quantity),
+        trade_value: decimal_to_f64(trade_value),
+        fee: decimal_to_f64(a.fee),
+        fee_impact: decimal_to_f64(fee_impact),
         action,
         status: if blocked {
             AssetStatus::Blocked
@@ -148,19 +150,19 @@ fn asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> AssetR
         },
         reason_codes,
         fee_rejected_allocation: a.theo_alloc.as_ref().map(|t| FeeRejectedAllocation {
-            quantity: f(t.shares - a.current_shares),
-            value: f(t.amount - a.current_amount),
-            fee: f(t.fees),
+            quantity: decimal_to_f64(t.shares - a.current_shares),
+            value: decimal_to_f64(t.amount - a.current_amount),
+            fee: decimal_to_f64(t.fees),
         }),
     }
 }
 
-/// Decimal to `f64`.
-fn f(d: Decimal) -> f64 {
+/// A solver value as a wire number. Zero when it cannot be represented.
+fn decimal_to_f64(d: Decimal) -> f64 {
     d.to_f64().unwrap_or(0.)
 }
 
-/// A fraction as a percentage.
-fn pct(fraction: Decimal) -> f64 {
-    f((fraction * Decimal::ONE_HUNDRED).round_dp(PERCENTAGE_DECIMALS - 2))
+/// A solver fraction as a wire percentage.
+fn fraction_to_percentage(fraction: Decimal) -> f64 {
+    decimal_to_f64((fraction * Decimal::ONE_HUNDRED).round_dp(PERCENTAGE_DECIMALS - 2))
 }
