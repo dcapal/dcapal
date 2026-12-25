@@ -206,11 +206,13 @@ impl PortfolioService {
         })
     }
 
-    /// Gives every asset of `portfolios` that has neither a manual price nor an
-    /// average buy price a price for the v1 response, on the given copies of the rows.
+    /// Gives every asset of `portfolios` that has no manual price a price for the v1
+    /// response, on the given copies of the rows.
     ///
     /// v1 requires a price per asset, while v2 stores none for provider-priced
-    /// assets (such as imported ones). The price is the stored provider price
+    /// assets (such as imported ones). An existing average buy price is a cost basis
+    /// and is never replaced; when there is none it is set to 0, which v1 clients
+    /// send back (and the backend stores as no price) and display as the current price. The price is the stored provider price
     /// converted into the quote currency of the Portfolio; for fiat cash it is the
     /// FX rate of the currency itself. Only storage is read, with one batched price
     /// lookup, never a provider. An asset that cannot be priced (no stored price or
@@ -219,9 +221,7 @@ impl PortfolioService {
         &self,
         portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)],
     ) -> std::result::Result<(), PortfolioServiceError> {
-        let is_unpriced = |asset: &PortfolioAssetRow| {
-            asset.manual_price.is_none() && asset.average_buy_price.is_none()
-        };
+        let is_unpriced = |asset: &PortfolioAssetRow| asset.manual_price.is_none();
         let is_cash = |asset: &PortfolioAssetRow| {
             asset.provider == Provider::YF && is_fiat(asset.symbol.trim())
         };
@@ -311,7 +311,8 @@ impl PortfolioService {
                     .filter(|price| price.is_sign_positive())
                     .unwrap_or(Decimal::ZERO);
                 asset.manual_price = Some(price);
-                asset.average_buy_price = Some(price);
+                // The market price is not a cost basis the user entered.
+                asset.average_buy_price.get_or_insert(Decimal::ZERO);
             }
         }
         Ok(())
@@ -438,15 +439,12 @@ impl PortfolioServiceError {
     }
 }
 
-/// Prices every unpriced asset 0, when no market data is available to price it.
+/// Prices every asset without a manual price 0, when no market data is available.
 fn zero_unpriced(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
     for (_, assets) in portfolios {
-        for asset in assets
-            .iter_mut()
-            .filter(|a| a.manual_price.is_none() && a.average_buy_price.is_none())
-        {
+        for asset in assets.iter_mut().filter(|a| a.manual_price.is_none()) {
             asset.manual_price = Some(Decimal::ZERO);
-            asset.average_buy_price = Some(Decimal::ZERO);
+            asset.average_buy_price.get_or_insert(Decimal::ZERO);
         }
     }
 }

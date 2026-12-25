@@ -885,7 +885,7 @@ fn v1_decimal(value: &Value) -> f64 {
 /// WHEN the Portfolio is read through the v1 synchronization, and then cloned and read again,
 /// THEN both answer 200; the listed asset is priced at its stored EUR price converted to USD,
 /// the EUR cash at the FX rate, and the ones with no price or no rate at 0, for the imported
-/// Portfolio and its clone alike, with the same value as an average buy price.
+/// Portfolio and its clone alike, and an average buy price of 0 (no cost basis).
 #[sqlx::test(migrations = "../../migrations")]
 async fn v1_sync_prices_imported_and_cloned_assets_from_stored_prices(pool: PgPool) {
     let fake = fake_yahoo().await;
@@ -920,7 +920,8 @@ async fn v1_sync_prices_imported_and_cloned_assets_from_stored_prices(pool: PgPo
     for (symbol, price) in expected {
         let asset = v1_asset(&portfolios[0], symbol);
         assert_eq!(v1_decimal(&asset["price"]), price, "{symbol}");
-        assert_eq!(v1_decimal(&asset["averageBuyPrice"]), price, "{symbol}");
+        // The market price is not shown as a cost basis; 0 displays as the current price.
+        assert_eq!(v1_decimal(&asset["averageBuyPrice"]), 0.0, "{symbol}");
     }
 
     let cloned = post(
@@ -985,6 +986,13 @@ async fn a_v1_save_stores_a_zero_price_as_no_price(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(stored, (None, None));
+    // Sent back unchanged, the imported assets keep no cost basis either.
+    let bases: Vec<(Option<String>,)> =
+        sqlx::query_as("SELECT average_buy_price::text FROM portfolio_asset")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(bases.iter().all(|(basis,)| basis.is_none()), "{bases:?}");
     let again = v1_portfolios(addr).await;
     assert_eq!(again.status, 200, "{}", again.body);
 }
@@ -1018,4 +1026,38 @@ async fn imported_fiat_cash_never_keeps_a_manual_price(pool: PgPool) {
     assert_eq!((first.status, second.status), (201, 201), "{}", second.body);
     assert!(asset_of(&first.body, "EUR").get("manualPrice").is_none());
     assert!(asset_of(&second.body, "USD").get("manualPrice").is_none());
+}
+
+/// GIVEN a Portfolio saved by a v1 client with a price of 0 and an average buy price of 50 for
+/// a listed asset whose stored price is 120.5 EUR, in an EUR Portfolio,
+/// WHEN it is read through the v1 synchronization,
+/// THEN the price is the stored provider price and the average buy price is still 50, so the
+/// cost basis is never sent back as a manual price.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_cost_basis_alone_is_not_returned_as_the_price(pool: PgPool) {
+    let fake = fake_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    common::store_listed_asset(&pool, "VWCE", "EUR", Some((120.5, 1_700_000_000))).await;
+    let portfolio = json!({
+        "id": Uuid::now_v7(), "name": "Mine", "quoteCcy": "EUR", "fees": null,
+        "assets": [{
+            "symbol": "VWCE", "name": "VWCE", "aclass": "EQUITY", "baseCcy": "EUR",
+            "provider": "YF", "qty": "2", "targetWeight": "100",
+            "price": "0", "averageBuyPrice": "50", "fees": null}],
+        "lastUpdatedAt": "2026-01-01T00:00:00Z"
+    });
+    let saved = post(
+        addr,
+        "/v1/sync/portfolios",
+        json!({"portfolios": [portfolio], "deletedPortfolios": []}),
+    )
+    .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+
+    let read = v1_portfolios(addr).await;
+
+    assert_eq!(read.status, 200, "{}", read.body);
+    let asset = v1_asset(&read.body["updatedPortfolios"][0], "VWCE");
+    assert_eq!(v1_decimal(&asset["price"]), 120.5);
+    assert_eq!(v1_decimal(&asset["averageBuyPrice"]), 50.0);
 }
