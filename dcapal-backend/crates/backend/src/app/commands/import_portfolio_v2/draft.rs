@@ -43,7 +43,7 @@ const DEFAULT_NAME: &str = "Imported portfolio";
 
 /// The v2 aggregate being built from an imported document.
 #[derive(Debug, Clone)]
-pub(super) struct Draft {
+pub(super) struct ImportDraft {
     pub(super) aggregate: PortfolioV2,
 }
 
@@ -60,17 +60,17 @@ fn portfolio_path() -> FieldPath {
 }
 
 /// Collects the issues found while reading the document.
-struct Reader {
+struct DocumentReader {
     issues: Vec<ValidationIssue>,
 }
 
-impl Reader {
+impl DocumentReader {
     fn issue(&mut self, path: FieldPath, message: &'static str) {
         self.issues.push(ValidationIssue { path, message });
     }
 
     /// Reads a required decimal string.
-    fn decimal(
+    fn read_decimal(
         &mut self,
         object: &Map<String, Value>,
         key: &str,
@@ -81,12 +81,12 @@ impl Reader {
                 self.issue(path, MESSAGE_REQUIRED);
                 None
             }
-            Some(value) => self.decimal_value(value, path),
+            Some(value) => self.parse_decimal(value, path),
         }
     }
 
     /// Reads a decimal string that may be absent.
-    fn optional_decimal(
+    fn read_optional_decimal(
         &mut self,
         object: &Map<String, Value>,
         key: &str,
@@ -94,11 +94,11 @@ impl Reader {
     ) -> Option<Decimal> {
         match object.get(key) {
             None | Some(Value::Null) => None,
-            Some(value) => self.decimal_value(value, path),
+            Some(value) => self.parse_decimal(value, path),
         }
     }
 
-    fn decimal_value(&mut self, value: &Value, path: FieldPath) -> Option<Decimal> {
+    fn parse_decimal(&mut self, value: &Value, path: FieldPath) -> Option<Decimal> {
         let parsed = value
             .as_str()
             .and_then(|text| Decimal::from_str(text.trim()).ok())
@@ -110,7 +110,7 @@ impl Reader {
     }
 
     /// Reads a required string.
-    fn text<'a>(
+    fn read_text<'a>(
         &mut self,
         object: &'a Map<String, Value>,
         key: &str,
@@ -130,7 +130,11 @@ impl Reader {
     }
 
     /// Reads the optional fee policy of a Portfolio or asset.
-    fn fees(&mut self, object: &Map<String, Value>, path: FieldPath) -> Option<TransactionFees> {
+    fn read_fees(
+        &mut self,
+        object: &Map<String, Value>,
+        path: FieldPath,
+    ) -> Option<TransactionFees> {
         let path = path.field("fees");
         let value = match object.get("fees") {
             None | Some(Value::Null) => return None,
@@ -141,7 +145,7 @@ impl Reader {
             return None;
         };
         let max_fee_impact =
-            self.optional_decimal(fees, "maxFeeImpact", path.clone().field("maxFeeImpact"));
+            self.read_optional_decimal(fees, "maxFeeImpact", path.clone().field("maxFeeImpact"));
 
         let structure_path = path.field("feeStructure");
         let Some(structure) = fees.get("feeStructure").and_then(Value::as_object) else {
@@ -151,21 +155,21 @@ impl Reader {
         let fee_structure = match structure.get("type").and_then(Value::as_str) {
             Some("zeroFee") => Some(FeeStructure::ZeroFee),
             Some("fixed") => self
-                .decimal(
+                .read_decimal(
                     structure,
                     "feeAmount",
                     structure_path.clone().field("feeAmount"),
                 )
                 .map(|fee_amount| FeeStructure::Fixed { fee_amount }),
             Some("variable") => {
-                let fee_rate = self.decimal(
+                let fee_rate = self.read_decimal(
                     structure,
                     "feeRate",
                     structure_path.clone().field("feeRate"),
                 );
                 let min_fee =
-                    self.decimal(structure, "minFee", structure_path.clone().field("minFee"));
-                let max_fee = self.optional_decimal(
+                    self.read_decimal(structure, "minFee", structure_path.clone().field("minFee"));
+                let max_fee = self.read_optional_decimal(
                     structure,
                     "maxFee",
                     structure_path.clone().field("maxFee"),
@@ -198,8 +202,8 @@ pub(super) fn from_payload(
     payload: &Value,
     id: Uuid,
     now: Timestamp,
-) -> Result<Draft, ValidationError> {
-    let mut reader = Reader { issues: Vec::new() };
+) -> Result<ImportDraft, ValidationError> {
+    let mut reader = DocumentReader { issues: Vec::new() };
     let Some(document) = payload.as_object() else {
         reader.issue(portfolio_path(), MESSAGE_OBJECT);
         return Err(ValidationError {
@@ -210,12 +214,12 @@ pub(super) fn from_payload(
     let name = match document.get("name") {
         None | Some(Value::Null) => DEFAULT_NAME.to_string(),
         Some(_) => reader
-            .text(document, "name", portfolio_path().field("name"))
+            .read_text(document, "name", portfolio_path().field("name"))
             .unwrap_or_default()
             .to_string(),
     };
     let quote_currency = reader
-        .text(
+        .read_text(
             document,
             "quoteCcy",
             portfolio_path().field("quoteCurrency"),
@@ -223,7 +227,7 @@ pub(super) fn from_payload(
         .unwrap_or_default()
         .trim()
         .to_ascii_uppercase();
-    let fees = reader.fees(document, portfolio_path());
+    let fees = reader.read_fees(document, portfolio_path());
 
     let mut assets = Vec::new();
     match document.get("assets").and_then(Value::as_array) {
@@ -248,7 +252,7 @@ pub(super) fn from_payload(
             issues: reader.issues,
         });
     }
-    Ok(Draft {
+    Ok(ImportDraft {
         aggregate: PortfolioV2 {
             id,
             name,
@@ -266,7 +270,7 @@ pub(super) fn from_payload(
 /// Reads one imported asset that will sit at `index`, or `None` when its
 /// provider is not supported (the asset is filtered) or it is malformed
 /// (issues are recorded).
-fn read_asset(reader: &mut Reader, item: &Value, index: usize) -> Option<PortfolioAssetV2> {
+fn read_asset(reader: &mut DocumentReader, item: &Value, index: usize) -> Option<PortfolioAssetV2> {
     let path = asset_path(index);
     let Some(object) = item.as_object() else {
         reader.issue(path, MESSAGE_OBJECT);
@@ -281,7 +285,7 @@ fn read_asset(reader: &mut Reader, item: &Value, index: usize) -> Option<Portfol
             StoredProvider::Kraken => Provider::Kraken,
             StoredProvider::YF => Provider::YF,
         })?;
-    let symbol = reader.text(object, "symbol", path.clone().field("asset"));
+    let symbol = reader.read_text(object, "symbol", path.clone().field("asset"));
     let class = object
         .get("aclass")
         .and_then(Value::as_str)
@@ -303,10 +307,11 @@ fn read_asset(reader: &mut Reader, item: &Value, index: usize) -> Option<Portfol
         _ => provider,
     };
 
-    let quantity = reader.decimal(object, "qty", path.clone().field("quantity"));
-    let target_weight = reader.decimal(object, "targetWeight", path.clone().field("targetWeight"));
-    let price = reader.decimal(object, "price", path.clone().field("manualPrice"));
-    let fees = reader.fees(object, path);
+    let quantity = reader.read_decimal(object, "qty", path.clone().field("quantity"));
+    let target_weight =
+        reader.read_decimal(object, "targetWeight", path.clone().field("targetWeight"));
+    let price = reader.read_decimal(object, "price", path.clone().field("manualPrice"));
+    let fees = reader.read_fees(object, path);
 
     let (symbol, quantity, target_weight, price) = (symbol?, quantity?, target_weight?, price?);
     Some(PortfolioAssetV2 {
@@ -322,11 +327,11 @@ fn read_asset(reader: &mut Reader, item: &Value, index: usize) -> Option<Portfol
     })
 }
 
-impl Draft {
+impl ImportDraft {
     /// Returns the indexes of the assets named by the unresolved-asset issues
     /// of `error`, provided that every issue is one and every named asset is
     /// not held; otherwise `None`.
-    pub(super) fn unresolved_empty_assets(
+    pub(super) fn droppable_unheld_assets(
         &self,
         error: &ValidationError,
     ) -> Option<HashSet<usize>> {

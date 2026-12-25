@@ -10,7 +10,7 @@ use crate::{
         commands::lookup_assets::LookupAssetsCommand,
         domain::{
             asset::{AssetRef, MetadataSource, ResolvedAsset, StoredAsset},
-            listed::{FirstPrice, ListedSeed},
+            listed::{FirstListedQuote, ListedMarketSeed},
             portfolio::{AssetClass, Provider},
         },
         infra::stats::{SyncEvent, SyncStage, record_sync_event},
@@ -84,7 +84,7 @@ pub struct ResolvedAssets {
     pub attempted: Vec<AssetRef>,
     /// The latest price each Yahoo lookup of `to_upsert` carried, when it carried a
     /// usable one. Stored as the first price of the asset's market at onboarding.
-    pub first_prices: Vec<FirstPrice>,
+    pub first_listed_quotes: Vec<FirstListedQuote>,
 }
 
 impl ResolvedAssets {
@@ -108,7 +108,7 @@ enum LookupPurpose {
 pub struct AssetService {
     directory: Arc<dyn AssetDirectory>,
     provider: Arc<dyn AssetProvider>,
-    listed_markets: Option<Arc<dyn ListedMarketStore>>,
+    listed_market_store: Option<Arc<dyn ListedMarketStore>>,
 }
 
 impl AssetService {
@@ -117,14 +117,14 @@ impl AssetService {
         Self {
             directory,
             provider,
-            listed_markets: None,
+            listed_market_store: None,
         }
     }
 
     /// Makes onboarding create the market (and store the first price) of every Yahoo
     /// listed asset it stores.
-    pub fn with_listed_markets(mut self, store: Arc<dyn ListedMarketStore>) -> Self {
-        self.listed_markets = Some(store);
+    pub fn with_listed_market_store(mut self, store: Arc<dyn ListedMarketStore>) -> Self {
+        self.listed_market_store = Some(store);
         self
     }
 
@@ -211,7 +211,7 @@ impl AssetService {
             .await;
 
         let mut to_upsert = Vec::new();
-        let mut first_prices = Vec::new();
+        let mut first_listed_quotes = Vec::new();
         let mut to_confirm = Vec::new();
         let mut attempted = Vec::new();
         let mut unresolved = Vec::new();
@@ -221,14 +221,14 @@ impl AssetService {
             match (purpose, outcome) {
                 (LookupPurpose::New, Ok(Some(found))) => {
                     new_resolved += 1;
-                    first_prices.extend(first_price_of(&found));
+                    first_listed_quotes.extend(first_quote_of(&found));
                     to_upsert.push(found.asset);
                 }
                 (LookupPurpose::New, Ok(None)) => unresolved.push(reference),
                 (LookupPurpose::New, Err(error)) => outage = outage.or(Some(error)),
                 (LookupPurpose::Refresh, Ok(Some(found))) => {
                     if found.name_authoritative {
-                        first_prices.extend(first_price_of(&found));
+                        first_listed_quotes.extend(first_quote_of(&found));
                         to_upsert.push(found.asset);
                     } else {
                         // The provider does not vouch for the name, which
@@ -263,12 +263,13 @@ impl AssetService {
         to_upsert.sort_by_cached_key(|asset| order.get(&AssetRef::from(asset)).copied());
         to_confirm.sort_by_key(|reference| order.get(reference).copied());
         attempted.sort_by_key(|reference| order.get(reference).copied());
-        first_prices.sort_by_key(|first: &FirstPrice| order.get(&first.asset).copied());
+        first_listed_quotes
+            .sort_by_key(|first: &FirstListedQuote| order.get(&first.asset).copied());
         Ok(ResolvedAssets {
             to_upsert,
             to_confirm,
             attempted,
-            first_prices,
+            first_listed_quotes,
         })
     }
 
@@ -281,12 +282,13 @@ impl AssetService {
         to_upsert: &[ResolvedAsset],
         to_confirm: &[AssetRef],
         attempted: &[AssetRef],
-        first_prices: &[FirstPrice],
+        first_listed_quotes: &[FirstListedQuote],
     ) -> Result<(), AssetDirectoryError> {
         let _timer = SyncStage::Onboard.timer();
         if !to_upsert.is_empty() {
             self.directory.upsert_resolved(to_upsert).await?;
-            self.onboard_listed_markets(to_upsert, first_prices).await;
+            self.onboard_listed_markets(to_upsert, first_listed_quotes)
+                .await;
         }
         if !to_confirm.is_empty() {
             self.directory.confirm(to_confirm).await?;
@@ -305,11 +307,15 @@ impl AssetService {
     /// A failure is logged and not reported: the asset is stored and the price worker
     /// creates any missing market on its next pass, so a synchronization never fails
     /// because of it.
-    async fn onboard_listed_markets(&self, stored: &[ResolvedAsset], first_prices: &[FirstPrice]) {
-        let Some(store) = &self.listed_markets else {
+    async fn onboard_listed_markets(
+        &self,
+        stored: &[ResolvedAsset],
+        first_listed_quotes: &[FirstListedQuote],
+    ) {
+        let Some(store) = &self.listed_market_store else {
             return;
         };
-        let first_quotes = first_prices
+        let first_quotes = first_listed_quotes
             .iter()
             .map(|first| (&first.asset, &first.quote))
             .collect::<HashMap<_, _>>();
@@ -318,8 +324,8 @@ impl AssetService {
             .filter(|asset| is_listed_in_yahoo(asset.provider, asset.asset_class))
             .map(|asset| {
                 let asset = AssetRef::from(asset);
-                let first_price = first_quotes.get(&asset).map(|quote| (*quote).clone());
-                ListedSeed { asset, first_price }
+                let first_quote = first_quotes.get(&asset).map(|quote| (*quote).clone());
+                ListedMarketSeed { asset, first_quote }
             })
             .collect::<Vec<_>>();
         if seeds.is_empty() {
@@ -341,8 +347,8 @@ pub fn is_listed_in_yahoo(provider: Provider, class: AssetClass) -> bool {
 }
 
 /// The first price a provider lookup carried, tagged with the asset it belongs to.
-fn first_price_of(found: &ProviderAsset) -> Option<FirstPrice> {
-    found.first_price.clone().map(|quote| FirstPrice {
+fn first_quote_of(found: &ProviderAsset) -> Option<FirstListedQuote> {
+    found.first_quote.clone().map(|quote| FirstListedQuote {
         asset: AssetRef::from(&found.asset),
         quote,
     })
@@ -420,7 +426,7 @@ mod tests {
         ProviderAsset {
             asset,
             name_authoritative: true,
-            first_price: None,
+            first_quote: None,
         }
     }
 
@@ -583,7 +589,7 @@ mod tests {
                     ..asset(r.symbol())
                 },
                 name_authoritative: false,
-                first_price: None,
+                first_quote: None,
             }))
         });
 
@@ -867,13 +873,13 @@ mod tests {
             .withf(move |seeds| {
                 seeds.len() == 1
                     && seeds[0].asset == reference("VWCE")
-                    && seeds[0].first_price.as_ref() == Some(&expected)
+                    && seeds[0].first_quote.as_ref() == Some(&expected)
             })
             .times(1)
             .returning(|_| Ok(()));
         let service =
-            service(directory, MockAssetProvider::new()).with_listed_markets(Arc::new(store));
-        let first = FirstPrice {
+            service(directory, MockAssetProvider::new()).with_listed_market_store(Arc::new(store));
+        let first = FirstListedQuote {
             asset: reference("VWCE"),
             quote,
         };
@@ -897,7 +903,7 @@ mod tests {
             .expect_store_listed_markets()
             .returning(|_| Err(crate::error::DcaError::Generic("db down".into())));
         let service =
-            service(directory, MockAssetProvider::new()).with_listed_markets(Arc::new(store));
+            service(directory, MockAssetProvider::new()).with_listed_market_store(Arc::new(store));
 
         let result = service.onboard(&[asset("VWCE")], &[], &[], &[]).await;
 
@@ -913,7 +919,7 @@ mod tests {
         let mut provider = MockAssetProvider::new();
         provider.expect_lookup().returning(|r| {
             Ok(Some(ProviderAsset {
-                first_price: Some(crate::app::domain::listed::ListedQuote {
+                first_quote: Some(crate::app::domain::listed::ListedQuote {
                     price: 3.0,
                     currency: "GBp".into(),
                     observed_at: None,
@@ -927,9 +933,9 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(resolved.first_prices.len(), 1);
-        assert_eq!(resolved.first_prices[0].asset, reference("VOD.L"));
-        assert_eq!(resolved.first_prices[0].quote.price, 3.0);
+        assert_eq!(resolved.first_listed_quotes.len(), 1);
+        assert_eq!(resolved.first_listed_quotes[0].asset, reference("VOD.L"));
+        assert_eq!(resolved.first_listed_quotes[0].quote.price, 3.0);
     }
 
     #[tokio::test]

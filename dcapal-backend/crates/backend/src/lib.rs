@@ -172,12 +172,12 @@ impl DcaServer {
                     Arc::new(KrakenAssetProvider::new(repos.mkt_data.clone())),
                 )),
             )
-            .with_listed_markets(repos.mkt_data.clone()),
+            .with_listed_market_store(repos.mkt_data.clone()),
         );
         let services = Services {
             mkt_data: Arc::new(
                 MarketDataService::new(repos.mkt_data.clone())
-                    .with_listed_quotes(providers.yahoo.clone()),
+                    .with_listed_quote_provider(providers.yahoo.clone()),
             ),
             portfolio: Arc::new(PortfolioService::new(
                 repos.portfolio.clone(),
@@ -259,7 +259,7 @@ impl DcaServer {
 
         // One query loads every catalog market, so the first readers find them in memory.
         // A failure is not fatal: a cold cache reads through to the database.
-        match self.ctx.services.mkt_data.warm_up().await {
+        match self.ctx.services.mkt_data.warm_up_market_cache().await {
             Ok(count) => info!("Warmed the market cache with {count} markets"),
             Err(e) => warn!("Cannot warm the market cache: {}", ErrorChain(&e)),
         }

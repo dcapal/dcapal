@@ -492,7 +492,7 @@ impl PortfolioRepository for SqlxPortfolioRepository {
     }
 
     async fn load_portfolio(&self, portfolio_id: Uuid) -> Result<Option<OwnedPortfolio>> {
-        self.load_one(portfolio_id).await
+        self.load_owned_portfolio(portfolio_id).await
     }
 
     async fn apply_sync_plan(&self, user_id: Uuid, plan: &SyncPlan) -> Result<()> {

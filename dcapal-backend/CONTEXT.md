@@ -38,11 +38,11 @@ An optional class stored on a Portfolio Asset relationship. Null means that the 
 _Avoid_: shared default Asset Class; provider asset type
 
 **Market**:
-A priced pair of two market assets: a base asset and a quote asset, stored as one latest-price row keyed by both. Kraken prices crypto markets; Yahoo prices fiat against fiat markets (FX) and the markets of listed assets (see Yahoo market). A market may have a current market price.
+A priced pair of two market assets: a base asset and a quote asset, stored as one latest-price row keyed by both. Kraken prices crypto markets; Yahoo prices fiat against fiat markets (FX) and the markets of listed assets (see Listed market). A market may have a current market price.
 _Avoid_: Portfolio asset; asset, when referring to the pair
 
-**Yahoo market**:
-The market of a Yahoo listed asset (equity, fund or ETF: a Yahoo asset whose class is not cash), stored in the same table as the catalog markets. Its id is the natural one (`vwce.de/eur`); a market is identified by its provider (that of its base asset) and its id together, so a Yahoo `ETH` quoted in USD and the Kraken `ETH` (both `eth/usd`) never collide, its quote asset is a Yahoo cash row of the asset's currency created on demand, and it exists for every listed asset (created at onboarding, by the forward migration for existing assets, and by the price worker for assets stored by other paths). It is created unpriced and gets its first price from the lookup response; the price worker refreshes every Yahoo market, one quote at a time 200 ms apart, so a pass takes about 0.2 seconds per listed market (1,500 in five minutes, 10,000 in about 33 minutes) and stored prices age with the number of listed assets. Catalog readers and hourly reconciliation never see Yahoo markets.
+**Listed market**:
+The market of a listed asset (equity, fund or ETF: a Yahoo asset whose class is not cash), stored in the same table as the catalog markets. Its id is the natural one (`vwce.de/eur`); a market is identified by its provider (that of its base asset) and its id together, so a Yahoo `ETH` quoted in USD and the Kraken `ETH` (both `eth/usd`) never collide, its quote asset is a Yahoo cash row of the asset's currency created on demand, and it exists for every listed asset (created at onboarding, by the forward migration for existing assets, and by the price worker for assets stored by other paths). It is created unpriced and gets its first price from the lookup response; the price worker refreshes every listed market, one quote at a time 200 ms apart, so a pass takes about 0.2 seconds per listed market (1,500 in five minutes, 10,000 in about 33 minutes) and stored prices age with the number of listed assets. Catalog readers and hourly reconciliation never see listed markets.
 _Avoid_: Portfolio asset; catalog market
 
 **Minor-unit normalization**:
@@ -137,7 +137,7 @@ _Avoid_: Conversion of holdings on the server
 
 **Unstored quote**:
 The price of a Yahoo symbol that no Portfolio holds and that is not in `assets_data` (a search result), asked of Yahoo on demand by `/v2/prices`. Nothing is stored for it; the answer, or that Yahoo cannot price the symbol, is kept in memory for 60 seconds under (provider, symbol). It is stored (with its first price) only when a user adds the asset to a Portfolio.
-_Avoid_: Stored price; Yahoo market
+_Avoid_: Stored price; Listed market
 
 **Never stale**:
 A stored price is served however old it is, never replaced by an error because it aged. Its observation and fetch times (and a recorded refresh failure, which makes it `lastKnown`) let readers judge it. A long price worker outage is therefore silent to imports except through those fields and the worker failure metrics.

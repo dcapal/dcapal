@@ -57,7 +57,7 @@ fn key(id: &str) -> MarketKey {
 }
 
 fn update(market: &MarketKey, price: Price) -> MarketPriceUpdate<'_> {
-    MarketPriceUpdate { market, price }
+    MarketPriceUpdate { key: market, price }
 }
 
 async fn seed_market(
@@ -543,11 +543,11 @@ async fn recorded_failure_keeps_the_last_known_price_until_a_new_price_clears_it
     let recorded = repo
         .record_price_failures(&[
             MarketPriceFailure {
-                market: &market,
+                key: &market,
                 failure: &failure,
             },
             MarketPriceFailure {
-                market: &key("unknown/eur"),
+                key: &key("unknown/eur"),
                 failure: &failure,
             },
         ])
@@ -787,7 +787,7 @@ async fn seed_two_eth_markets(pool: &PgPool, repo: &MarketDataRepository) -> Tes
         Some(price(3000.0, 1)),
     )
     .await?;
-    common::store_listed(pool, "ETH", "USD", Some((30.0, 1_700_000_000))).await;
+    common::store_listed_asset(pool, "ETH", "USD", Some((30.0, 1_700_000_000))).await;
     Ok(())
 }
 
@@ -815,7 +815,7 @@ async fn price_and_failure_updates_hit_only_the_intended_provider(pool: PgPool) 
         .await?;
     let failure = dcapal_backend::app::domain::market_quote::PriceFailure::provider_error("503");
     repo.record_price_failures(&[MarketPriceFailure {
-        market: &yahoo,
+        key: &yahoo,
         failure: &failure,
     }])
     .await?;

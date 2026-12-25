@@ -208,7 +208,7 @@ impl PortfolioService {
                 command.assets_to_upsert(),
                 command.assets_to_confirm(),
                 command.assets_to_record_attempts(),
-                command.assets_first_prices(),
+                command.first_listed_quotes(),
             )
             .await
             .map_err(PortfolioServiceError::Asset)?;
@@ -489,7 +489,7 @@ mod tests {
             Ok(Some(ProviderAsset {
                 asset: resolved_vwce(),
                 name_authoritative: true,
-                first_price: None,
+                first_quote: None,
             }))
         });
         provider

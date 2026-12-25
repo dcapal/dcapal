@@ -18,7 +18,7 @@ use super::QuoteRow;
 use crate::{
     app::domain::{
         entity::MarketKey,
-        listed::{ListedMarket, ListedSeed, MINOR_UNITS},
+        listed::{ListedMarket, ListedMarketSeed, MINOR_UNITS},
         market_quote::StoredQuote,
     },
     error::Result,
@@ -39,12 +39,12 @@ pub trait ListedMarketStore: Send + Sync {
     ///
     /// A price in a minor unit is stored in the major unit; a price that is not
     /// positive is ignored. The asset rows must already be stored.
-    async fn store_listed_markets(&self, seeds: &[ListedSeed]) -> Result<()>;
+    async fn store_listed_markets(&self, seeds: &[ListedMarketSeed]) -> Result<()>;
 }
 
 /// Counts of what [`MarketDataRepository::ensure_listed_markets`] changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EnsuredListedMarkets {
+pub struct ListedMarketChanges {
     /// Yahoo cash rows created for currencies no row existed for.
     pub quote_assets_created: u64,
     /// Markets created for listed assets that had none.
@@ -62,7 +62,7 @@ pub struct EnsuredListedMarkets {
 /// class, `$5` the upper-case symbols to consider (`NULL` for every listed asset).
 /// Assets without a currency, and symbols or currencies containing `/` (the separator of
 /// market ids), are skipped.
-const LISTED_ASSETS: &str = "WITH listed AS (
+const LISTED_ASSETS_SQL: &str = "WITH listed AS (
         SELECT b.id AS base_id, b.symbol,
                UPPER(BTRIM(COALESCE(m.major, b.currency))) AS quote_symbol
         FROM assets_data AS b
@@ -89,11 +89,11 @@ impl MarketDataRepository {
     /// the missing markets (unpriced) and removes markets left over from a currency
     /// change. Existing prices are kept. The price worker runs it each cycle, which
     /// covers listed assets stored by paths that do not go through onboarding.
-    pub async fn ensure_listed_markets(&self) -> Result<EnsuredListedMarkets> {
+    pub async fn ensure_listed_markets(&self) -> Result<ListedMarketChanges> {
         let mut tx = self.pool.begin().await?;
-        let ensured = ensure_listed(&mut tx, None).await?;
+        let ensured = ensure_listed_markets_in(&mut tx, None).await?;
         tx.commit().await?;
-        if ensured != EnsuredListedMarkets::default() {
+        if ensured != ListedMarketChanges::default() {
             debug!(?ensured, "Ensured the markets of listed assets");
         }
         Ok(ensured)
@@ -125,7 +125,7 @@ impl MarketDataRepository {
 
     /// Returns which of the upper-case Yahoo `symbols` are stored in `assets_data`,
     /// whatever their class and whether or not they have a market.
-    pub async fn stored_yahoo_symbols(&self, symbols: &[String]) -> Result<HashSet<String>> {
+    pub async fn find_stored_yahoo_symbols(&self, symbols: &[String]) -> Result<HashSet<String>> {
         let stored = query_scalar::<_, String>(
             "SELECT symbol FROM assets_data WHERE provider = $1 AND symbol = ANY($2)",
         )
@@ -171,7 +171,7 @@ impl MarketDataRepository {
 
 #[async_trait]
 impl ListedMarketStore for MarketDataRepository {
-    async fn store_listed_markets(&self, seeds: &[ListedSeed]) -> Result<()> {
+    async fn store_listed_markets(&self, seeds: &[ListedMarketSeed]) -> Result<()> {
         if seeds.is_empty() {
             return Ok(());
         }
@@ -184,7 +184,7 @@ impl ListedMarketStore for MarketDataRepository {
         let (mut quotes, mut currencies, mut prices, mut observed) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for seed in seeds {
-            let Some(first) = &seed.first_price else {
+            let Some(first) = &seed.first_quote else {
                 continue;
             };
             match first.normalized(now) {
@@ -202,7 +202,7 @@ impl ListedMarketStore for MarketDataRepository {
         }
 
         let mut tx = self.pool.begin().await?;
-        ensure_listed(&mut tx, Some(&symbols)).await?;
+        ensure_listed_markets_in(&mut tx, Some(&symbols)).await?;
         // A price already stored by the worker with a newer observation is kept.
         query(
             "UPDATE market_price AS p
@@ -233,10 +233,10 @@ impl ListedMarketStore for MarketDataRepository {
 
 /// Creates the missing quote-currency rows and markets of the selected listed assets
 /// (all of them when `symbols` is `None`) and removes their obsolete markets.
-async fn ensure_listed(
+async fn ensure_listed_markets_in(
     tx: &mut Transaction<'_, Postgres>,
     symbols: Option<&[String]>,
-) -> Result<EnsuredListedMarkets> {
+) -> Result<ListedMarketChanges> {
     let minor = MINOR_UNITS.iter().map(|(m, _)| *m).collect::<Vec<_>>();
     let major = MINOR_UNITS.iter().map(|(_, m)| *m).collect::<Vec<_>>();
     let symbols = symbols.map(<[String]>::to_vec);
@@ -244,7 +244,7 @@ async fn ensure_listed(
     // Quote currencies are Yahoo cash rows. They are client-supplied (named after the
     // code) so the fiat seed can still name the catalog currencies later.
     let quote_assets_created = query(const_format::formatcp!(
-        "{LISTED_ASSETS}
+        "{LISTED_ASSETS_SQL}
          INSERT INTO assets_data (id, provider, symbol, name, currency, asset_class, metadata_source)
          SELECT uuidv7(), d.* FROM (
              SELECT DISTINCT $3::smallint, quote_symbol, quote_symbol, quote_symbol,
@@ -269,7 +269,7 @@ async fn ensure_listed(
     // attempted ones, the clash of `(provider, market_id)` with the market of another
     // pair is swallowed by `ON CONFLICT DO NOTHING`, so `attempted - created` counts them.
     let (attempted, created) = query_as::<_, (i64, i64)>(const_format::formatcp!(
-        "{LISTED_ASSETS}, missing AS (
+        "{LISTED_ASSETS_SQL}, missing AS (
              SELECT LOWER(l.symbol) || '/' || LOWER(l.quote_symbol) AS market_id,
                     l.base_id, q.id AS quote_id
              FROM listed AS l
@@ -305,7 +305,7 @@ async fn ensure_listed(
         0
     } else {
         query(const_format::formatcp!(
-            "{LISTED_ASSETS}
+            "{LISTED_ASSETS_SQL}
              DELETE FROM market_price AS p
              USING listed AS l
              WHERE p.base_asset_id = l.base_id AND p.provider = $3::smallint
@@ -328,7 +328,7 @@ async fn ensure_listed(
         );
     }
 
-    Ok(EnsuredListedMarkets {
+    Ok(ListedMarketChanges {
         quote_assets_created,
         markets_created,
         markets_replaced,

@@ -162,7 +162,7 @@ impl dcapal_backend::ports::outbound::adapter::AssetProvider for NewcoProvider {
                 asset_class: AssetClass::Equity,
             },
             name_authoritative: true,
-            first_price: None,
+            first_quote: None,
         }))
     }
 }

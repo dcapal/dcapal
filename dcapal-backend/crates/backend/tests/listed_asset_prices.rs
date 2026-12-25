@@ -27,13 +27,13 @@ use sqlx::PgPool;
 
 mod common;
 
-use common::{FakeProvider, ProviderUrls, Reply, bearer_token, serve, store_listed};
+use common::{FakeProvider, ProviderUrls, Reply, bearer_token, serve, store_listed_asset};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const OBSERVED: i64 = 1_700_000_000;
 
-fn chart(currency: &str, price: f64) -> Reply {
+fn chart_reply(currency: &str, price: f64) -> Reply {
     Reply::ok(format!(
         r#"{{"chart":{{"result":[{{"meta":{{"currency":"{currency}","regularMarketPrice":{price},"regularMarketTime":{OBSERVED},"longName":"Listed","instrumentType":"EQUITY"}}}}],"error":null}}}}"#
     ))
@@ -45,7 +45,7 @@ fn yahoo_provider(fake: &FakeProvider) -> YahooProvider {
 }
 
 /// The stored price, observation time and failure text of a Yahoo market.
-async fn stored(pool: &PgPool, id: &str) -> (Option<f64>, Option<i64>, Option<String>) {
+async fn stored_price_row(pool: &PgPool, id: &str) -> (Option<f64>, Option<i64>, Option<String>) {
     sqlx::query_as::<_, (Option<f64>, Option<i64>, Option<String>)>(
         "SELECT price::float8, EXTRACT(EPOCH FROM observed_at)::bigint, last_error
          FROM market_price WHERE provider = 2 AND market_id = $1",
@@ -82,8 +82,8 @@ async fn reconciliation_keeps_listed_markets_and_both_eth_assets_coexist(
         repo.store_market(&Market::new(id, base.clone(), quote.clone(), price))
             .await?;
     }
-    store_listed(&pool, "ETH", "USD", Some((30.0, OBSERVED))).await;
-    store_listed(&pool, "VOD.L", "GBp", Some((71.5, OBSERVED))).await;
+    store_listed_asset(&pool, "ETH", "USD", Some((30.0, OBSERVED))).await;
+    store_listed_asset(&pool, "VOD.L", "GBp", Some((71.5, OBSERVED))).await;
     let both: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM market_price WHERE market_id = 'eth/usd'")
             .fetch_one(&pool)
@@ -139,13 +139,13 @@ async fn reconciliation_keeps_listed_markets_and_both_eth_assets_coexist(
 /// THEN the older observation never replaces the stored one and the newer one does.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_first_price_never_replaces_a_fresher_stored_price(pool: PgPool) {
-    store_listed(&pool, "AAPL", "USD", Some((100.0, OBSERVED))).await;
+    store_listed_asset(&pool, "AAPL", "USD", Some((100.0, OBSERVED))).await;
 
-    store_listed(&pool, "AAPL", "USD", Some((90.0, OBSERVED - 60))).await;
-    assert_eq!(stored(&pool, "aapl/usd").await.0, Some(100.0));
+    store_listed_asset(&pool, "AAPL", "USD", Some((90.0, OBSERVED - 60))).await;
+    assert_eq!(stored_price_row(&pool, "aapl/usd").await.0, Some(100.0));
 
-    store_listed(&pool, "AAPL", "USD", Some((110.0, OBSERVED + 60))).await;
-    assert_eq!(stored(&pool, "aapl/usd").await.0, Some(110.0));
+    store_listed_asset(&pool, "AAPL", "USD", Some((110.0, OBSERVED + 60))).await;
+    assert_eq!(stored_price_row(&pool, "aapl/usd").await.0, Some(110.0));
 }
 
 /// GIVEN a Yahoo fake that lists a new London equity in pence with a live price,
@@ -157,7 +157,7 @@ async fn a_first_price_never_replaces_a_fresher_stored_price(pool: PgPool) {
 async fn onboarding_stores_the_first_price_from_the_lookup_response(pool: PgPool) {
     let fake = FakeProvider::start(|target| {
         if target.contains("/chart/VOD.L?") {
-            chart("GBp", 71.5)
+            chart_reply("GBp", 71.5)
         } else {
             Reply::status(404, "{}")
         }
@@ -197,7 +197,7 @@ async fn onboarding_stores_the_first_price_from_the_lookup_response(pool: PgPool
         .unwrap();
 
     assert_eq!(response.status().as_u16(), 201);
-    let (price, observed, error) = stored(&pool, "vod.l/gbp").await;
+    let (price, observed, error) = stored_price_row(&pool, "vod.l/gbp").await;
     assert_eq!(
         (price, observed, error),
         (Some(0.715), Some(OBSERVED), None)
@@ -224,10 +224,10 @@ async fn onboarding_stores_the_first_price_from_the_lookup_response(pool: PgPool
 async fn the_worker_refreshes_listed_prices_and_updates_the_cache_in_place(
     pool: PgPool,
 ) -> TestResult {
-    store_listed(&pool, "VOD.L", "GBp", None).await;
-    store_listed(&pool, "AAPL", "USD", None).await;
-    store_listed(&pool, "BAD", "EUR", Some((10.0, OBSERVED - 600))).await;
-    store_listed(&pool, "MOVED", "EUR", Some((5.0, OBSERVED - 600))).await;
+    store_listed_asset(&pool, "VOD.L", "GBp", None).await;
+    store_listed_asset(&pool, "AAPL", "USD", None).await;
+    store_listed_asset(&pool, "BAD", "EUR", Some((10.0, OBSERVED - 600))).await;
+    store_listed_asset(&pool, "MOVED", "EUR", Some((5.0, OBSERVED - 600))).await;
     // Stored by a path that skips onboarding (v1 synchronization): no market yet.
     {
         use dcapal_backend::{
@@ -246,13 +246,13 @@ async fn the_worker_refreshes_listed_prices_and_updates_the_cache_in_place(
     }
     let fake = FakeProvider::start(|target| {
         if target.contains("/chart/VOD.L?") {
-            chart("GBp", 1234.0)
+            chart_reply("GBp", 1234.0)
         } else if target.contains("/chart/AAPL?") {
-            chart("USD", 190.5)
+            chart_reply("USD", 190.5)
         } else if target.contains("/chart/LATE?") {
-            chart("USD", 7.0)
+            chart_reply("USD", 7.0)
         } else if target.contains("/chart/MOVED?") {
-            chart("USD", 9.0)
+            chart_reply("USD", 9.0)
         } else {
             Reply::status(503, "down")
         }
@@ -271,15 +271,15 @@ async fn the_worker_refreshes_listed_prices_and_updates_the_cache_in_place(
     update_listed_prices(&repo, &service, &yahoo_provider(&fake), Duration::ZERO).await?;
 
     assert_eq!(
-        stored(&pool, "vod.l/gbp").await,
+        stored_price_row(&pool, "vod.l/gbp").await,
         (Some(1234.0 / 100.0), Some(OBSERVED), None)
     );
-    assert_eq!(stored(&pool, "aapl/usd").await.0, Some(190.5));
-    assert_eq!(stored(&pool, "late/usd").await.0, Some(7.0));
-    let (price, observed, error) = stored(&pool, "bad/eur").await;
+    assert_eq!(stored_price_row(&pool, "aapl/usd").await.0, Some(190.5));
+    assert_eq!(stored_price_row(&pool, "late/usd").await.0, Some(7.0));
+    let (price, observed, error) = stored_price_row(&pool, "bad/eur").await;
     assert_eq!((price, observed), (Some(10.0), Some(OBSERVED - 600)));
     assert!(error.unwrap().starts_with("providerError: "));
-    let (price, _, error) = stored(&pool, "moved/eur").await;
+    let (price, _, error) = stored_price_row(&pool, "moved/eur").await;
     assert_eq!(price, Some(5.0));
     assert!(error.unwrap().starts_with("malformed: "));
 
@@ -309,14 +309,14 @@ async fn the_listed_pass_is_paced_and_leaves_user_facing_calls_admitted(
 ) -> TestResult {
     const PACING: Duration = Duration::from_millis(150);
     for symbol in ["AAA", "BBB", "CCC", "DDD"] {
-        store_listed(&pool, symbol, "USD", None).await;
+        store_listed_asset(&pool, symbol, "USD", None).await;
     }
     let chart_times = Arc::new(Mutex::new(Vec::<Instant>::new()));
     let recorded = chart_times.clone();
     let fake = FakeProvider::start(move |target| {
         if target.contains("/chart/") {
             recorded.lock().unwrap().push(Instant::now());
-            chart("USD", 1.0)
+            chart_reply("USD", 1.0)
         } else {
             Reply::ok(r#"{"quotes":[]}"#)
         }
@@ -348,7 +348,7 @@ async fn the_listed_pass_is_paced_and_leaves_user_facing_calls_admitted(
         );
     }
     for id in ["aaa/usd", "bbb/usd", "ccc/usd", "ddd/usd"] {
-        assert_eq!(stored(&pool, id).await.0, Some(1.0));
+        assert_eq!(stored_price_row(&pool, id).await.0, Some(1.0));
     }
     Ok(())
 }

@@ -61,7 +61,7 @@ impl Eq for ListedQuote {}
 
 /// A listed price in the major unit of its currency, ready to be stored.
 #[derive(Debug, Clone, PartialEq)]
-pub struct NormalizedQuote {
+pub struct NormalizedListedQuote {
     /// Upper-case major currency code.
     pub currency: String,
     /// Strictly positive price of one unit in `currency`.
@@ -74,9 +74,9 @@ impl ListedQuote {
     /// Converts the price to the major unit of its currency.
     ///
     /// `fetched_at` stands in for the observation time when Yahoo reported none.
-    pub fn normalized(&self, fetched_at: Timestamp) -> Result<NormalizedQuote, PriceFailure> {
-        let (currency, price) = normalize_price(&self.currency, self.price);
-        Ok(NormalizedQuote {
+    pub fn normalized(&self, fetched_at: Timestamp) -> Result<NormalizedListedQuote, PriceFailure> {
+        let (currency, price) = price_in_major_unit(&self.currency, self.price);
+        Ok(NormalizedListedQuote {
             currency,
             price: validate_price(price)?,
             observed_at: self.observed_at.unwrap_or(fetched_at),
@@ -86,7 +86,7 @@ impl ListedQuote {
 
 /// Converts a price quoted in `currency` to the major unit: `(GBp, 1234)` becomes
 /// `(GBP, 12.34)`. Other currencies only change to upper case.
-pub fn normalize_price(currency: &str, price: f64) -> (String, f64) {
+pub fn price_in_major_unit(currency: &str, price: f64) -> (String, f64) {
     let currency = currency.trim();
     match MINOR_UNITS.iter().find(|(minor, _)| *minor == currency) {
         Some((_, major)) => ((*major).to_string(), price / MINOR_PER_MAJOR),
@@ -96,7 +96,7 @@ pub fn normalize_price(currency: &str, price: f64) -> (String, f64) {
 
 /// Returns the upper-case major currency a listing quoted in `currency` is stored in.
 pub fn major_currency(currency: &str) -> String {
-    normalize_price(currency, 1.0).0
+    price_in_major_unit(currency, 1.0).0
 }
 
 /// Builds the id of the market of a listed `symbol` priced in the major currency `quote`
@@ -108,8 +108,11 @@ pub fn listed_market_id(symbol: &str, quote: &str) -> MarketId {
 /// Key under which the stored quote of a listed `symbol` is cached. The market of a
 /// listed asset depends on its currency, which readers do not know; the key has no `/`, so
 /// it never collides with a market id.
-pub fn listed_quote_key(symbol: &str) -> String {
-    format!("{LISTED_QUOTE_KEY_PREFIX}{}", symbol.to_lowercase())
+pub fn listed_quote_cache_key(symbol: &str) -> MarketKey {
+    MarketKey::yahoo(format!(
+        "{LISTED_QUOTE_KEY_PREFIX}{}",
+        symbol.to_lowercase()
+    ))
 }
 
 /// A stored market of a listed asset, as the price worker refreshes it.
@@ -125,7 +128,7 @@ pub struct ListedMarket {
 
 /// The first price of a listed asset, read from the reply that resolved it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FirstPrice {
+pub struct FirstListedQuote {
     /// The asset the price belongs to.
     pub asset: AssetRef,
     /// The price as Yahoo reported it.
@@ -134,11 +137,11 @@ pub struct FirstPrice {
 
 /// A listed asset that onboarding wants a market for, with its first price when known.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ListedSeed {
+pub struct ListedMarketSeed {
     /// The asset (Yahoo, symbol).
     pub asset: AssetRef,
     /// The first price from the lookup response, when Yahoo gave one.
-    pub first_price: Option<ListedQuote>,
+    pub first_quote: Option<ListedQuote>,
 }
 
 #[cfg(test)]
@@ -157,7 +160,7 @@ mod tests {
             ("ILA", "ILS"),
             ("ILa", "ILS"),
         ] {
-            let (currency, price) = normalize_price(minor, 1234.0);
+            let (currency, price) = price_in_major_unit(minor, 1234.0);
 
             assert_eq!(currency, major);
             assert!((price - 12.34).abs() < 1e-9, "{minor}: {price}");
@@ -169,9 +172,9 @@ mod tests {
         // GIVEN prices quoted in major units, including pounds spelled `GBP`,
         // WHEN they are normalized,
         // THEN the price is unchanged: only the exact minor-unit spelling is divided.
-        assert_eq!(normalize_price("GBP", 12.5), ("GBP".to_string(), 12.5));
-        assert_eq!(normalize_price(" eur ", 3.0), ("EUR".to_string(), 3.0));
-        assert_eq!(normalize_price("gbp", 3.0), ("GBP".to_string(), 3.0));
+        assert_eq!(price_in_major_unit("GBP", 12.5), ("GBP".to_string(), 12.5));
+        assert_eq!(price_in_major_unit(" eur ", 3.0), ("EUR".to_string(), 3.0));
+        assert_eq!(price_in_major_unit("gbp", 3.0), ("GBP".to_string(), 3.0));
     }
 
     #[test]
@@ -182,7 +185,10 @@ mod tests {
         // cache key keeps the `yf:` prefix, so it never equals a market id.
         assert_eq!(listed_market_id("VOD.L", "GBP"), "vod.l/gbp");
         assert_eq!(listed_market_id("ETH", "USD"), "eth/usd");
-        assert_eq!(listed_quote_key("ETH"), "yf:eth");
+        assert_eq!(
+            listed_quote_cache_key("ETH"),
+            MarketKey::yahoo("yf:eth".to_string())
+        );
     }
 
     #[test]

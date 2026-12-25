@@ -6,7 +6,7 @@ use crate::{
     app::{
         domain::{
             asset::{AssetRef, ResolvedAsset},
-            listed::FirstPrice,
+            listed::FirstListedQuote,
             portfolio::SyncPortfoliosV2Request,
         },
         services::asset::{AssetResolutionError, AssetService, ResolvedAssets},
@@ -139,15 +139,10 @@ impl SyncPortfoliosV2Command {
         &self.assets.attempted
     }
 
-    /// Borrows the first prices that the lookups of the assets to upsert carried: a
+    /// Borrows the first listed quotes that the lookups of the assets to upsert carried: a
     /// Yahoo listed asset resolved by this request has no stored price yet.
-    pub fn assets_first_prices(&self) -> &[FirstPrice] {
-        &self.assets.first_prices
-    }
-
-    /// Borrows the normalized request the command was built from.
-    pub const fn request(&self) -> &SyncPortfoliosV2Request {
-        &self.request
+    pub fn first_listed_quotes(&self) -> &[FirstListedQuote] {
+        &self.assets.first_listed_quotes
     }
 
     /// Removes the manual price of the listed assets of Portfolio `portfolio_id`,
@@ -277,7 +272,7 @@ mod tests {
         ProviderAsset {
             asset: resolved(symbol),
             name_authoritative: true,
-            first_price: None,
+            first_quote: None,
         }
     }
 

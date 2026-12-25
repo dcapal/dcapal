@@ -53,7 +53,7 @@ impl CachedAssetDirectory {
     }
 
     /// Replaces the cached entries of `refs` with what the inner directory now holds.
-    async fn refresh(&self, refs: &[AssetRef]) -> Result<(), AssetDirectoryError> {
+    async fn reload_entries(&self, refs: &[AssetRef]) -> Result<(), AssetDirectoryError> {
         if refs.is_empty() {
             return Ok(());
         }
@@ -97,12 +97,12 @@ impl AssetDirectory for CachedAssetDirectory {
     async fn upsert_resolved(&self, assets: &[ResolvedAsset]) -> Result<(), AssetDirectoryError> {
         self.inner.upsert_resolved(assets).await?;
         let refs = assets.iter().map(AssetRef::from).collect::<Vec<_>>();
-        self.refresh(&refs).await
+        self.reload_entries(&refs).await
     }
 
     async fn confirm(&self, refs: &[AssetRef]) -> Result<(), AssetDirectoryError> {
         self.inner.confirm(refs).await?;
-        self.refresh(refs).await
+        self.reload_entries(refs).await
     }
 
     async fn record_confirm_attempts(
@@ -111,7 +111,7 @@ impl AssetDirectory for CachedAssetDirectory {
         at: DateTime,
     ) -> Result<(), AssetDirectoryError> {
         self.inner.record_confirm_attempts(refs, at).await?;
-        self.refresh(refs).await
+        self.reload_entries(refs).await
     }
 }
 
@@ -152,7 +152,7 @@ mod tests {
     }
 
     /// A directory that holds `rows` and counts its reads.
-    fn counting(rows: Vec<StoredAsset>, reads: Arc<AtomicUsize>) -> MockAssetDirectory {
+    fn counting_directory(rows: Vec<StoredAsset>, reads: Arc<AtomicUsize>) -> MockAssetDirectory {
         let mut inner = MockAssetDirectory::new();
         inner.expect_find_by_refs().returning(move |refs| {
             reads.fetch_add(1, Ordering::SeqCst);
@@ -172,7 +172,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_resolution_of_the_same_reference_reads_no_database() {
         let reads = Arc::new(AtomicUsize::new(0));
-        let inner = counting(
+        let inner = counting_directory(
             vec![stored("AAPL", "Apple", MetadataSource::ProviderConfirmed)],
             reads.clone(),
         );
@@ -198,7 +198,8 @@ mod tests {
     #[tokio::test]
     async fn absent_assets_are_never_cached() {
         let reads = Arc::new(AtomicUsize::new(0));
-        let directory = CachedAssetDirectory::new(Arc::new(counting(vec![], reads.clone())));
+        let directory =
+            CachedAssetDirectory::new(Arc::new(counting_directory(vec![], reads.clone())));
 
         for _ in 0..2 {
             assert!(
@@ -304,7 +305,7 @@ mod tests {
             .map(|row| AssetRef::from(&row.asset))
             .collect::<Vec<_>>();
         let directory = CachedAssetDirectory::with_limits(
-            Arc::new(counting(rows, Arc::new(AtomicUsize::new(0)))),
+            Arc::new(counting_directory(rows, Arc::new(AtomicUsize::new(0)))),
             2,
             ASSET_CACHE_TTL,
         );
@@ -322,7 +323,7 @@ mod tests {
     async fn entries_expire_after_the_safety_ttl() {
         let reads = Arc::new(AtomicUsize::new(0));
         let directory = CachedAssetDirectory::with_limits(
-            Arc::new(counting(
+            Arc::new(counting_directory(
                 vec![stored("AAPL", "Apple", MetadataSource::ProviderConfirmed)],
                 reads.clone(),
             )),

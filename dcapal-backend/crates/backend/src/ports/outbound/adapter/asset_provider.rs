@@ -28,7 +28,7 @@ pub struct ProviderAsset {
     pub asset: ResolvedAsset,
     /// The latest price the lookup reply carried, when the provider gives one
     /// (Yahoo does; it becomes the first stored price of a listed asset).
-    pub first_price: Option<ListedQuote>,
+    pub first_quote: Option<ListedQuote>,
     /// Whether `asset.name` is a real display name that may replace a name a
     /// client cached earlier. Providers that only echo the symbol as name
     /// report `false`, so their lookups confirm existence but never rename.
@@ -84,7 +84,7 @@ mod tests {
                 asset_class: AssetClass::Other,
             },
             name_authoritative: true,
-            first_price: None,
+            first_quote: None,
         }
     }
 

@@ -17,5 +17,9 @@ use crate::app::domain::{listed::ListedQuote, market_quote::PriceFailure};
 pub trait ListedQuoteProvider: Send + Sync {
     /// Fetches the quote of `symbol` exactly as the provider spells it (`GBp` is pence),
     /// waiting at most `max_wait` for capacity.
-    async fn quote(&self, symbol: &str, max_wait: Duration) -> Result<ListedQuote, PriceFailure>;
+    async fn fetch_quote(
+        &self,
+        symbol: &str,
+        max_wait: Duration,
+    ) -> Result<ListedQuote, PriceFailure>;
 }

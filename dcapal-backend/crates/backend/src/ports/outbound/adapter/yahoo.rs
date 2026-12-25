@@ -416,12 +416,12 @@ impl YahooProvider {
         // Yahoo reports real display names, so they may replace cached ones.
         // The same reply carries the latest price; a reply without a usable one still
         // resolves the asset, which is then stored without a first price.
-        let first_price = parse_listed_quote(status, &body).ok();
+        let first_quote = parse_listed_quote(status, &body).ok();
         Ok(
             parse_lookup_response(asset, status, &body)?.map(|asset| ProviderAsset {
                 asset,
                 name_authoritative: true,
-                first_price,
+                first_quote,
             }),
         )
     }
@@ -660,7 +660,7 @@ impl super::ListedQuoteProvider for YahooProvider {
     /// quotes still never starve the price worker or lookups: a limiter that stays
     /// saturated fails the quote as busy. The whole call is bounded by `max_wait` plus
     /// [`ON_DEMAND_QUOTE_TIMEOUT`].
-    async fn quote(
+    async fn fetch_quote(
         &self,
         symbol: &str,
         max_wait: Duration,
@@ -1123,7 +1123,7 @@ mod rate_limit_tests {
         provider.limiter.check().unwrap();
 
         let failure = provider
-            .quote("AAPL", Duration::from_millis(20))
+            .fetch_quote("AAPL", Duration::from_millis(20))
             .await
             .unwrap_err();
 

@@ -177,16 +177,16 @@ pub fn bearer_token() -> String {
 /// Stores a Yahoo listed asset (class equity) with its market, as onboarding does, and the
 /// first price `(price, observed_at in Unix seconds)` when given. `currency` is the
 /// currency exactly as Yahoo spells it (`GBp` for pence).
-pub async fn store_listed(
+pub async fn store_listed_asset(
     pool: &PgPool,
     symbol: &str,
     currency: &str,
-    first_price: Option<(f64, i64)>,
+    first_quote: Option<(f64, i64)>,
 ) {
     use dcapal_backend::{
         app::domain::{
             asset::{AssetRef, ResolvedAsset},
-            listed::{ListedQuote, ListedSeed},
+            listed::{ListedMarketSeed, ListedQuote},
             portfolio::{AssetClass, Provider},
         },
         ports::outbound::repository::{
@@ -207,9 +207,9 @@ pub async fn store_listed(
         .await
         .unwrap();
     MarketDataRepository::new(pool.clone())
-        .store_listed_markets(&[ListedSeed {
+        .store_listed_markets(&[ListedMarketSeed {
             asset: AssetRef::new(Provider::YF, symbol),
-            first_price: first_price.map(|(price, observed)| ListedQuote {
+            first_quote: first_quote.map(|(price, observed)| ListedQuote {
                 price,
                 currency: currency.to_string(),
                 observed_at: Some(jiff::Timestamp::from_second(observed).unwrap()),

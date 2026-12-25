@@ -19,7 +19,7 @@ use crate::{
     app::{
         domain::{
             asset::AssetRef,
-            listed::FirstPrice,
+            listed::FirstListedQuote,
             market_quote::{PriceFailure, QuoteStatus},
             portfolio::{PortfolioV2, SyncPortfoliosV2Request},
         },
@@ -92,11 +92,11 @@ impl ImportPortfolioV2Command {
 
         // The cap bounds the provider and directory fan-out of one request, so it is
         // checked before any asset is resolved or priced.
-        if let Some(error) = too_many_assets(&portfolio.aggregate) {
+        if let Some(error) = asset_cap_violation(&portfolio.aggregate) {
             return Err(ImportPortfolioV2CommandError::Validation(error));
         }
 
-        let request = |portfolio: &draft::Draft| SyncPortfoliosV2Request {
+        let request = |portfolio: &draft::ImportDraft| SyncPortfoliosV2Request {
             schema_version: super::sync_portfolios_v2::validation::SCHEMA_VERSION,
             portfolios: vec![portfolio.aggregate.clone()],
             deleted_portfolios: Vec::new(),
@@ -114,7 +114,7 @@ impl ImportPortfolioV2Command {
             Err(SyncPortfoliosV2CommandError::Validation(error)) => {
                 // The only unknown assets that may be dropped are the ones
                 // that are not held; any other issue rejects the import.
-                let Some(droppable) = portfolio.unresolved_empty_assets(&error) else {
+                let Some(droppable) = portfolio.droppable_unheld_assets(&error) else {
                     return Err(SyncPortfoliosV2CommandError::Validation(error).into());
                 };
                 portfolio.remove_assets(&droppable);
@@ -127,10 +127,10 @@ impl ImportPortfolioV2Command {
         // The imported price only stands in for a provider price that is missing, so
         // it is dropped from every asset the provider can price. The validated command
         // is edited in place: its assets are already resolved.
-        let priced_by_provider = reconcile_prices(
+        let priced_by_provider = select_provider_priced_assets(
             &portfolio.aggregate,
             market_data,
-            sync.assets_first_prices(),
+            sync.first_listed_quotes(),
         )
         .await?;
         let sync = sync.drop_manual_prices(portfolio_id, &priced_by_provider);
@@ -156,7 +156,7 @@ const MESSAGE_TOO_MANY_ASSETS: &str = "is beyond the 50 assets an imported portf
 
 /// Rejects an imported `portfolio` with more than [`MAX_IMPORTED_ASSETS`] assets (held or
 /// not), reporting the first asset beyond the cap.
-fn too_many_assets(portfolio: &PortfolioV2) -> Option<ValidationError> {
+fn asset_cap_violation(portfolio: &PortfolioV2) -> Option<ValidationError> {
     (portfolio.assets.len() > MAX_IMPORTED_ASSETS).then(|| ValidationError {
         issues: vec![ValidationIssue {
             path: draft::asset_path(MAX_IMPORTED_ASSETS),
@@ -179,10 +179,10 @@ fn too_many_assets(portfolio: &PortfolioV2) -> Option<ValidationError> {
 /// - When the stored refresh failed with a provider error (not "no price"), a held asset
 ///   with no imported price to fall back on makes the import fail as
 ///   provider-unavailable instead.
-async fn reconcile_prices(
+async fn select_provider_priced_assets(
     portfolio: &PortfolioV2,
     market_data: &MarketDataService,
-    first_prices: &[FirstPrice],
+    first_listed_quotes: &[FirstListedQuote],
 ) -> Result<HashSet<AssetRef>, ImportPortfolioV2CommandError> {
     if portfolio.assets.is_empty() {
         return Ok(HashSet::new());
@@ -201,7 +201,7 @@ async fn reconcile_prices(
 
     // The assets whose first price, read from this request's resolution, is usable.
     let now = Timestamp::now();
-    let first_priced = first_prices
+    let first_priced = first_listed_quotes
         .iter()
         .filter(|first| first.quote.normalized(now).is_ok())
         .map(|first| &first.asset)

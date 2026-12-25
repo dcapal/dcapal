@@ -29,7 +29,7 @@ mod listed;
 
 #[cfg(test)]
 pub use listed::MockListedMarketStore;
-pub use listed::{EnsuredListedMarkets, ListedMarketStore};
+pub use listed::{ListedMarketChanges, ListedMarketStore};
 use uuid::Uuid;
 
 use crate::{
@@ -49,7 +49,7 @@ use crate::{
 #[derive(Debug, Clone, Copy)]
 pub struct MarketPriceUpdate<'a> {
     /// The market the price belongs to.
-    pub market: &'a MarketKey,
+    pub key: &'a MarketKey,
     /// The observed price and its observation time.
     pub price: Price,
 }
@@ -58,7 +58,7 @@ pub struct MarketPriceUpdate<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct MarketPriceFailure<'a> {
     /// The market whose refresh failed.
-    pub market: &'a MarketKey,
+    pub key: &'a MarketKey,
     /// Why the refresh failed.
     pub failure: &'a PriceFailure,
 }
@@ -155,7 +155,7 @@ const FIAT_PREDICATE: &str =
 /// Excludes markets of Yahoo listed assets (a Yahoo base that is not cash), which have
 /// their own readers and writers. Parameters `$2` and `$3`: Yahoo provider, cash class;
 /// the table alias of the base asset is `b`.
-const NOT_LISTED_BASE: &str = "NOT (b.provider = $2 AND b.asset_class <> $3)";
+const NOT_LISTED_PREDICATE: &str = "NOT (b.provider = $2 AND b.asset_class <> $3)";
 
 impl MarketDataRepository {
     /// Creates a repository backed by the provided PostgreSQL pool.
@@ -339,7 +339,7 @@ impl MarketDataRepository {
             "{SELECT_MARKETS}
              JOIN UNNEST($1::smallint[], $4::text[]) AS k(provider, market_id)
                ON p.provider = k.provider AND p.market_id = k.market_id
-             WHERE {NOT_LISTED_BASE}"
+             WHERE {NOT_LISTED_PREDICATE}"
         ))
         .bind(&providers)
         .bind(DbProvider::YF)
@@ -377,7 +377,7 @@ impl MarketDataRepository {
              JOIN assets_data AS q ON q.id = p.quote_asset_id
              JOIN UNNEST($1::smallint[], $4::text[]) AS k(provider, market_id)
                ON p.provider = k.provider AND p.market_id = k.market_id
-             WHERE {NOT_LISTED_BASE}"
+             WHERE {NOT_LISTED_PREDICATE}"
         ))
         .bind(&providers)
         .bind(DbProvider::YF)
@@ -437,7 +437,7 @@ impl MarketDataRepository {
              USING assets_data AS b, assets_data AS q
              WHERE b.id = p.base_asset_id AND q.id = p.quote_asset_id
                AND NOT EXISTS (SELECT 1 FROM UNNEST($1::text[]) AS k(id) WHERE k.id = p.market_id)
-               AND {NOT_LISTED_BASE}
+               AND {NOT_LISTED_PREDICATE}
                AND NOT (b.provider = $2 AND b.asset_class = $3 AND b.symbol = ANY($4)
                     AND q.provider = $2 AND q.asset_class = $3 AND q.symbol = ANY($4))
              RETURNING p.provider, p.market_id"
@@ -480,13 +480,13 @@ impl MarketDataRepository {
         let failures = failures
             .iter()
             .rev()
-            .unique_by(|f| f.market)
+            .unique_by(|f| f.key)
             .collect::<Vec<_>>();
 
         let mut tx = self.pool.begin().await?;
         let mut recorded = 0;
         for chunk in failures.chunks(PRICE_CHUNK_SIZE) {
-            let (providers, ids) = unnest_keys(chunk.iter().map(|f| f.market));
+            let (providers, ids) = unnest_keys(chunk.iter().map(|f| f.key));
             let errors = chunk
                 .iter()
                 .map(|f| f.failure.to_stored())
@@ -541,19 +541,16 @@ async fn upsert_prices(
         .filter(|u| {
             let usable = u.price.price.is_finite() && u.price.price > 0.0;
             if !usable {
-                warn!(
-                    mkt = u.market.id,
-                    "Skipping non-positive or non-finite price"
-                );
+                warn!(mkt = u.key.id, "Skipping non-positive or non-finite price");
             }
             usable
         })
-        .unique_by(|u| u.market)
+        .unique_by(|u| u.key)
         .collect::<Vec<_>>();
 
     let mut stored = 0;
     for chunk in updates.chunks(PRICE_CHUNK_SIZE) {
-        let (providers, ids) = unnest_keys(chunk.iter().map(|u| u.market));
+        let (providers, ids) = unnest_keys(chunk.iter().map(|u| u.key));
         // The shortest round-trip decimal text keeps the f64 exactly through NUMERIC.
         let prices = chunk
             .iter()
@@ -799,9 +796,7 @@ async fn insert_markets(tx: &mut Transaction<'_, Postgres>, markets: &[&Market])
     let updates = markets
         .iter()
         .zip(&keys)
-        .filter_map(|(market, key)| {
-            (*market.price()).map(|price| MarketPriceUpdate { market: key, price })
-        })
+        .filter_map(|(market, key)| (*market.price()).map(|price| MarketPriceUpdate { key, price }))
         .collect::<Vec<_>>();
     upsert_prices(tx, &updates).await?;
 

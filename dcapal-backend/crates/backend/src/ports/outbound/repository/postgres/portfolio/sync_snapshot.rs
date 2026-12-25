@@ -369,7 +369,10 @@ impl SqlxPortfolioRepository {
     /// Loads and decodes the one Portfolio `portfolio_id` (a tombstone included) with its
     /// owner, in a single repeatable-read, read-only transaction, or `None` when no such
     /// Portfolio exists. No other Portfolio of the owner is read.
-    pub(super) async fn load_one(&self, portfolio_id: Uuid) -> Result<Option<OwnedPortfolio>> {
+    pub(super) async fn load_owned_portfolio(
+        &self,
+        portfolio_id: Uuid,
+    ) -> Result<Option<OwnedPortfolio>> {
         let mut tx = self
             .pool
             .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")

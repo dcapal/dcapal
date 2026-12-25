@@ -19,7 +19,7 @@ fn asset(symbol: &str) -> Value {
     })
 }
 
-fn document(assets: Vec<Value>) -> Value {
+fn import_document(assets: Vec<Value>) -> Value {
     json!({"name": "Mine", "quoteCcy": "eur", "assets": assets})
 }
 
@@ -41,7 +41,7 @@ fn maps_a_document_to_a_simple_aggregate_with_the_given_identity() {
     // override and the fees are kept.
     let id = Uuid::from_u128(5);
     let now = Timestamp::from_second(1_700_000_000).unwrap();
-    let mut payload = document(vec![asset("vwce")]);
+    let mut payload = import_document(vec![asset("vwce")]);
     payload["fees"] =
         json!({"maxFeeImpact": "1.5", "feeStructure": {"type": "fixed", "feeAmount": "2.95"}});
 
@@ -86,7 +86,7 @@ fn filters_unsupported_providers_and_maps_kraken_fiat_cash_to_yahoo() {
     cash["aclass"] = json!("CURRENCY");
 
     let draft = from_payload(
-        &document(vec![unsupported, crypto, cash]),
+        &import_document(vec![unsupported, crypto, cash]),
         Uuid::nil(),
         Timestamp::now(),
     )
@@ -116,7 +116,7 @@ fn a_zero_price_is_no_manual_price() {
     let mut zero = asset("VWCE");
     zero["price"] = json!("0");
 
-    let draft = from_payload(&document(vec![zero]), Uuid::nil(), Timestamp::now()).unwrap();
+    let draft = from_payload(&import_document(vec![zero]), Uuid::nil(), Timestamp::now()).unwrap();
 
     assert_eq!(draft.aggregate.assets[0].manual_price, None);
 }
@@ -129,7 +129,7 @@ fn reports_every_malformed_field_at_its_aggregate_path() {
     let mut bad = asset("VWCE");
     bad["qty"] = json!("many");
     bad.as_object_mut().unwrap().remove("targetWeight");
-    let mut payload = document(vec![bad]);
+    let mut payload = import_document(vec![bad]);
     payload["fees"] = json!({"feeStructure": {"type": "bogus"}});
 
     assert_eq!(
@@ -151,7 +151,7 @@ fn rejects_negative_numbers_and_non_object_documents() {
     negative["price"] = json!("-1");
 
     assert_eq!(
-        issue_paths(&document(vec![negative])),
+        issue_paths(&import_document(vec![negative])),
         ["portfolios[0].assets[0].manualPrice"]
     );
     assert_eq!(issue_paths(&json!([])), ["portfolios[0]"]);
@@ -177,7 +177,7 @@ fn only_unheld_unresolved_assets_can_be_dropped() {
     let mut unheld = asset("GONE");
     unheld["qty"] = json!("0");
     let draft = from_payload(
-        &document(vec![asset("HELD"), unheld]),
+        &import_document(vec![asset("HELD"), unheld]),
         Uuid::nil(),
         Timestamp::now(),
     )
@@ -191,8 +191,8 @@ fn only_unheld_unresolved_assets_can_be_dropped() {
     };
 
     assert_eq!(
-        draft.unresolved_empty_assets(&error(&[1])),
+        draft.droppable_unheld_assets(&error(&[1])),
         Some([1].into_iter().collect())
     );
-    assert_eq!(draft.unresolved_empty_assets(&error(&[0, 1])), None);
+    assert_eq!(draft.droppable_unheld_assets(&error(&[0, 1])), None);
 }

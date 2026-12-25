@@ -169,7 +169,7 @@ impl PriceUpdaterWorker {
 
         let pending = failures
             .iter()
-            .map(|(market, failure)| MarketPriceFailure { market, failure })
+            .map(|(key, failure)| MarketPriceFailure { key, failure })
             .collect::<Vec<_>>();
         if let Err(e) = self.market_data_repo.record_price_failures(&pending).await {
             error!(
@@ -195,10 +195,7 @@ impl PriceUpdaterWorker {
 
         let updates = batch
             .iter()
-            .map(|(market, price)| MarketPriceUpdate {
-                market,
-                price: *price,
-            })
+            .map(|(key, price)| MarketPriceUpdate { key, price: *price })
             .collect::<Vec<_>>();
 
         if let Err(e) = self.market_data_repo.upsert_prices(&updates).await {
@@ -297,7 +294,7 @@ async fn flush_listed_prices(
     let updates = prices
         .iter()
         .map(|(market, price)| MarketPriceUpdate {
-            market: &market.key,
+            key: &market.key,
             price: *price,
         })
         .collect::<Vec<_>>();
@@ -305,7 +302,12 @@ async fn flush_listed_prices(
         Ok(_) => {
             let fetched_at = Timestamp::now();
             for (market, price) in prices.iter() {
-                service.update_listed_price(&market.symbol, price.price, price.ts, fetched_at);
+                service.update_cached_listed_price(
+                    &market.symbol,
+                    price.price,
+                    price.ts,
+                    fetched_at,
+                );
             }
         }
         Err(e) => error!(
@@ -330,7 +332,7 @@ async fn flush_listed_failures(
     let pending = failures
         .iter()
         .map(|(market, failure)| MarketPriceFailure {
-            market: &market.key,
+            key: &market.key,
             failure,
         })
         .collect::<Vec<_>>();
@@ -338,7 +340,7 @@ async fn flush_listed_failures(
         Ok(_) => {
             let failed_at = Timestamp::now();
             for (market, failure) in failures.iter() {
-                service.update_listed_failure(&market.symbol, failure.clone(), failed_at);
+                service.update_cached_listed_failure(&market.symbol, failure.clone(), failed_at);
             }
         }
         Err(e) => error!(
