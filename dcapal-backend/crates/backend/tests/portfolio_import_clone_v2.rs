@@ -817,3 +817,205 @@ async fn a_failed_clone_leaves_no_partial_portfolio(pool: PgPool) {
     assert_eq!(answer.status, 400, "{}", answer.body);
     assert_eq!(row_counts(&pool).await, before);
 }
+
+/// A fiat asset of the catalog, as stored market data holds it.
+fn fiat(id: &str) -> dcapal_backend::app::domain::entity::Asset {
+    use dcapal_backend::app::domain::entity::{Asset, Fiat};
+    Asset::Fiat(Fiat::new(id.into(), id.to_uppercase()))
+}
+
+/// Stores a priced `base`/`quote` FX market, as the price worker keeps them.
+async fn store_fx_rate(pool: &PgPool, base: &str, quote: &str, rate: f64) {
+    use dcapal_backend::{
+        app::domain::entity::{Market, Price, market_id},
+        ports::outbound::repository::market_data::MarketDataRepository,
+    };
+    let repo = MarketDataRepository::new(pool.clone());
+    let (base, quote) = (fiat(&base.to_lowercase()), fiat(&quote.to_lowercase()));
+    for asset in [&base, &quote] {
+        repo.store_asset(asset).await.unwrap();
+    }
+    let market = Market::new(
+        market_id(base.id(), quote.id()),
+        base.clone(),
+        quote.clone(),
+        Some(Price::new(rate, Timestamp::now())),
+    );
+    repo.store_market(&market).await.unwrap();
+}
+
+/// An imported fiat cash asset.
+fn imported_cash(symbol: &str, qty: &str, price: &str, target: &str) -> Value {
+    json!({
+        "symbol": symbol, "name": symbol, "aclass": "CASH", "baseCcy": symbol,
+        "price": price, "qty": qty, "targetWeight": target, "provider": "YF"
+    })
+}
+
+/// Reads the stored Portfolios of the caller through the v1 synchronization.
+async fn v1_portfolios(addr: SocketAddr) -> Answer {
+    post(
+        addr,
+        "/v1/sync/portfolios",
+        json!({"portfolios": [], "deletedPortfolios": []}),
+    )
+    .await
+}
+
+/// The v1 asset of `symbol` in `portfolio`.
+fn v1_asset<'a>(portfolio: &'a Value, symbol: &str) -> &'a Value {
+    portfolio["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["symbol"] == symbol)
+        .unwrap_or_else(|| panic!("{symbol} is not in {portfolio}"))
+}
+
+/// Reads a v1 decimal, sent as a string or a number.
+fn v1_decimal(value: &Value) -> f64 {
+    value
+        .as_str()
+        .map_or_else(|| value.as_f64().unwrap(), |text| text.parse().unwrap())
+}
+
+/// GIVEN an imported USD Portfolio of a listed EUR asset, an EUR cash asset whose exported
+/// price was 0.9, an unheld asset Yahoo cannot price and a cash asset without an FX rate,
+/// and a stored EUR/USD rate of 1.25,
+/// WHEN the Portfolio is read through the v1 synchronization, and then cloned and read again,
+/// THEN both answer 200; the listed asset is priced at its stored EUR price converted to USD,
+/// the EUR cash at the FX rate, and the ones with no price or no rate at 0, for the imported
+/// Portfolio and its clone alike, with the same value as an average buy price.
+#[sqlx::test(migrations = "../../migrations")]
+async fn v1_sync_prices_imported_and_cloned_assets_from_stored_prices(pool: PgPool) {
+    let fake = fake_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    store_fx_rate(&pool, "EUR", "USD", 1.25).await;
+    let import_id = store_import(
+        addr,
+        json!({"name": "Shared", "quoteCcy": "usd", "assets": [
+            imported_asset("VWCE", "2", "50", "50"),
+            imported_cash("EUR", "100", "0.9", "50"),
+            imported_cash("CHF", "0", "0.8", "0"),
+            imported_asset("NOPRICE", "0", "0", "0"),
+        ]}),
+    )
+    .await;
+    let imported = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+    assert_eq!(imported.status, 201, "{}", imported.body);
+    assert!(asset_of(&imported.body, "EUR").get("manualPrice").is_none());
+    let imported_id = imported.body["id"].as_str().unwrap().to_string();
+
+    let first = v1_portfolios(addr).await;
+
+    assert_eq!(first.status, 200, "{}", first.body);
+    let portfolios = first.body["updatedPortfolios"].as_array().unwrap();
+    assert_eq!(portfolios.len(), 1);
+    let expected = [
+        ("VWCE", 150.625),
+        ("EUR", 1.25),
+        ("CHF", 0.0),
+        ("NOPRICE", 0.0),
+    ];
+    for (symbol, price) in expected {
+        let asset = v1_asset(&portfolios[0], symbol);
+        assert_eq!(v1_decimal(&asset["price"]), price, "{symbol}");
+        assert_eq!(v1_decimal(&asset["averageBuyPrice"]), price, "{symbol}");
+    }
+
+    let cloned = post(
+        addr,
+        &format!("/v2/portfolios/{imported_id}/clone"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(cloned.status, 201, "{}", cloned.body);
+    let second = v1_portfolios(addr).await;
+    assert_eq!(second.status, 200, "{}", second.body);
+    let portfolios = second.body["updatedPortfolios"].as_array().unwrap();
+    assert_eq!(portfolios.len(), 2);
+    for portfolio in portfolios {
+        for (symbol, price) in expected {
+            let asset = v1_asset(portfolio, symbol);
+            assert_eq!(v1_decimal(&asset["price"]), price, "{symbol}");
+        }
+    }
+}
+
+/// GIVEN an imported Portfolio with an unpriced asset and a v1 client that reads it,
+/// WHEN the client saves the Portfolio again with that asset's price at the 0 it was given,
+/// THEN the priced asset of the same currency as the Portfolio is read at its stored price, the
+/// save is accepted, the stored row has no manual price and no average buy price
+/// (the placeholder is never persisted), and the Portfolio still reads back with status 200.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_v1_save_stores_a_zero_price_as_no_price(pool: PgPool) {
+    let fake = fake_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let import_id = store_import(
+        addr,
+        json!({"name": "Shared", "quoteCcy": "eur", "assets": [
+            imported_asset("AGGH", "1", "0", "100"),
+            imported_asset("NOPRICE", "0", "0", "0"),
+        ]}),
+    )
+    .await;
+    let imported = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
+    assert_eq!(imported.status, 201, "{}", imported.body);
+    let read = v1_portfolios(addr).await;
+    let mut portfolio = read.body["updatedPortfolios"][0].clone();
+    assert_eq!(v1_decimal(&v1_asset(&portfolio, "NOPRICE")["price"]), 0.0);
+    // Same currency as the Portfolio: the stored price is not converted.
+    assert_eq!(v1_decimal(&v1_asset(&portfolio, "AGGH")["price"]), 5.1);
+    portfolio["lastUpdatedAt"] = json!((Timestamp::now() + jiff::Span::new().hours(1)).to_string());
+
+    let saved = post(
+        addr,
+        "/v1/sync/portfolios",
+        json!({"portfolios": [portfolio], "deletedPortfolios": []}),
+    )
+    .await;
+
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let stored: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT pa.manual_price::text, pa.average_buy_price::text
+         FROM portfolio_asset pa JOIN assets_data ad ON ad.id = pa.assets_data_id
+         WHERE ad.symbol = 'NOPRICE'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, (None, None));
+    let again = v1_portfolios(addr).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+}
+
+/// GIVEN an import of fiat cash whose exported price is 0, and one of cash labelled as another
+/// class with an exported price,
+/// WHEN each is imported,
+/// THEN both are accepted, and no cash asset keeps a manual price: cash is valued at the
+/// current FX rate, never at the rate of the export.
+#[sqlx::test(migrations = "../../migrations")]
+async fn imported_fiat_cash_never_keeps_a_manual_price(pool: PgPool) {
+    let fake = fake_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    let zero = store_import(
+        addr,
+        json!({"name": "Cash", "quoteCcy": "eur", "assets": [
+            imported_cash("EUR", "100", "0", "100")]}),
+    )
+    .await;
+    let relabelled = store_import(
+        addr,
+        json!({"name": "Cash", "quoteCcy": "eur", "assets": [
+            json!({"symbol": "USD", "name": "USD", "aclass": "EQUITY", "baseCcy": "USD",
+                   "price": "0.9", "qty": "100", "targetWeight": "100", "provider": "YF"})]}),
+    )
+    .await;
+
+    let first = post(addr, "/v2/portfolios/import", import_request(&zero)).await;
+    let second = post(addr, "/v2/portfolios/import", import_request(&relabelled)).await;
+
+    assert_eq!((first.status, second.status), (201, 201), "{}", second.body);
+    assert!(asset_of(&first.body, "EUR").get("manualPrice").is_none());
+    assert!(asset_of(&second.body, "USD").get("manualPrice").is_none());
+}

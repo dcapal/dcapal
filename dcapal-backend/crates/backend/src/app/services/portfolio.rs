@@ -1,5 +1,9 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
+use rust_decimal::{Decimal, prelude::FromPrimitive};
 use uuid::Uuid;
 
 use crate::{
@@ -10,7 +14,9 @@ use crate::{
             sync_portfolios_v2::SyncPortfoliosV2Command,
         },
         domain::{
+            asset::AssetRef,
             fiat::is_fiat,
+            market_quote::QuoteStatus,
             portfolio::{PortfolioV2, SyncPortfoliosV2Response},
             portfolio_sync::plan_sync,
         },
@@ -18,7 +24,7 @@ use crate::{
             retry::retry_sync,
             stats::{SyncEvent, SyncStage, record_sync_event},
         },
-        services::asset::AssetService,
+        services::{asset::AssetService, market_data::MarketDataService},
     },
     error::DcaError,
     ports::{
@@ -28,7 +34,7 @@ use crate::{
         outbound::repository::{
             asset::AssetDirectoryError,
             portfolio::{PortfolioRepository, PortfolioRepositoryError},
-            postgres::types::{AssetClass, Provider},
+            postgres::types::{AssetClass, PortfolioAssetRow, PortfolioRow, Provider},
         },
     },
 };
@@ -44,6 +50,8 @@ pub enum PortfolioServiceError {
     ResponseConversion(#[source] crate::error::DcaError),
     #[error("portfolio synchronization conflict")]
     Conflict(#[source] PortfolioRepositoryError),
+    #[error("stored prices could not be read to fill the v1 response")]
+    StoredPrices(#[source] crate::error::DcaError),
     #[error("referenced assets could not be onboarded")]
     Asset(#[source] AssetDirectoryError),
     #[error("the saved Portfolio {0} is missing from its own synchronization result")]
@@ -78,6 +86,7 @@ impl From<PortfolioServiceError> for DcaError {
 pub struct PortfolioService {
     portfolio_repository: Arc<dyn PortfolioRepository>,
     assets: Arc<AssetService>,
+    market_data: Option<Arc<MarketDataService>>,
 }
 
 impl PortfolioService {
@@ -90,7 +99,15 @@ impl PortfolioService {
         Self {
             portfolio_repository,
             assets,
+            market_data: None,
         }
+    }
+
+    /// Sets the stored market data that prices the assets of v1 responses that
+    /// carry no price of their own. Without it such assets are priced 0.
+    pub fn with_market_data(mut self, market_data: Arc<MarketDataService>) -> Self {
+        self.market_data = Some(market_data);
+        self
     }
 
     /// Synchronizes a user's local portfolios with the server state.
@@ -126,7 +143,7 @@ impl PortfolioService {
             .collect();
 
         // Response data
-        let mut updated_portfolios: Vec<PortfolioResponse> = Vec::new();
+        let mut updated_rows: Vec<(PortfolioRow, Vec<PortfolioAssetRow>)> = Vec::new();
         let mut deleted_portfolios = Vec::new();
 
         // Process server-side portfolios
@@ -135,21 +152,13 @@ impl PortfolioService {
                 if db_pf.0.deleted {
                     deleted_portfolios.push(db_pf.0.id);
                 } else if db_pf.0.last_updated_at > client_pf.last_updated_at {
-                    updated_portfolios.push(
-                        db_pf
-                            .try_into()
-                            .map_err(PortfolioServiceError::ResponseConversion)?,
-                    );
+                    updated_rows.push(db_pf);
                 }
                 // portfolios not on client side
             } else if db_pf.0.deleted {
                 deleted_portfolios.push(db_pf.0.id);
             } else {
-                updated_portfolios.push(
-                    db_pf
-                        .try_into()
-                        .map_err(PortfolioServiceError::ResponseConversion)?,
-                );
+                updated_rows.push(db_pf);
             }
         }
 
@@ -181,10 +190,131 @@ impl PortfolioService {
                 .map_err(PortfolioServiceError::from)?;
         }
 
+        // Rows are projected after the loops: v1 needs a price on every asset, so
+        // the unpriced ones are filled in a single batch for all returned portfolios.
+        self.fill_missing_prices(&mut updated_rows).await?;
+        let updated_portfolios = updated_rows
+            .into_iter()
+            .map(|row| {
+                PortfolioResponse::try_from(row).map_err(PortfolioServiceError::ResponseConversion)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
         Ok(SyncPortfoliosResponse {
             updated_portfolios,
             deleted_portfolios,
         })
+    }
+
+    /// Gives every asset of `portfolios` that has neither a manual price nor an
+    /// average buy price a price for the v1 response, on the given copies of the rows.
+    ///
+    /// v1 requires a price per asset, while v2 stores none for provider-priced
+    /// assets (such as imported ones). The price is the stored provider price
+    /// converted into the quote currency of the Portfolio; for fiat cash it is the
+    /// FX rate of the currency itself. Only storage is read, with one batched price
+    /// lookup, never a provider. An asset that cannot be priced (no stored price or
+    /// no FX rate) gets 0 rather than failing the whole synchronization.
+    async fn fill_missing_prices(
+        &self,
+        portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)],
+    ) -> std::result::Result<(), PortfolioServiceError> {
+        let is_unpriced = |asset: &PortfolioAssetRow| {
+            asset.manual_price.is_none() && asset.average_buy_price.is_none()
+        };
+        let is_cash = |asset: &PortfolioAssetRow| {
+            asset.provider == Provider::YF && is_fiat(asset.symbol.trim())
+        };
+
+        // The assets to price from a stored market price: unpriced and not fiat cash.
+        let mut references = Vec::new();
+        let mut seen = HashSet::new();
+        for (_, assets) in portfolios.iter() {
+            for asset in assets.iter().filter(|a| is_unpriced(a) && !is_cash(a)) {
+                let reference = AssetRef::new(asset.provider.into(), &asset.symbol);
+                if seen.insert(reference.clone()) {
+                    references.push(reference);
+                }
+            }
+        }
+        if references.is_empty()
+            && !portfolios
+                .iter()
+                .any(|(_, assets)| assets.iter().any(|a| is_unpriced(a) && is_cash(a)))
+        {
+            return Ok(());
+        }
+        let Some(market_data) = &self.market_data else {
+            zero_unpriced(portfolios);
+            return Ok(());
+        };
+
+        let quotes = if references.is_empty() {
+            Vec::new()
+        } else {
+            market_data
+                .stored_prices(&references)
+                .await
+                .map_err(PortfolioServiceError::StoredPrices)?
+        };
+        let stored: HashMap<AssetRef, (f64, String)> = quotes
+            .into_iter()
+            .filter(|quote| quote.status == QuoteStatus::Usable)
+            .filter_map(|quote| Some((quote.asset, (quote.price?, quote.currency?))))
+            .collect();
+
+        // One FX lookup per distinct currency pair, whatever the number of assets.
+        let mut pairs: HashSet<(String, String)> = HashSet::new();
+        for (portfolio, assets) in portfolios.iter() {
+            let quote_ccy = portfolio.currency.to_uppercase();
+            for asset in assets.iter().filter(|a| is_unpriced(a)) {
+                let from = if is_cash(asset) {
+                    asset.symbol.trim().to_uppercase()
+                } else {
+                    let reference = AssetRef::new(asset.provider.into(), &asset.symbol);
+                    match stored.get(&reference) {
+                        Some((_, currency)) => currency.to_uppercase(),
+                        None => continue,
+                    }
+                };
+                pairs.insert((from, quote_ccy.clone()));
+            }
+        }
+        let mut rates: HashMap<(String, String), f64> = HashMap::new();
+        for (base, quote) in pairs {
+            let fx = market_data
+                .fx_rate(&base, &quote)
+                .await
+                .map_err(PortfolioServiceError::StoredPrices)?;
+            if let Some(rate) = fx.rate.filter(|rate| *rate > 0.0) {
+                rates.insert((base, quote), rate);
+            }
+        }
+
+        for (portfolio, assets) in portfolios.iter_mut() {
+            let quote_ccy = portfolio.currency.to_uppercase();
+            for asset in assets.iter_mut().filter(|a| is_unpriced(a)) {
+                let price = if is_cash(asset) {
+                    rates
+                        .get(&(asset.symbol.trim().to_uppercase(), quote_ccy.clone()))
+                        .copied()
+                } else {
+                    let reference = AssetRef::new(asset.provider.into(), &asset.symbol);
+                    stored.get(&reference).and_then(|(price, currency)| {
+                        rates
+                            .get(&(currency.to_uppercase(), quote_ccy.clone()))
+                            .map(|rate| price * rate)
+                    })
+                };
+                let price = price
+                    .and_then(Decimal::from_f64)
+                    .filter(|price| price.is_sign_positive())
+                    .unwrap_or(Decimal::ZERO);
+                asset.manual_price = Some(price);
+                asset.average_buy_price = Some(price);
+            }
+        }
+        Ok(())
     }
 
     /// Synchronizes validated complete v2 Portfolio aggregates by planning the
@@ -305,6 +435,19 @@ impl PortfolioService {
 impl PortfolioServiceError {
     fn is_retryable_concurrency(&self) -> bool {
         matches!(self, Self::Repository(error) if error.is_retryable_concurrency())
+    }
+}
+
+/// Prices every unpriced asset 0, when no market data is available to price it.
+fn zero_unpriced(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
+    for (_, assets) in portfolios {
+        for asset in assets
+            .iter_mut()
+            .filter(|a| a.manual_price.is_none() && a.average_buy_price.is_none())
+        {
+            asset.manual_price = Some(Decimal::ZERO);
+            asset.average_buy_price = Some(Decimal::ZERO);
+        }
     }
 }
 

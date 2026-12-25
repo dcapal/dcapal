@@ -174,15 +174,16 @@ impl DcaServer {
             )
             .with_listed_market_store(repos.mkt_data.clone()),
         );
+        let market_data = Arc::new(
+            MarketDataService::new(repos.mkt_data.clone())
+                .with_listed_quote_provider(providers.yahoo.clone()),
+        );
         let services = Services {
-            mkt_data: Arc::new(
-                MarketDataService::new(repos.mkt_data.clone())
-                    .with_listed_quote_provider(providers.yahoo.clone()),
+            mkt_data: market_data.clone(),
+            portfolio: Arc::new(
+                PortfolioService::new(repos.portfolio.clone(), asset_service.clone())
+                    .with_market_data(market_data),
             ),
-            portfolio: Arc::new(PortfolioService::new(
-                repos.portfolio.clone(),
-                asset_service.clone(),
-            )),
             asset: asset_service,
             asset_search: Arc::new(AssetSearchService::new(
                 repos.mkt_data.clone(),

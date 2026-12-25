@@ -466,8 +466,11 @@ impl PortfolioRepository for SqlxPortfolioRepository {
                     ),
                     quantity: asset.qty,
                     target_weight: asset.target_weight,
-                    manual_price: Some(asset.price),
-                    average_buy_price: Some(asset.average_buy_price),
+                    // v1 requires both prices, so a client without one sends 0: that
+                    // is no price, and the placeholder is never stored.
+                    manual_price: (!asset.price.is_zero()).then_some(asset.price),
+                    average_buy_price: (!asset.average_buy_price.is_zero())
+                        .then_some(asset.average_buy_price),
                     fees: asset.fees,
                 })
             })

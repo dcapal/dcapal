@@ -19,9 +19,10 @@ use crate::{
     app::{
         domain::{
             asset::AssetRef,
+            fiat::is_fiat,
             listed::FirstListedQuote,
             market_quote::{PriceFailure, QuoteStatus},
-            portfolio::{PortfolioV2, SyncPortfoliosV2Request},
+            portfolio::{PortfolioV2, Provider, SyncPortfoliosV2Request},
         },
         services::{asset::AssetService, market_data::MarketDataService},
     },
@@ -175,6 +176,9 @@ fn asset_cap_violation(portfolio: &PortfolioV2) -> Option<ValidationError> {
 /// - An asset with a usable stored (or just resolved) provider price loses its imported
 ///   manual price.
 /// - An asset without one keeps a positive imported price.
+/// - A catalog fiat cash asset always loses its imported manual price and never needs
+///   one: clients value it through the FX rate, whatever class the document labelled it
+///   with.
 /// - A held asset with neither is rejected; an unheld one is allowed to stay unpriced.
 /// - When the stored refresh failed with a provider error (not "no price"), a held asset
 ///   with no imported price to fall back on makes the import fail as
@@ -214,7 +218,11 @@ async fn select_provider_priced_assets(
         // A zero imported price was already read as no price.
         let has_imported_price = asset.manual_price.is_some();
         let just_resolved = first_priced.contains(&asset.asset);
-        if just_resolved
+        if is_catalog_fiat_cash(&asset.asset) {
+            // Cash is valued at the current FX rate, never at the rate of the export:
+            // it loses any imported price and never needs one.
+            priced_by_provider.insert(asset.asset.clone());
+        } else if just_resolved
             || (quote.status == QuoteStatus::Usable && quote.price.is_some_and(|p| p > 0.0))
         {
             priced_by_provider.insert(asset.asset.clone());
@@ -241,6 +249,13 @@ async fn select_provider_priced_assets(
             issues,
         }))
     }
+}
+
+/// Tells whether `asset` is a catalog fiat currency held as cash: a Yahoo asset whose
+/// symbol is a catalog currency. Decided from the reference, not from the document's
+/// asset class, which is only the user's label.
+fn is_catalog_fiat_cash(asset: &AssetRef) -> bool {
+    asset.provider() == Provider::YF && is_fiat(asset.symbol())
 }
 
 /// Failure while building an [`ImportPortfolioV2Command`].

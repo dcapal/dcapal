@@ -88,6 +88,22 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   of its lookup), so they make no Yahoo request. A `kraken:` reference only resolves to a market
   priced by Kraken. Stored zero or negative prices read as `unavailable`. Missing or
   invalid bearer tokens are answered 401.
+- Fiat cash is not frozen at the FX rate of an export. An import treats a Yahoo asset
+  whose symbol is a catalog fiat currency as cash whatever class the document labels it
+  with (that label is the user's): it always loses the imported manual price and never
+  needs one, so an exported price of 0 still imports. Clients value cash through `/fx`.
+- The v1 synchronization (`/v1/sync/portfolios`) requires a price on every asset, while
+  provider-priced assets, imported or cloned, have neither a manual nor an average buy
+  price. Before projecting to v1, `PortfolioService` fills each such asset on a copy of
+  the rows: the stored provider price multiplied by the stored FX rate from the asset's
+  currency to the Portfolio's (1 for the same currency); for fiat cash, the FX rate of
+  the currency itself. It reads storage only, with one batched price lookup for every
+  returned Portfolio and one FX lookup per distinct currency pair, and never asks a
+  provider. An asset with no stored price or no FX rate (a currency outside the catalog)
+  gets 0 instead of failing the synchronization with a 500. The same value fills the
+  average buy price. A v1 upsert stores a price or average buy price of 0 as no price
+  (NULL), so the placeholder is never persisted. Known limit: a v1 client that edits such
+  a Portfolio sends the filled price back, and it is saved as a manual price.
 - `MarketDataService::get_market` reports storage failures as errors instead of
   "market not found". Consequently v1 `/price` answers 500 rather than 404 when the
   database fails.
