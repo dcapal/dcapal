@@ -109,9 +109,10 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   price on a copy of the rows: the manual price becomes the stored provider price
   multiplied by the stored FX rate from the asset's currency to the Portfolio's (1 for the
   same currency); for fiat cash, the FX rate of the currency itself. An existing average
-  buy price is a cost basis and is left untouched; a missing one becomes 0, which v1
-  clients send back, which is stored as no value and which they display as the current
-  price, so the market price is never saved as a cost basis. Only storage is read, with
+  buy price is a cost basis and is left untouched; a missing one is always returned as 0 by
+  v1 (the projection never substitutes the manual price), which clients keep and send back
+  and which is stored as no value, and they use the current price for gain calculations,
+  so neither a market nor a manual price is ever saved as a cost basis. Only storage is read, with
   one batched price lookup for every returned Portfolio and one FX lookup per distinct
   currency pair, never a provider. An asset with no stored price or no FX rate (a currency
   outside the catalog) gets 0 instead of failing the synchronization with a 500. A v1

@@ -211,9 +211,11 @@ impl PortfolioService {
     ///
     /// v1 requires a price per asset, while v2 stores none for provider-priced
     /// assets (such as imported ones). An existing average buy price is a cost basis
-    /// and is never replaced; when there is none it is set to 0, which v1 clients
-    /// send back (and the backend stores as no price) and display as the current price. The price is the stored provider price
-    /// converted into the quote currency of the Portfolio; for fiat cash it is the
+    /// and is never replaced. A missing one is always returned as 0 by v1 (see the
+    /// projection): clients keep the 0, which is stored as no value, and use the
+    /// current price for gain calculations.
+    ///
+    /// The price is the stored provider price converted into the quote currency of the Portfolio; for fiat cash it is the
     /// FX rate of the currency itself. Only storage is read, with one batched price
     /// lookup, never a provider. An asset that cannot be priced (no stored price or
     /// no FX rate) gets 0 rather than failing the whole synchronization.

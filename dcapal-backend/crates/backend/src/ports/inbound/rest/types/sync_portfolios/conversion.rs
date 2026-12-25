@@ -84,8 +84,10 @@ impl TryFrom<(PortfolioRow, Vec<PortfolioAssetRow>)> for PortfolioResponse {
                     provider: asset.provider.as_legacy_name().to_string(),
                     qty: asset.quantity,
                     target_weight: asset.legacy_target_weight(),
-                    // v2 makes both values optional; v1 requires both, so each stands in
-                    // for the other and only an asset with neither cannot be projected.
+                    // v2 makes both values optional; v1 requires both. A missing manual
+                    // price stands in with the cost basis, and an asset with neither cannot
+                    // be projected. A missing cost basis is always 0: a manual price is not
+                    // a cost basis, and v1 clients send the 0 back, which is stored as none.
                     price: asset
                         .manual_price
                         .or(asset.average_buy_price)
@@ -94,13 +96,7 @@ impl TryFrom<(PortfolioRow, Vec<PortfolioAssetRow>)> for PortfolioResponse {
                                 "v1 Portfolio Asset response requires a manual price.".to_string(),
                             )
                         })?,
-                    average_buy_price: asset.average_buy_price.or(asset.manual_price).ok_or_else(
-                        || {
-                            DcaError::Generic(
-                                "v1 Portfolio Asset response requires a price basis.".to_string(),
-                            )
-                        },
-                    )?,
+                    average_buy_price: asset.average_buy_price.unwrap_or(Decimal::ZERO),
                     fees,
                 })
             })
@@ -220,8 +216,8 @@ mod test {
         assert_eq!(serialized["fees"]["feeStructure"]["feeAmount"], "2.95");
 
         // GIVEN a v2 asset with only one of manual price and average buy price,
-        // WHEN it is projected through v1, THEN the present value fills both
-        // required legacy fields so v1 sync keeps working.
+        // WHEN it is projected through v1, THEN a missing manual price falls back to the
+        // cost basis, and a missing cost basis is 0, never the manual price.
         let mut missing_manual_price = asset_model.clone();
         missing_manual_price.manual_price = None;
         let response =
@@ -233,8 +229,9 @@ mod test {
         missing_average_price.average_buy_price = None;
         let response =
             PortfolioResponse::try_from((portfolio_model.clone(), vec![missing_average_price]))
-                .expect("a missing cost basis falls back to the manual price");
-        assert_eq!(response.assets[0].average_buy_price, dec!(100.0));
+                .expect("a missing cost basis is projected");
+        assert_eq!(response.assets[0].price, dec!(100.0));
+        assert_eq!(response.assets[0].average_buy_price, Decimal::ZERO);
 
         // GIVEN a v2 asset with no cost basis, WHEN it is projected through v1,
         // THEN conversion fails rather than inventing a value.

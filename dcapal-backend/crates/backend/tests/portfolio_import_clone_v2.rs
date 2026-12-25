@@ -943,58 +943,56 @@ async fn v1_sync_prices_imported_and_cloned_assets_from_stored_prices(pool: PgPo
     }
 }
 
-/// GIVEN an imported Portfolio with an unpriced asset and a v1 client that reads it,
-/// WHEN the client saves the Portfolio again with that asset's price at the 0 it was given,
-/// THEN the priced asset of the same currency as the Portfolio is read at its stored price, the
-/// save is accepted, the stored row has no manual price and no average buy price
-/// (the placeholder is never persisted), and the Portfolio still reads back with status 200.
+/// GIVEN an imported Portfolio with a provider-priced asset and an asset that keeps its imported
+/// manual price because Yahoo cannot price it, and a v1 client that reads it,
+/// WHEN the client saves it unchanged and reads it again, twice in a row,
+/// THEN every read answers 200 with an average buy price of 0 and the same-currency stored
+/// price (no conversion) for the priced asset, the kept manual price stays 55, and the average
+/// buy price column stays NULL after each save: no price is ever turned into a cost basis.
 #[sqlx::test(migrations = "../../migrations")]
-async fn a_v1_save_stores_a_zero_price_as_no_price(pool: PgPool) {
+async fn a_v1_round_trip_never_invents_a_cost_basis(pool: PgPool) {
     let fake = fake_yahoo().await;
     let addr = serve_with_yahoo(&pool, &fake).await;
     let import_id = store_import(
         addr,
         json!({"name": "Shared", "quoteCcy": "eur", "assets": [
-            imported_asset("AGGH", "1", "0", "100"),
-            imported_asset("NOPRICE", "0", "0", "0"),
+            imported_asset("AGGH", "1", "0", "50"),
+            imported_asset("NOPRICE", "1", "55", "50"),
         ]}),
     )
     .await;
     let imported = post(addr, "/v2/portfolios/import", import_request(&import_id)).await;
     assert_eq!(imported.status, 201, "{}", imported.body);
-    let read = v1_portfolios(addr).await;
-    let mut portfolio = read.body["updatedPortfolios"][0].clone();
-    assert_eq!(v1_decimal(&v1_asset(&portfolio, "NOPRICE")["price"]), 0.0);
-    // Same currency as the Portfolio: the stored price is not converted.
-    assert_eq!(v1_decimal(&v1_asset(&portfolio, "AGGH")["price"]), 5.1);
-    portfolio["lastUpdatedAt"] = json!((Timestamp::now() + jiff::Span::new().hours(1)).to_string());
 
-    let saved = post(
-        addr,
-        "/v1/sync/portfolios",
-        json!({"portfolios": [portfolio], "deletedPortfolios": []}),
-    )
-    .await;
+    for cycle in 1..=2 {
+        let read = v1_portfolios(addr).await;
+        assert_eq!(read.status, 200, "{}", read.body);
+        let mut portfolio = read.body["updatedPortfolios"][0].clone();
+        assert_eq!(v1_decimal(&v1_asset(&portfolio, "AGGH")["price"]), 5.1);
+        assert_eq!(v1_decimal(&v1_asset(&portfolio, "NOPRICE")["price"]), 55.0);
+        for symbol in ["AGGH", "NOPRICE"] {
+            let basis = v1_decimal(&v1_asset(&portfolio, symbol)["averageBuyPrice"]);
+            assert_eq!(basis, 0.0, "{symbol} in cycle {cycle}");
+        }
+        portfolio["lastUpdatedAt"] =
+            json!((Timestamp::now() + jiff::Span::new().hours(cycle)).to_string());
 
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let stored: (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT pa.manual_price::text, pa.average_buy_price::text
-         FROM portfolio_asset pa JOIN assets_data ad ON ad.id = pa.assets_data_id
-         WHERE ad.symbol = 'NOPRICE'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(stored, (None, None));
-    // Sent back unchanged, the imported assets keep no cost basis either.
-    let bases: Vec<(Option<String>,)> =
-        sqlx::query_as("SELECT average_buy_price::text FROM portfolio_asset")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert!(bases.iter().all(|(basis,)| basis.is_none()), "{bases:?}");
-    let again = v1_portfolios(addr).await;
-    assert_eq!(again.status, 200, "{}", again.body);
+        let saved = post(
+            addr,
+            "/v1/sync/portfolios",
+            json!({"portfolios": [portfolio], "deletedPortfolios": []}),
+        )
+        .await;
+
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let bases: Vec<(Option<String>,)> =
+            sqlx::query_as("SELECT average_buy_price::text FROM portfolio_asset")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(bases.len(), 2);
+        assert!(bases.iter().all(|(basis,)| basis.is_none()), "{bases:?}");
+    }
 }
 
 /// GIVEN an import of fiat cash whose exported price is 0, and one of cash labelled as another
@@ -1053,6 +1051,12 @@ async fn a_cost_basis_alone_is_not_returned_as_the_price(pool: PgPool) {
     )
     .await;
     assert_eq!(saved.status, 200, "{}", saved.body);
+    let manual: Option<String> =
+        sqlx::query_scalar("SELECT manual_price::text FROM portfolio_asset")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(manual, None, "a price of 0 is stored as no price");
 
     let read = v1_portfolios(addr).await;
 
