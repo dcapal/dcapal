@@ -7,10 +7,14 @@ use crate::{
     AppContext,
     app::{
         domain::{
+            asset::AssetRef,
             entity::{MarketKey, Price},
-            listed::ListedMarket,
+            listed::{
+                ListedMarket, ListedMarketSeed, ListedQuote, listed_quote_cache_key, major_currency,
+            },
             market_data_utils::{fetch_market_price, price_provider_for},
-            market_quote::PriceFailure,
+            market_quote::{FailureKind, PriceFailure},
+            portfolio::Provider,
         },
         infra::utils::{StopToken, should_stop},
         services::market_data::MarketDataService,
@@ -19,7 +23,9 @@ use crate::{
     error::{ErrorChain, Result},
     ports::outbound::{
         adapter::{Admission, AsYahooMarket, PriceProviders, YahooProvider},
-        repository::market_data::{MarketDataRepository, MarketPriceFailure, MarketPriceUpdate},
+        repository::market_data::{
+            ListedMarketStore, MarketDataRepository, MarketPriceFailure, MarketPriceUpdate,
+        },
     },
 };
 
@@ -38,6 +44,48 @@ const LISTED_PACING: Duration = Duration::from_millis(200);
 /// Number of listed-asset results written to the database by a single flush. Smaller than
 /// [`FLUSH_BATCH_SIZE`] so a fetched price waits only about five seconds in memory.
 const LISTED_FLUSH_BATCH_SIZE: usize = 25;
+
+/// Number of consecutive provider errors (HTTP 429, 403, timeouts, 5xx) after which a
+/// listed pass gives up: Yahoo is refusing or unreachable, and asking for the remaining
+/// listings only prolongs the refusal. `unavailable` and `malformed` answers do not count.
+const LISTED_PROVIDER_ERROR_LIMIT: usize = 10;
+
+/// How long the listed loop waits after a pass gave up, instead of its usual period.
+const LISTED_BACKOFF: Duration = Duration::from_secs(15 * 60);
+
+/// How long a listing whose last refresh failed as `unavailable` (Yahoo knows no usable
+/// price for the symbol) is left alone before it is asked about again.
+const LISTED_UNAVAILABLE_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Tuning of one listed-asset pass.
+#[derive(Debug, Clone, Copy)]
+pub struct ListedPassPolicy {
+    /// Pause between two quote requests.
+    pub pacing: Duration,
+    /// Consecutive provider errors that end the pass early.
+    pub provider_error_limit: usize,
+    /// How long an `unavailable` listing is skipped.
+    pub unavailable_retry: Duration,
+}
+
+impl ListedPassPolicy {
+    /// The values used in production.
+    pub const PRODUCTION: Self = Self {
+        pacing: LISTED_PACING,
+        provider_error_limit: LISTED_PROVIDER_ERROR_LIMIT,
+        unavailable_retry: LISTED_UNAVAILABLE_RETRY,
+    };
+}
+
+/// How a listed pass ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedPassOutcome {
+    /// Every due listing was asked about.
+    Completed,
+    /// Too many consecutive provider errors: the rest of the listings were left for the
+    /// next pass.
+    GaveUp,
+}
 
 /// Worker periodically updating market prices. As of today, prices are
 /// refreshed every 5 minutes.
@@ -65,7 +113,11 @@ impl PriceUpdaterWorker {
         }
     }
 
-    pub async fn run(&self, mut stop_token: StopToken) -> Result<()> {
+    /// Refreshes the crypto and FX markets every period until `stop_token` fires.
+    ///
+    /// Independent of [`Self::run_listed`]: a pass here is paced and can last far longer
+    /// than a period, and must not delay the listed refreshes.
+    pub async fn run_markets(&self, mut stop_token: StopToken) -> Result<()> {
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -73,30 +125,55 @@ impl PriceUpdaterWorker {
                 _ = should_stop(&mut stop_token) => break,
             }
 
-            // The crypto and FX pass is paced and can last far longer than a period, so
-            // the listed-asset pass runs beside it instead of after it.
-            let (markets, listed) = tokio::join!(
-                self.update_prices(),
-                update_listed_prices(
-                    &self.market_data_repo,
-                    &self.market_data_service,
-                    &self.providers.yahoo,
-                    LISTED_PACING,
-                )
-            );
-            if let Err(e) = markets {
+            if let Err(e) = self.update_prices().await {
                 error!("Error occurred while updating prices: {e:?}");
-            }
-            if let Err(e) = listed {
-                error!(
-                    "Error occurred while updating listed asset prices: {}",
-                    ErrorChain(&e)
-                );
             }
 
             sleep = tokio::time::sleep(self.period);
             let next = Timestamp::now() + jiff::Span::try_from(self.period).unwrap();
-            info!("Next PriceUpdaterWorker execution: {next}");
+            info!("Next market price pass: {next}");
+        }
+
+        Ok(())
+    }
+
+    /// Refreshes the Yahoo listed assets every period until `stop_token` fires, waiting
+    /// [`LISTED_BACKOFF`] instead after a pass that gave up on provider errors.
+    pub async fn run_listed(&self, mut stop_token: StopToken) -> Result<()> {
+        let mut sleep = tokio::time::sleep(Duration::from_millis(50));
+        loop {
+            tokio::select! {
+                _ = sleep => {}
+                _ = should_stop(&mut stop_token) => break,
+            }
+
+            let wait = match update_listed_prices(
+                &self.market_data_repo,
+                &self.market_data_service,
+                &self.providers.yahoo,
+                ListedPassPolicy::PRODUCTION,
+            )
+            .await
+            {
+                Ok(ListedPassOutcome::Completed) => self.period,
+                Ok(ListedPassOutcome::GaveUp) => {
+                    warn!(
+                        "Listed pass gave up after {LISTED_PROVIDER_ERROR_LIMIT} consecutive provider errors"
+                    );
+                    LISTED_BACKOFF
+                }
+                Err(e) => {
+                    error!(
+                        "Error occurred while updating listed asset prices: {}",
+                        ErrorChain(&e)
+                    );
+                    self.period
+                }
+            };
+
+            sleep = tokio::time::sleep(wait);
+            let next = Timestamp::now() + jiff::Span::try_from(wait).unwrap();
+            info!("Next listed price pass: {next}");
         }
 
         Ok(())
@@ -211,42 +288,74 @@ impl PriceUpdaterWorker {
     }
 }
 
-/// Refreshes the stored price of every Yahoo listed asset.
+/// Refreshes the stored price of every Yahoo listed asset that is due.
 ///
 /// Missing markets are created first (assets stored by paths that skip onboarding), then
-/// the quotes are fetched one at a time, `pacing` apart, waiting for the shared Yahoo
-/// limiter, and flushed in batches of [`LISTED_FLUSH_BATCH_SIZE`]. The production pacing
-/// is [`LISTED_PACING`]. A price is stored with the time Yahoo observed it; a failed
-/// refresh (including a currency that no longer matches the market) is recorded next to
-/// the last price, which stays. Cached quotes are updated in place after each flush and
-/// never invalidated.
+/// the quotes are fetched stalest first, one at a time, [`ListedPassPolicy::pacing`]
+/// apart, waiting for the shared Yahoo limiter, and flushed in batches of
+/// [`LISTED_FLUSH_BATCH_SIZE`]. A price is stored with the time Yahoo observed it; a
+/// failed refresh is recorded next to the last price, which stays. Cached quotes are
+/// updated in place after each flush and never invalidated.
+///
+/// After [`ListedPassPolicy::provider_error_limit`] consecutive provider errors the
+/// pending results are flushed and the pass ends with [`ListedPassOutcome::GaveUp`]; an
+/// answer of any other kind resets the count. A listing quoted in another currency than
+/// its market is handled by [`heal_currency`].
 pub async fn update_listed_prices(
     repo: &MarketDataRepository,
     service: &MarketDataService,
     yahoo: &YahooProvider,
-    pacing: Duration,
-) -> Result<()> {
+    policy: ListedPassPolicy,
+) -> Result<ListedPassOutcome> {
     if let Err(e) = repo.ensure_listed_markets().await {
         warn!(
             "Cannot create missing listed asset markets: {}",
             ErrorChain(&e)
         );
     }
-    let markets = repo.load_listed_markets().await?;
+    let markets = repo.load_listed_markets(policy.unavailable_retry).await?;
     info!("Refreshing {} listed asset prices", markets.len());
 
     let mut prices: Vec<(ListedMarket, Price)> = Vec::with_capacity(LISTED_FLUSH_BATCH_SIZE);
     let mut failures: Vec<(ListedMarket, PriceFailure)> = Vec::new();
+    let mut consecutive_provider_errors = 0;
+    let mut outcome = ListedPassOutcome::Completed;
     for market in markets {
-        match fetch_listed_price(yahoo, &market).await {
-            Ok(price) => prices.push((market, price)),
-            Err(failure) => {
-                warn!(
-                    mkt = market.key.id,
-                    "Failed to refresh listed price: {failure}"
-                );
-                failures.push((market, failure));
+        let failure = match fetch_listed_price(yahoo, &market).await {
+            Ok(ListedFetch::Priced(price)) => {
+                consecutive_provider_errors = 0;
+                prices.push((market, price));
+                None
             }
+            Ok(ListedFetch::OtherCurrency { quote, failure }) => {
+                consecutive_provider_errors = 0;
+                if heal_currency(repo, service, &market, &quote).await {
+                    None
+                } else {
+                    Some((market, failure))
+                }
+            }
+            Err(failure) => {
+                match failure.kind {
+                    FailureKind::ProviderError => consecutive_provider_errors += 1,
+                    FailureKind::Busy => {}
+                    FailureKind::Unavailable | FailureKind::Malformed => {
+                        consecutive_provider_errors = 0;
+                    }
+                }
+                Some((market, failure))
+            }
+        };
+        if let Some((market, failure)) = failure {
+            warn!(
+                mkt = market.key.id,
+                "Failed to refresh listed price: {failure}"
+            );
+            failures.push((market, failure));
+        }
+        if consecutive_provider_errors >= policy.provider_error_limit {
+            outcome = ListedPassOutcome::GaveUp;
+            break;
         }
         if prices.len() >= LISTED_FLUSH_BATCH_SIZE {
             flush_listed_prices(repo, service, &mut prices).await;
@@ -254,32 +363,117 @@ pub async fn update_listed_prices(
         if failures.len() >= LISTED_FLUSH_BATCH_SIZE {
             flush_listed_failures(repo, service, &mut failures).await;
         }
-        tokio::time::sleep(pacing).await;
+        tokio::time::sleep(policy.pacing).await;
     }
     flush_listed_prices(repo, service, &mut prices).await;
     flush_listed_failures(repo, service, &mut failures).await;
-    Ok(())
+    Ok(outcome)
+}
+
+/// What Yahoo answered for a listed market.
+enum ListedFetch {
+    /// A price in the currency of the market.
+    Priced(Price),
+    /// A price in another currency than the market's.
+    OtherCurrency {
+        /// The quote as Yahoo spells it.
+        quote: ListedQuote,
+        /// The failure to record when the market is not corrected.
+        failure: PriceFailure,
+    },
 }
 
 /// Fetches the price of a listed market in the major unit of its currency.
 ///
 /// Yahoo is waited for, not rejected. A price quoted in another currency than the
-/// market's is a failure: storing it would silently change the unit of the price.
+/// market's is never stored as it is, which would silently change the unit of the price.
 async fn fetch_listed_price(
     yahoo: &YahooProvider,
     market: &ListedMarket,
-) -> std::result::Result<Price, PriceFailure> {
+) -> std::result::Result<ListedFetch, PriceFailure> {
     let quote = yahoo
         .fetch_listed_quote(&market.symbol, Admission::Wait)
         .await?;
     let normalized = quote.normalized(Timestamp::now())?;
     if normalized.currency != market.quote_currency {
-        return Err(PriceFailure::malformed(format!(
+        let failure = PriceFailure::malformed(format!(
             "Yahoo quotes {} in {} instead of {}",
             market.symbol, normalized.currency, market.quote_currency
-        )));
+        ));
+        return Ok(ListedFetch::OtherCurrency { quote, failure });
     }
-    Ok(Price::new(normalized.price, normalized.observed_at))
+    Ok(ListedFetch::Priced(Price::new(
+        normalized.price,
+        normalized.observed_at,
+    )))
+}
+
+/// Moves a listed asset to the currency Yahoo quotes it in, returning whether it did.
+///
+/// Only a client-supplied currency is corrected (the provider has not confirmed it); the
+/// asset's market is then replaced by one in the right currency, priced with the quote
+/// just fetched, and its cached quote is dropped. A provider-confirmed currency is left
+/// alone and only reported, since either Yahoo or the stored metadata is wrong and a
+/// person has to decide which. Errors are logged and count as "not corrected", so one
+/// bad listing never ends the pass.
+///
+/// The asset row is written directly, not through `CachedAssetDirectory`, whose
+/// 10-minute cache lifetime bounds how long readers still see the old currency.
+async fn heal_currency(
+    repo: &MarketDataRepository,
+    service: &MarketDataService,
+    market: &ListedMarket,
+    quote: &ListedQuote,
+) -> bool {
+    let currency = major_currency(&quote.currency);
+    let corrected = match repo
+        .correct_client_supplied_currency(&market.symbol, &currency)
+        .await
+    {
+        Ok(corrected) => corrected,
+        Err(e) => {
+            error!(
+                mkt = market.key.id,
+                "Cannot correct the currency of a listed asset: {}",
+                ErrorChain(&e)
+            );
+            return false;
+        }
+    };
+    if !corrected {
+        warn!(
+            mkt = market.key.id,
+            "Yahoo quotes a provider-confirmed listed asset in {currency}, not {}: left as is",
+            market.quote_currency
+        );
+        return false;
+    }
+
+    let seed = ListedMarketSeed {
+        asset: AssetRef::new(Provider::YF, &market.symbol),
+        first_quote: Some(quote.clone()),
+    };
+    let stored = repo.store_listed_markets(&[seed]).await;
+    // Whatever happened, the cached quote described the old market.
+    service.invalidate_quotes(&[listed_quote_cache_key(&market.symbol)]);
+    match stored {
+        Ok(()) => {
+            info!(
+                mkt = market.key.id,
+                "Corrected the currency of a listed asset from {} to {currency}",
+                market.quote_currency
+            );
+            true
+        }
+        Err(e) => {
+            error!(
+                mkt = market.key.id,
+                "Cannot replace the market of a listed asset: {}",
+                ErrorChain(&e)
+            );
+            false
+        }
+    }
 }
 
 /// Stores the fetched prices, then updates the cached quotes in place.

@@ -70,9 +70,20 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   market, `observed_at` being Yahoo's `regularMarketTime` (the fetch time when Yahoo
   gives none) and `fetched_at` the time of the refresh. The worker waits for the shared
   Yahoo limiter (it never rejects) and requests one quote at a time, 200 ms apart (five
-  requests per second), and a failed refresh
-  (including a currency that no longer matches the market) is recorded next to the last
-  price. Minor units (`GBp`/`GBX` pence, `ZAc` cents, `ILA`/`ILa` agorot, matched
+  requests per second), and a failed refresh is recorded next to the last
+  price. Listed assets are refreshed by their own loop, independent of the crypto and FX
+  loop, whose long paced pass must not delay them. Listings are asked about stalest first
+  (by the later of the last price and the last failure), so a pass cut short resumes with
+  the ones it did not reach. After ten consecutive provider errors (HTTP 429, 403,
+  timeouts, 5xx; an `unavailable` or `malformed` answer or a success resets the count) the
+  pass stores what it has and ends, and the loop waits 15 minutes before the next one. A
+  listing whose last failure was `unavailable` is skipped for 24 hours. When Yahoo quotes a
+  listing in another currency than its market, a client-supplied currency is corrected to
+  Yahoo's: the market in the new currency is created, priced with the quote just fetched,
+  the old market removed and the cached quote dropped. The correction writes `assets_data`
+  directly, so the asset directory cache (10 minutes) bounds how long readers see the old
+  currency. A provider-confirmed currency is never changed: the mismatch is logged and
+  recorded as a failure. Minor units (`GBp`/`GBX` pence, `ZAc` cents, `ILA`/`ILa` agorot, matched
   case-sensitively) are stored divided by 100 in the major currency; Yahoo is known to
   label some pence quotes `GBP`, which cannot be detected. Reads go cache, then database,
   then Yahoo, and Yahoo is reached only for a symbol that is not stored at all (a search

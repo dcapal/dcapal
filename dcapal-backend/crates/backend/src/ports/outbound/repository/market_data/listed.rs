@@ -6,7 +6,10 @@
 //! natural one (`vwce.de/eur`, provider Yahoo). The catalog readers of the parent module
 //! never see these rows.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -19,7 +22,7 @@ use crate::{
     app::domain::{
         entity::MarketKey,
         listed::{ListedMarket, ListedMarketSeed, MINOR_UNITS},
-        market_quote::StoredQuote,
+        market_quote::{FailureKind, StoredQuote},
     },
     error::Result,
     ports::outbound::repository::{
@@ -99,17 +102,34 @@ impl MarketDataRepository {
         Ok(ensured)
     }
 
-    /// Loads every market of a listed asset, in no particular order.
-    pub async fn load_listed_markets(&self) -> Result<Vec<ListedMarket>> {
+    /// Loads the markets of listed assets that are due a refresh, stalest first.
+    ///
+    /// The order is by the later of the last stored price and the last recorded failure
+    /// (never refreshed first), so a pass that is cut short resumes with the listings it
+    /// has not reached, and a listing that keeps failing does not sit at the head
+    /// forever. A listing whose last failure was `unavailable` (Yahoo knows no usable
+    /// price) is left out until `retry_unavailable_after` has passed since that failure.
+    pub async fn load_listed_markets(
+        &self,
+        retry_unavailable_after: Duration,
+    ) -> Result<Vec<ListedMarket>> {
+        let unavailable_prefix = format!("{}: ", <&str>::from(FailureKind::Unavailable));
         let rows = query_as::<_, ListedMarketRow>(
             "SELECT p.market_id, b.symbol, q.symbol AS quote_symbol
              FROM market_price AS p
              JOIN assets_data AS b ON b.id = p.base_asset_id
              JOIN assets_data AS q ON q.id = p.quote_asset_id
-             WHERE p.provider = $1 AND b.provider = $1 AND b.asset_class <> $2",
+             WHERE p.provider = $1 AND b.provider = $1 AND b.asset_class <> $2
+               AND NOT (
+                   COALESCE(STARTS_WITH(p.last_error, $3), FALSE)
+                   AND p.last_error_at > NOW() - MAKE_INTERVAL(secs => $4)
+               )
+             ORDER BY GREATEST(p.fetched_at, p.last_error_at) ASC NULLS FIRST, p.market_id",
         )
         .bind(DbProvider::YF)
         .bind(DbAssetClass::Cash)
+        .bind(unavailable_prefix)
+        .bind(retry_unavailable_after.as_secs_f64())
         .fetch_all(&self.pool)
         .await?;
 
@@ -121,6 +141,32 @@ impl MarketDataRepository {
                 quote_currency: row.quote_symbol,
             })
             .collect())
+    }
+
+    /// Sets the currency of a client-supplied listed asset, returning whether it was
+    /// updated.
+    ///
+    /// Provider-confirmed rows and cash rows are never touched, so a currency the
+    /// provider vouched for stays. This writes `assets_data` directly: a
+    /// `CachedAssetDirectory` keeps serving the old currency until its entry expires.
+    pub async fn correct_client_supplied_currency(
+        &self,
+        symbol: &str,
+        currency: &str,
+    ) -> Result<bool> {
+        let updated = query(
+            "UPDATE assets_data SET currency = $1
+             WHERE provider = $2 AND symbol = $3 AND asset_class <> $4 AND metadata_source = $5",
+        )
+        .bind(currency)
+        .bind(DbProvider::YF)
+        .bind(symbol)
+        .bind(DbAssetClass::Cash)
+        .bind(DbMetadataSource::ClientSupplied)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(updated > 0)
     }
 
     /// Returns which of the upper-case Yahoo `symbols` are stored in `assets_data`,
