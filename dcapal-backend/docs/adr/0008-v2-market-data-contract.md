@@ -69,12 +69,14 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   `regularMarketTime`); the 5-minute price worker then refreshes every stored listed
   market, `observed_at` being Yahoo's `regularMarketTime` (the fetch time when Yahoo
   gives none) and `fetched_at` the time of the refresh. The worker waits for the shared
-  Yahoo limiter (it never rejects) and requests one quote at a time, 200 ms apart (five
-  requests per second), and a failed refresh is recorded next to the last
+  Yahoo limiter (it never rejects) and requests one quote at a time, 200 ms apart by default (five
+  requests per second; `providers.listedRefreshPerSecond` changes the rate and `0` does not
+  start the loop), and a failed refresh is recorded next to the last
   price. Listed assets are refreshed by their own loop, independent of the crypto and FX
   loop, whose long paced pass must not delay them. Listings are asked about stalest first
   (by the later of the last price and the last failure), so a pass cut short resumes with
-  the ones it did not reach. After ten consecutive provider errors (HTTP 429, 403,
+  the ones it did not reach; listings whose last refresh failed come after the healthy
+  ones, so ones that keep failing cannot use up a pass first. After ten consecutive provider errors (HTTP 429, 403,
   timeouts, 5xx; an `unavailable` or `malformed` answer or a success resets the count) the
   pass stores what it has and ends, and the loop waits 15 minutes before the next one. A
   listing whose last failure was `unavailable` is skipped for 24 hours. When Yahoo quotes a
@@ -85,7 +87,11 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   currency. A provider-confirmed currency is never changed: the mismatch is logged and
   recorded as a failure. Minor units (`GBp`/`GBX` pence, `ZAc` cents, `ILA`/`ILa` agorot, matched
   case-sensitively) are stored divided by 100 in the major currency; Yahoo is known to
-  label some pence quotes `GBP`, which cannot be detected. Reads go cache, then database,
+  label some pence quotes `GBP`, which cannot be detected. A listed asset gets a market
+  only when its currency is a three-letter code and its symbol is at most 64 characters
+  (v1 accepts any text as a currency, and an oversized value breaks the market index): the
+  forward migration and the price worker skip the others, which stay unpriced until a v2
+  lookup corrects their currency. Reads go cache, then database,
   then Yahoo, and Yahoo is reached only for a symbol that is not stored at all (a search
   result nobody added to a Portfolio): `/prices` asks Yahoo once for it, waiting at most
   ten seconds for the shared limiter, stores nothing for it, and keeps the answer in an
@@ -95,7 +101,8 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   read: a market never priced is `pending`, a stored asset without a market is
   `unavailable`, and a stored price is served however old it is (never stale-filtered),
   with its `observedAt` and `fetchedAt` so clients and operators can judge it. Imports
-  read stored prices only (an asset the import itself resolved is priced by the first price
+  read stored prices only (the imported price is dropped for a usable provider price only
+  when an FX rate converts it into the Portfolio currency, since v1 would otherwise show 0) (an asset the import itself resolved is priced by the first price
   of its lookup), so they make no Yahoo request. A `kraken:` reference only resolves to a market
   priced by Kraken. Stored zero or negative prices read as `unavailable`. Missing or
   invalid bearer tokens are answered 401.
@@ -106,7 +113,8 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
 - The v1 synchronization (`/v1/sync/portfolios`) requires a price on every asset, while
   provider-priced assets, imported or cloned, have no manual price (and no average buy
   price). Before projecting to v1, `PortfolioService` fills every asset without a manual
-  price on a copy of the rows: the manual price becomes the stored provider price
+  price (a stored 0 counts as none, as an older backend saved it for assets it could not
+  price) on a copy of the rows: the manual price becomes the stored provider price
   multiplied by the stored FX rate from the asset's currency to the Portfolio's (1 for the
   same currency); for fiat cash, the FX rate of the currency itself. An existing average
   buy price is a cost basis and is left untouched; a missing one is always returned as 0 by
@@ -132,7 +140,7 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
 - The FX rate is derived from the stored USD-pivot markets on each call, with one
   indexed read, and is independent of the v1 conversion cache.
 - Listed prices cost one rate-limited upstream call per stored listed market per pass.
-  The pass fetches one quote at a time, 200 ms apart (five of the 30 requests per second
+  The pass fetches one quote at a time, 200 ms apart by default (five of the 30 requests per second
   of the shared limiter), so user-facing Yahoo proxies, which reject instead of waiting,
   keep about 25 requests per second. A pass takes about N x 0.2 s (1,500 listings in five
   minutes, 10,000 in about 33 minutes) and the next one starts one period after it ends,

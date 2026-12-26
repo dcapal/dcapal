@@ -149,7 +149,7 @@ UNNEST price or failure update, `find_market(s)`, `find_market_quotes`, reconcil
 market_id)`; a market creation that would clash with another pair of the same provider is
 skipped, logged and counted. The markets cache holds up to 50,000 entries (LRU) with a
 ten-minute safety TTL because another replica can write the database; it is
-write-through (the price worker updates entries in place), read-through (a miss reads
+write-through (the price worker updates entries in place, after it has written the database, and drops the conversion rates derived from the market even when the market itself has expired from the cache, as the rates never expire), read-through (a miss reads
 the database and caches the market) and warmed at startup with one query. FX markets stay
 pinned. The cache holds catalog markets (crypto and FX) only; the quotes of listed
 markets live in the quote cache (5,000 entries, 30 s, epoch guard). The asset directory
