@@ -2264,7 +2264,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "(sum by (feed) (dcapal_stored_prices{job=\"$envs\",state=~\"failing|outdated\"}) / sum by (feed) (dcapal_stored_prices{job=\"$envs\"}) * 100) and on(feed) (sum by (feed) (dcapal_stored_prices{job=\"$envs\"}) > 0)",
+                        "expr": "(sum by (feed) (dcapal_stored_prices{job=\"$envs\",state=~\"failing|outdated\"}) / sum by (feed) (dcapal_stored_prices{job=\"$envs\",state!=\"unpriced\"}) * 100) and on(feed) (sum by (feed) (dcapal_stored_prices{job=\"$envs\",state!=\"unpriced\"}) > 0)",
                         "instant": true,
                         "interval": "",
                         "legendFormat": "{{feed}}",
