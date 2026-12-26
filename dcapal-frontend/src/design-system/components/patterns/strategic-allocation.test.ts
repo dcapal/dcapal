@@ -87,7 +87,7 @@ describe("validation", () => {
   /**
    * GIVEN empty, valid, comma-decimal, negative, oversized and non-numeric text
    * WHEN it is read as a weight
-   * THEN valid text keeps its value, empty is 0 without error, and invalid
+   * THEN valid text keeps its value (to 4 decimals), empty is 0 without error, and invalid
    * text is flagged with an error and counts as 0 instead of being clamped.
    */
   it("reads percentage input without clamping", () => {
@@ -100,6 +100,21 @@ describe("validation", () => {
         error: WEIGHT_INPUT_ERROR,
       });
     }
+  });
+
+  /**
+   * GIVEN weight text with more than 4 decimals
+   * WHEN it is read as a weight
+   * THEN the value is rounded to 4 decimals of a percent without an error,
+   * and a tiny positive weight that rounds to zero reads as 0.
+   */
+  it("rounds weight input to 4 decimals of a percent", () => {
+    expect(readWeightInput("12.345678")).toEqual({
+      value: 12.3457,
+      error: null,
+    });
+    expect(readWeightInput("0.00005")).toEqual({ value: 0.0001, error: null });
+    expect(readWeightInput("1e-7")).toEqual({ value: 0, error: null });
   });
 
   /**

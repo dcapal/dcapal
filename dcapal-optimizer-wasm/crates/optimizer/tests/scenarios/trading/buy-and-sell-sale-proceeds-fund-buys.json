@@ -1,0 +1,65 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio with no budget where a whole-unit asset (20 units at 10 EUR) is 100% of the value but targets 25%, and an empty fractional asset targets 75%. WHEN the portfolio is rebalanced. THEN 15 units are sold for 150 EUR of sale proceeds and the proceeds buy 150 EUR of the fractional asset, leaving nothing unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "quantity": 20,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BUY"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 75
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "action": "sell",
+        "tradeQuantity": -15,
+        "tradeValue": -150,
+        "proposedQuantity": 5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BUY"
+        },
+        "action": "buy",
+        "tradeQuantity": 150,
+        "tradeValue": 150
+      }
+    ],
+    "totals": {
+      "saleProceeds": 150,
+      "allocatedBudget": 150,
+      "unallocatedCash": 0,
+      "projectedValue": 200
+    }
+  }
+}

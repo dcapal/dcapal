@@ -1,0 +1,335 @@
+{
+  "description": "GIVEN 18 assets in 4 Asset Classes with irregular prices and holdings where six assets are far above their target, a 3519.83 EUR budget, buy-and-sell, a 0.19% variable fee (min 1.07, max 14.83 EUR) capped at 1.37% fee impact, one free asset and one asset with its own 2.37 EUR fixed fee capped at 0.59%. WHEN the portfolio is rebalanced. THEN each over-allocated asset is sold down to its target (whole units only for whole-unit assets, otherwise held with sellUnitTooLarge, or blocked by feeImpactTooHigh when the sale is too small for the fee), the sale proceeds net of fees fund the buys, nothing is ever sold below target, and the cash books balance.",
+  "input": {
+    "version": 1,
+    "budget": 3519.83,
+    "currency": "eur",
+    "buyOnly": false,
+    "useAllBudget": false,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 41.27
+        },
+        {
+          "assetClass": "bond",
+          "targetWeight": 23.83
+        },
+        {
+          "assetClass": "commodity",
+          "targetWeight": 19.36
+        },
+        {
+          "assetClass": "crypto",
+          "targetWeight": 15.54
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VWCE"
+        },
+        "quantity": 885.15038851,
+        "price": 80.7281,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "relativeTarget": 25.5322
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IWDA"
+        },
+        "quantity": 238,
+        "price": 57.8219,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 20.6687
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EIMI"
+        },
+        "quantity": 1122,
+        "price": 33.9374,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 17.7258
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SPYL"
+        },
+        "quantity": 126.959727,
+        "price": 37.877,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 6.7233
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "XDWD"
+        },
+        "quantity": 27.87246,
+        "price": 364.3387,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "relativeTarget": 29.35
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "AGGH"
+        },
+        "quantity": 2173,
+        "price": 14.6101,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 27.9094
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IEAC"
+        },
+        "quantity": 490.66005,
+        "price": 21.4793,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "relativeTarget": 34.5463
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SEGA"
+        },
+        "quantity": 1281.224288,
+        "price": 5.5686,
+        "unit": "forceFractional",
+        "assetClass": "bond",
+        "relativeTarget": 16.6035,
+        "fees": {
+          "mode": "explicit",
+          "feeStructure": {
+            "type": "fixed",
+            "feeAmount": 2.37
+          },
+          "maxFeeImpact": 0.0059
+        }
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VAGE"
+        },
+        "quantity": 467,
+        "price": 19.6162,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 20.9408
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SGLD"
+        },
+        "quantity": 90.96681159,
+        "price": 171.5733,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "relativeTarget": 11.8898
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "PHAU"
+        },
+        "quantity": 319.714062,
+        "price": 22.028,
+        "unit": "forceFractional",
+        "assetClass": "commodity",
+        "relativeTarget": 27.0082
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IGLN"
+        },
+        "quantity": 2,
+        "price": 2059.8278,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 31.1943
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "OD7F"
+        },
+        "quantity": 4,
+        "price": 394.4082,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 12.1001
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SLVR"
+        },
+        "quantity": 5.14444,
+        "price": 1433.5392,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "relativeTarget": 17.8076
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "BTC"
+        },
+        "quantity": 15.33415,
+        "price": 1842.4544,
+        "unit": "forceFractional",
+        "assetClass": "crypto",
+        "relativeTarget": 30.4315
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ETH"
+        },
+        "quantity": 3325,
+        "price": 1.5083,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 16.7861,
+        "fees": {
+          "mode": "zero"
+        }
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "SOL"
+        },
+        "quantity": 12,
+        "price": 575.4387,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 22.8586
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ADA"
+        },
+        "quantity": 0.23474,
+        "price": 30938.8776,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "relativeTarget": 29.9238
+      }
+    ],
+    "fees": {
+      "maxFeeImpact": 0.0137,
+      "feeStructure": {
+        "type": "variable",
+        "feeRate": 0.0019,
+        "minFee": 1.07,
+        "maxFee": 14.83
+      }
+    }
+  },
+  "expect": {
+    "errors": [],
+    "totals": {
+      "projectedValue": 283519.3646,
+      "saleProceeds": 95701.6739
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "BTC"
+        },
+        "targetWeight": 4.729055,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -8.05694719,
+        "tradeValue": -14844.5578,
+        "proposedQuantity": 7.27720281,
+        "proposedValue": 13407.9143,
+        "fee": 14.83,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "AGGH"
+        },
+        "targetWeight": 6.65081,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -882,
+        "tradeValue": -12886.1082,
+        "proposedQuantity": 1291,
+        "proposedValue": 18861.6391,
+        "fee": 14.83,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EIMI"
+        },
+        "targetWeight": 7.315438,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -510,
+        "tradeValue": -17308.074,
+        "proposedQuantity": 612,
+        "proposedValue": 20769.6888,
+        "fee": 14.83,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SGLD"
+        },
+        "targetWeight": 2.301865,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -52.92865382,
+        "tradeValue": -9081.1438,
+        "proposedQuantity": 38.03815777,
+        "proposedValue": 6526.3323,
+        "fee": 14.83,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VWCE"
+        },
+        "targetWeight": 10.537139,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -515.08446377,
+        "tradeValue": -41581.7901,
+        "proposedQuantity": 370.06592474,
+        "proposedValue": 29874.719,
+        "fee": 14.83,
+        "reasonCodes": []
+      }
+    ]
+  }
+}

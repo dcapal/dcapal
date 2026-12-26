@@ -1,0 +1,30 @@
+{
+  "description": "GIVEN a portfolio whose current value and budget are both zero. WHEN the optimizer is asked to allocate. THEN it returns nonPositiveProjectedValue because target amounts cannot be derived.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "nonPositiveProjectedValue"
+    ]
+  }
+}

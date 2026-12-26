@@ -1,3 +1,5 @@
+import { priceFractionDigits } from "../../utils/precision";
+
 export type AssetClass =
   "equities" | "bonds" | "cash" | "crypto" | "commodities" | "other";
 export type DriftStatus = "under" | "within" | "over";
@@ -64,6 +66,22 @@ export function formatCurrency(value: number, currency = "EUR"): string {
     currency,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
+  }).format(value);
+}
+
+/**
+ * Formats a unit price in a currency. Prices below 0.01 show enough digits to
+ * stay readable instead of collapsing to 0.00.
+ */
+export function formatUnitPrice(value: number, currency = "EUR"): string {
+  const abs = Math.abs(value);
+  if (!Number.isFinite(abs) || abs === 0 || abs >= 0.01) {
+    return formatCurrency(value, currency);
+  }
+  return new Intl.NumberFormat("en-IE", {
+    style: "currency",
+    currency,
+    ...priceFractionDigits(value),
   }).format(value);
 }
 

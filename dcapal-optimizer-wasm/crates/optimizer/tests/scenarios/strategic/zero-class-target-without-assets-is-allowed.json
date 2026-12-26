@@ -1,0 +1,49 @@
+{
+  "description": "GIVEN strategic targets of 100% equity and 0% crypto, with only equity assets. WHEN 100 EUR are allocated. THEN the empty zero-weight class is harmless and the equity asset receives everything.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 100
+        },
+        {
+          "assetClass": "crypto",
+          "targetWeight": 0
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ1"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EQ1"
+        },
+        "targetWeight": 100,
+        "tradeValue": 100
+      }
+    ]
+  }
+}

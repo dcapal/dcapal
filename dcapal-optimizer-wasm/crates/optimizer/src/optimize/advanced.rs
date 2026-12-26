@@ -1,26 +1,37 @@
-use std::{cmp::Ordering, collections::HashMap};
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use log::debug;
 use rust_decimal::prelude::*;
 use rust_decimal_macros::dec;
 
-use super::TransactionFees;
+use super::{AssetId, ReasonCode, TransactionFees};
 use crate::{AMOUNT_DECIMALS, PERCENTAGE_DECIMALS, SHARES_DECIMALS};
 
+/// Upper bound of rounds of the budget allocation loop. Normal runs converge in
+/// a handful of steps; the cap only guards against pathological inputs.
+const MAX_ALLOCATION_STEPS: usize = 10_000;
+
+/// Validated, normalized input of the advanced allocation solver.
+///
+/// Assets are keyed by [`AssetId`] in a `BTreeMap` so every iteration, and
+/// therefore every tie-break, follows the deterministic (provider, symbol)
+/// order regardless of the order in which the caller supplied the assets.
 #[derive(Debug, Clone)]
 pub struct ProblemOptions {
     pub pfolio_ccy: String,
     pub current_pfolio_amount: Decimal,
-    pub assets: HashMap<String, ProblemAsset>,
+    pub assets: BTreeMap<AssetId, ProblemAsset>,
     pub budget: Decimal,
     pub fees: TransactionFees,
     pub is_buy_only: bool,
     pub use_all_budget: bool,
 }
 
+/// An asset to allocate to. `target_weight` is an absolute weight expressed as
+/// a fraction in the `[0, 1]` range.
 #[derive(Debug, Clone)]
 pub struct ProblemAsset {
-    pub symbol: String,
+    pub id: AssetId,
     pub shares: Decimal,
     pub price: Decimal,
     pub target_weight: Decimal,
@@ -28,9 +39,10 @@ pub struct ProblemAsset {
     pub fees: Option<TransactionFees>,
 }
 
+/// Per-asset working state of the solver, and its final result.
 #[derive(Debug, Clone)]
 pub struct Asset {
-    pub symbol: String,
+    pub id: AssetId,
     pub price: Decimal,
     pub current_shares: Decimal,
     pub current_amount: Decimal,
@@ -44,8 +56,13 @@ pub struct Asset {
     pub fees: Option<TransactionFees>,
     pub theo_alloc: Option<TheoreticalAllocation>,
     pub state: SolutionState,
+    /// Fee of the proposed trade (buy or sell). Zero when the asset is not traded.
+    pub fee: Decimal,
+    /// Why the solver could not do (all of) what the targets ask for.
+    pub reasons: Vec<ReasonCode>,
 }
 
+/// A candidate buy excluded because its fee impact exceeds the accepted maximum.
 #[derive(Debug, Clone)]
 pub struct TheoreticalAllocation {
     pub shares: Decimal,
@@ -66,7 +83,7 @@ pub enum SolutionState {
 impl Asset {
     pub fn new(asset: ProblemAsset, current_pfolio_amount: Decimal, budget: Decimal) -> Self {
         let ProblemAsset {
-            symbol,
+            id,
             shares,
             price,
             target_weight,
@@ -88,7 +105,7 @@ impl Asset {
         let weight = current_weight;
 
         Asset {
-            symbol,
+            id,
             price,
             current_shares,
             current_amount,
@@ -102,6 +119,8 @@ impl Asset {
             fees,
             theo_alloc: None,
             state: SolutionState::Open,
+            fee: Decimal::ZERO,
+            reasons: Vec::new(),
         }
     }
 
@@ -130,11 +149,14 @@ pub struct Problem {
     pub(crate) options: ProblemOptions,
 }
 
+/// Outcome of [`Problem::solve`]. Assets are ordered by [`AssetId`].
 #[derive(Debug, Clone)]
 pub struct Solution {
-    pub is_solved: bool,
-    pub assets: HashMap<String, Asset>,
+    pub assets: BTreeMap<AssetId, Asset>,
+    /// Cash not allocated, including sale proceeds net of sell fees.
     pub budget_left: Decimal,
+    /// Gross amount raised by selling over-allocated assets.
+    pub sale_proceeds: Decimal,
 }
 
 impl Solution {
@@ -145,12 +167,12 @@ impl Solution {
             .assets
             .into_iter()
             .map(|(aid, asset)| (aid, Asset::new(asset, pfolio_amount, budget)))
-            .collect::<HashMap<_, _>>();
+            .collect::<BTreeMap<_, _>>();
 
         Self {
-            is_solved: false,
             assets,
             budget_left: Decimal::ZERO,
+            sale_proceeds: Decimal::ZERO,
         }
     }
 }
@@ -168,15 +190,17 @@ impl Problem {
         // New portfolio amount
         let pfolio_amount = self.options.current_pfolio_amount + self.options.budget;
 
-        let sold_amount = if self.options.is_buy_only {
+        // Buy-only never decreases a quantity. Buy-and-sell sells over-allocated
+        // assets first, and their proceeds (net of sell fees) fund the buys.
+        let (sold_amount, sell_fees) = if self.options.is_buy_only {
             close_fully_allocated_assets(&mut solution.assets);
-            Decimal::ZERO
+            (Decimal::ZERO, Decimal::ZERO)
         } else {
-            sell_over_allocated_assets(&mut solution, pfolio_amount)
+            sell_over_allocated_assets(&mut solution, pfolio_amount, &self.options.fees)
         };
 
         // Budget available to allocate
-        let mut budget_left = self.options.budget + sold_amount;
+        let mut budget_left = self.options.budget + sold_amount - sell_fees;
 
         debug!(
             "[Init] solution={solution:?} pfolio_amount={pfolio_amount} sold_amount={sold_amount} budget_left={budget_left}"
@@ -194,37 +218,79 @@ impl Problem {
             Self::exhaust_budget_left(&mut solution.assets, &mut budget_left, pfolio_amount);
         }
 
-        // Reconcile solution weights
+        // Reconcile solution weights, fees and blockers
         for asset in solution.assets.values_mut() {
             asset.weight = (asset.amount / pfolio_amount).round_dp(PERCENTAGE_DECIMALS);
+
+            let allocated = asset.get_allocated_amount();
+            if allocated > Decimal::ZERO {
+                asset.fee = asset.compute_fee(&allocated, &self.options.fees);
+            }
+
+            if asset.state == SolutionState::FeesTooHigh {
+                asset.reasons.push(ReasonCode::FeeImpactTooHigh);
+            } else if asset.state == SolutionState::PriceTooHigh
+                && allocated.is_zero()
+                && asset.amount < asset.target_amount
+            {
+                asset.reasons.push(ReasonCode::PriceTooHigh);
+            }
         }
 
-        solution.is_solved = true;
         solution.budget_left = budget_left;
+        solution.sale_proceeds = sold_amount;
 
         debug!("[Solution] solution={solution:?}");
 
         solution
     }
 
+    /// Allocate the budget left to the open assets, within [`MAX_ALLOCATION_STEPS`] rounds.
     fn allocate_budget(
-        assets: &mut HashMap<String, Asset>,
+        assets: &mut BTreeMap<AssetId, Asset>,
         budget_left: &mut Decimal,
         pfolio_amount: Decimal,
         pfolio_fees: &TransactionFees,
+    ) {
+        Self::allocate_budget_capped(
+            assets,
+            budget_left,
+            pfolio_amount,
+            pfolio_fees,
+            MAX_ALLOCATION_STEPS,
+        );
+    }
+
+    /// Allocate the budget left to the open assets in at most `max_steps`
+    /// rounds. Assets still open at the cap are closed as fully allocated.
+    fn allocate_budget_capped(
+        assets: &mut BTreeMap<AssetId, Asset>,
+        budget_left: &mut Decimal,
+        pfolio_amount: Decimal,
+        pfolio_fees: &TransactionFees,
+        max_steps: usize,
     ) {
         // Get under allocated assets
         let mut open_assets = under_allocated_view(assets);
 
         // Rescale target weights for open assets only
         let mut w_sum: Decimal = open_assets.iter().map(|a| a.target_weight).sum();
-        let mut adjusted_weights = open_assets
-            .iter()
-            .map(|a| (a.target_weight / w_sum).round_dp(PERCENTAGE_DECIMALS))
-            .collect::<Vec<Decimal>>();
+        let mut adjusted_weights = rescaled_weights(&open_assets, w_sum);
 
         let mut step = 0;
         while !open_assets.is_empty() {
+            // Safety net against a loop that keeps shaving ever smaller slices
+            // off the budget without converging
+            if step >= max_steps {
+                debug!(
+                    "[Step {step}] Reached the allocation step cap ({max_steps}). Closing {} open assets",
+                    open_assets.len()
+                );
+                for asset in &mut open_assets {
+                    asset.state = SolutionState::FullyAllocated;
+                }
+                break;
+            }
             debug!(
                 "[Step {step}] budget_left={budget_left} open_assets={open_assets:?} w_sum={w_sum} adjusted_weights={adjusted_weights:?}"
             );
@@ -305,10 +371,7 @@ impl Problem {
 
             // Update open_assets rescaled weights
             w_sum = open_assets.iter().map(|a| a.target_weight).sum();
-            adjusted_weights = open_assets
-                .iter()
-                .map(|a| (a.target_weight / w_sum).round_dp(PERCENTAGE_DECIMALS))
-                .collect::<Vec<Decimal>>();
+            adjusted_weights = rescaled_weights(&open_assets, w_sum);
 
             step += 1;
         }
@@ -319,7 +382,7 @@ impl Problem {
     }
 
     fn exhaust_budget_left(
-        assets: &mut HashMap<String, Asset>,
+        assets: &mut BTreeMap<AssetId, Asset>,
         budget_left: &mut Decimal,
         pfolio_amount: Decimal,
     ) {
@@ -372,10 +435,7 @@ impl Problem {
             .collect::<Vec<_>>();
 
         let w_sum: Decimal = candidates.iter().map(|a| a.target_weight).sum();
-        let adjusted_weights = candidates
-            .iter()
-            .map(|a| (a.target_weight / w_sum).round_dp(PERCENTAGE_DECIMALS))
-            .collect::<Vec<Decimal>>();
+        let adjusted_weights = rescaled_weights(&candidates, w_sum);
 
         debug!("[Exhaust/2] Before: budget_left={budget_left} candidates={candidates:?}");
         for (i, asset) in candidates.iter_mut().enumerate() {
@@ -421,12 +481,27 @@ impl Problem {
     }
 }
 
+/// Rescale the target weights of `assets` so they sum to one. Yields zeros when
+/// every target weight is zero, instead of dividing by zero.
+fn rescaled_weights(assets: &[&mut Asset], w_sum: Decimal) -> Vec<Decimal> {
+    assets
+        .iter()
+        .map(|a| {
+            if w_sum.is_zero() {
+                Decimal::ZERO
+            } else {
+                (a.target_weight / w_sum).round_dp(PERCENTAGE_DECIMALS)
+            }
+        })
+        .collect()
+}
+
 fn is_negligible(budget: &Decimal) -> bool {
     *budget < dec!(0.01)
 }
 
 fn refresh_open_assets<'a>(
-    assets: &'a mut HashMap<String, Asset>,
+    assets: &'a mut BTreeMap<AssetId, Asset>,
     budget_left: &Decimal,
 ) -> Vec<&'a mut Asset> {
     #[allow(clippy::manual_inspect)]
@@ -445,7 +520,7 @@ fn refresh_open_assets<'a>(
         .collect::<_>()
 }
 
-fn close_fully_allocated_assets(assets: &mut HashMap<String, Asset>) {
+fn close_fully_allocated_assets(assets: &mut BTreeMap<AssetId, Asset>) {
     for asset in assets.values_mut() {
         match asset.current_amount.cmp(&asset.target_amount) {
             Ordering::Equal | Ordering::Greater => asset.state = SolutionState::DoNotAllocate,
@@ -454,8 +529,16 @@ fn close_fully_allocated_assets(assets: &mut HashMap<String, Asset>) {
     }
 }
 
-fn sell_over_allocated_assets(solution: &mut Solution, pfolio_amount: Decimal) -> Decimal {
+/// Sell over-allocated assets down towards their target amount, applying the
+/// asset unit rule to the sold quantity. Returns the gross amount sold and the
+/// fees paid on the sales.
+fn sell_over_allocated_assets(
+    solution: &mut Solution,
+    pfolio_amount: Decimal,
+    general_fees: &TransactionFees,
+) -> (Decimal, Decimal) {
     let mut sold_amount = Decimal::ZERO;
+    let mut sell_fees = Decimal::ZERO;
     for asset in solution.assets.values_mut() {
         if asset.current_amount <= asset.target_amount {
             continue;
@@ -464,29 +547,52 @@ fn sell_over_allocated_assets(solution: &mut Solution, pfolio_amount: Decimal) -
         asset.state = SolutionState::DoNotAllocate;
 
         let overallocated = asset.current_amount - asset.target_amount;
-        let sell_shares = shares_to_allocate(asset, overallocated);
+        // Never sell more than what is held
+        let sell_shares = shares_to_allocate(asset, overallocated).min(asset.current_shares);
         if sell_shares.is_zero() {
             debug!(
                 "[Rebalance] Cannot sell over allocated asset: {asset:?} (overallocated={overallocated}, sell_shares={sell_shares})"
             );
-            continue; // If cannot sell a single share, do nothing -- Better slightly overbalanced
+            // If cannot sell a single unit, do nothing -- Better slightly overbalanced
+            asset.reasons.push(ReasonCode::SellUnitTooLarge);
+            continue;
         }
 
         let sell_amount = (sell_shares * asset.price).round_dp(AMOUNT_DECIMALS);
+        if sell_amount.is_zero() {
+            // Negligible excess: rounds to no amount, so there is nothing to sell
+            // (and no fee impact to compute)
+            debug!("[Rebalance] Negligible over allocation, not selling: {asset:?}");
+            continue;
+        }
+        let fee = asset.compute_fee(&sell_amount, general_fees);
+        let impact = (fee / sell_amount).round_dp(PERCENTAGE_DECIMALS);
+        // A sale that costs as much as it raises only loses money (and could
+        // leave the cash negative), whatever the maximum fee impact allows
+        if fee >= sell_amount || impact > asset.get_max_fee_impact(general_fees) {
+            debug!("[Rebalance] Sell fee impact too high: {asset:?} (fee={fee}, impact={impact})");
+            asset.reasons.push(ReasonCode::FeeImpactTooHigh);
+            continue;
+        }
 
         // Update solution values
         asset.amount -= sell_amount;
         asset.shares -= sell_shares;
         asset.weight = (asset.amount / pfolio_amount).round_dp(PERCENTAGE_DECIMALS);
+        asset.fee = fee;
         sold_amount += sell_amount;
+        sell_fees += fee;
     }
 
-    sold_amount.round_dp(AMOUNT_DECIMALS)
+    (
+        sold_amount.round_dp(AMOUNT_DECIMALS),
+        sell_fees.round_dp(AMOUNT_DECIMALS),
+    )
 }
 
 /// Get a view over under allocated assets i.e. assets with `current_weight`
 /// less than `target_weight`
-fn under_allocated_view(assets: &mut HashMap<String, Asset>) -> Vec<&mut Asset> {
+fn under_allocated_view(assets: &mut BTreeMap<AssetId, Asset>) -> Vec<&mut Asset> {
     assets
         .values_mut()
         .filter_map(|a| (a.state == SolutionState::Open).then_some(a))
@@ -530,6 +636,15 @@ fn check_fully_allocated_assets(
                 return true;
             }
 
+            // The remaining gap is smaller than the smallest share quantity of a
+            // fractional asset: nothing more can ever be allocated to it
+            if !asset.is_whole_shares
+                && shares_to_allocate(asset, asset.target_amount - asset.amount).is_zero()
+            {
+                asset.state = SolutionState::FullyAllocated;
+                return true;
+            }
+
             // Cannot allocate more -- Budget left higher than asset price
             if asset.is_whole_shares && asset.price > *budget_left {
                 asset.state = SolutionState::PriceTooHigh;
@@ -555,14 +670,16 @@ fn check_fully_allocated_assets(
 fn unblock_ties(open_assets: &mut Vec<&mut Asset>, fees: &TransactionFees) -> Decimal {
     let mut freed_budget = Decimal::ZERO;
     let mut not_enough_budget_idx = None;
-    let mut min_target_distance = Decimal::MAX;
+    let mut min_key: Option<(Decimal, &AssetId)> = None;
 
-    // Otherwise, just find the asset closest to target allocation to remove
+    // Otherwise, just find the asset closest to target allocation to remove.
+    // Ties are broken explicitly by (provider, symbol), so the outcome does not
+    // depend on the order of `open_assets`.
     for (i, asset) in open_assets.iter().enumerate() {
-        let target_distance = asset.target_amount - asset.amount;
-        if target_distance < min_target_distance {
+        let key = (asset.target_amount - asset.amount, &asset.id);
+        if min_key.is_none_or(|min| key < min) {
             // Cannot allocate more to this asset -- not enough budget
-            min_target_distance = target_distance;
+            min_key = Some(key);
             not_enough_budget_idx = Some(i);
         }
     }
@@ -622,17 +739,23 @@ mod tests {
 
     use super::*;
 
+    fn id(symbol: &str) -> AssetId {
+        AssetId {
+            provider: "test".into(),
+            symbol: symbol.into(),
+        }
+    }
+
     #[test_log::test]
     fn it_solves_60_40_portfolio_buy_only() {
         // Given
         let (problem, assets) = build_60_40_portfolio_no_allocation(true, false);
-        let [vwce, aggh] = <[String; 2]>::try_from(assets).ok().unwrap();
+        let [vwce, aggh] = <[AssetId; 2]>::try_from(assets).ok().unwrap();
 
         // When
         let solution = problem.solve();
 
         // Expect
-        assert!(solution.is_solved);
         {
             let sol = &solution.assets[&vwce];
             assert_eq!(sol.shares, dec!(11));
@@ -652,13 +775,12 @@ mod tests {
     fn it_solves_60_40_portfolio_buy_and_sell() {
         // Given
         let (problem, assets) = build_60_40_portfolio_no_allocation(false, false);
-        let [vwce, aggh] = <[String; 2]>::try_from(assets).ok().unwrap();
+        let [vwce, aggh] = <[AssetId; 2]>::try_from(assets).ok().unwrap();
 
         // When
         let solution = problem.solve();
 
         // Expect
-        assert!(solution.is_solved);
         {
             let sol = &solution.assets[&vwce];
             assert_eq!(sol.shares, dec!(11));
@@ -678,13 +800,12 @@ mod tests {
     fn it_solves_60_40_unbalanced_portfolio_buy_only() {
         // Given
         let (problem, assets) = build_60_40_portfolio_unbalanced(true, false, false);
-        let [vwce, aggh] = <[String; 2]>::try_from(assets).ok().unwrap();
+        let [vwce, aggh] = <[AssetId; 2]>::try_from(assets).ok().unwrap();
 
         // When
         let solution = problem.solve();
 
         // Expect
-        assert!(solution.is_solved);
         {
             let sol = &solution.assets[&vwce];
             assert_eq!(sol.shares, dec!(6));
@@ -704,13 +825,12 @@ mod tests {
     fn it_solves_60_40_unbalanced_portfolio_buy_and_sell_price_too_high_to_sell() {
         // Given
         let (problem, assets) = build_60_40_portfolio_unbalanced(false, false, false);
-        let [vwce, aggh] = <[String; 2]>::try_from(assets).ok().unwrap();
+        let [vwce, aggh] = <[AssetId; 2]>::try_from(assets).ok().unwrap();
 
         // When
         let solution = problem.solve();
 
         // Expect
-        assert!(solution.is_solved);
         {
             let sol = &solution.assets[&vwce];
             assert_eq!(sol.shares, dec!(6));
@@ -730,13 +850,12 @@ mod tests {
     fn it_solves_60_40_unbalanced_portfolio_buy_and_sell() {
         // Given
         let (problem, assets) = build_60_40_portfolio_unbalanced(false, true, false);
-        let [vwce, aggh] = <[String; 2]>::try_from(assets).ok().unwrap();
+        let [vwce, aggh] = <[AssetId; 2]>::try_from(assets).ok().unwrap();
 
         // When
         let solution = problem.solve();
 
         // Expect
-        assert!(solution.is_solved);
         {
             let sol = &solution.assets[&vwce];
             assert_eq!(sol.shares, dec!(57));
@@ -755,15 +874,15 @@ mod tests {
     fn build_60_40_portfolio_no_allocation(
         is_buy_only: bool,
         use_all_budget: bool,
-    ) -> (Problem, Vec<String>) {
+    ) -> (Problem, Vec<AssetId>) {
         let budget = dec!(100.);
-        let vwce = "VWCE".to_string();
-        let aggh = "AGGH".to_string();
-        let assets = HashMap::from([
+        let vwce = id("VWCE");
+        let aggh = id("AGGH");
+        let assets = BTreeMap::from([
             (
                 vwce.clone(),
                 ProblemAsset {
-                    symbol: vwce.clone(),
+                    id: vwce.clone(),
                     shares: dec!(0.),
                     price: dec!(5.3),
                     target_weight: dec!(0.6),
@@ -774,7 +893,7 @@ mod tests {
             (
                 aggh.clone(),
                 ProblemAsset {
-                    symbol: aggh.clone(),
+                    id: aggh.clone(),
                     shares: dec!(0.),
                     price: dec!(1.3),
                     target_weight: dec!(0.4),
@@ -806,10 +925,10 @@ mod tests {
         is_buy_only: bool,
         is_low_price: bool,
         use_all_budget: bool,
-    ) -> (Problem, Vec<String>) {
+    ) -> (Problem, Vec<AssetId>) {
         let budget = dec!(10.4);
-        let vwce = "VWCE".to_string();
-        let aggh = "AGGH".to_string();
+        let vwce = id("VWCE");
+        let aggh = id("AGGH");
 
         let (vwce_shares, vwce_price) = if is_low_price {
             (dec!(60), dec!(1.06))
@@ -817,11 +936,11 @@ mod tests {
             (dec!(6), dec!(10.6))
         };
 
-        let assets = HashMap::from([
+        let assets = BTreeMap::from([
             (
                 vwce.clone(),
                 ProblemAsset {
-                    symbol: vwce.clone(),
+                    id: vwce.clone(),
                     shares: vwce_shares,
                     price: vwce_price,
                     target_weight: dec!(0.6),
@@ -832,7 +951,7 @@ mod tests {
             (
                 aggh.clone(),
                 ProblemAsset {
-                    symbol: aggh.clone(),
+                    id: aggh.clone(),
                     shares: dec!(20),
                     price: dec!(1.3),
                     target_weight: dec!(0.4),
@@ -858,5 +977,113 @@ mod tests {
         };
 
         (Problem::new(options), vec![vwce, aggh])
+    }
+
+    /// Build an open, empty asset with the given price and target amount.
+    fn open_asset(symbol: &str, price: Decimal, whole: bool, target_weight: Decimal) -> Asset {
+        Asset::new(
+            ProblemAsset {
+                id: id(symbol),
+                shares: Decimal::ZERO,
+                price,
+                target_weight,
+                is_whole_shares: whole,
+                fees: None,
+            },
+            Decimal::ZERO,
+            dec!(100),
+        )
+    }
+
+    /// GIVEN two open assets and a cap of zero allocation steps
+    /// WHEN the budget is allocated
+    /// THEN the loop stops at once, nothing is allocated and every open asset
+    /// is closed as fully allocated instead of staying open.
+    #[test_log::test]
+    fn it_closes_open_assets_at_the_step_cap() {
+        let mut assets = BTreeMap::from([
+            (id("A"), open_asset("A", dec!(1), false, dec!(0.5))),
+            (id("B"), open_asset("B", dec!(1), false, dec!(0.5))),
+        ]);
+        let mut budget_left = dec!(100);
+
+        Problem::allocate_budget_capped(
+            &mut assets,
+            &mut budget_left,
+            dec!(100),
+            &TransactionFees::default(),
+            0,
+        );
+
+        assert_eq!(budget_left, dec!(100));
+        for asset in assets.values() {
+            assert_eq!(asset.state, SolutionState::FullyAllocated);
+            assert_eq!(asset.shares, Decimal::ZERO);
+        }
+    }
+
+    /// GIVEN a fractional asset whose remaining gap (0.0001) buys less than one
+    /// 8-decimal share at its price (50000), and a whole-unit asset in the same
+    /// situation
+    /// WHEN fully allocated assets are checked
+    /// THEN the fractional asset is closed as fully allocated while the
+    /// whole-unit asset stays open for the tie-breaker.
+    #[test_log::test]
+    fn it_closes_fractional_asset_with_gap_below_one_share() {
+        let mut fractional = open_asset("F", dec!(50000), false, dec!(0.5));
+        fractional.target_amount = dec!(0.0001);
+        let mut whole = open_asset("W", dec!(0.00001), true, dec!(0.5));
+        whole.target_amount = dec!(0.0001);
+        let mut open = vec![&mut fractional, &mut whole];
+
+        let freed =
+            check_fully_allocated_assets(&mut open, &dec!(100), &TransactionFees::default());
+
+        assert_eq!(freed, Decimal::ZERO);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, id("W"));
+        assert_eq!(fractional.state, SolutionState::FullyAllocated);
+        assert_eq!(whole.state, SolutionState::Open);
+    }
+
+    /// GIVEN the 3-asset portfolio that used to loop for tens of thousands of
+    /// steps (whole-unit TINY sold, fractional OTHER and BIG bought)
+    /// WHEN it is solved
+    /// THEN it terminates with the exact allocation and 0.0002 of cash left.
+    #[test_log::test]
+    fn it_terminates_when_a_fractional_gap_is_below_one_share() {
+        let asset = |symbol: &str, shares, price, weight, whole| {
+            (
+                id(symbol),
+                ProblemAsset {
+                    id: id(symbol),
+                    shares,
+                    price,
+                    target_weight: weight,
+                    is_whole_shares: whole,
+                    fees: None,
+                },
+            )
+        };
+        let problem = Problem::new(ProblemOptions {
+            pfolio_ccy: "eur".into(),
+            current_pfolio_amount: dec!(1048213.77),
+            assets: BTreeMap::from([
+                asset("TINY", dec!(1), dec!(48213.77), dec!(0), true),
+                asset("OTHER", dec!(0), dec!(10), dec!(0.000163), false),
+                asset("BIG", dec!(20), dec!(50000), dec!(0.999837), false),
+            ]),
+            budget: Decimal::ZERO,
+            fees: TransactionFees::default(),
+            is_buy_only: false,
+            use_all_budget: false,
+        });
+
+        let solution = problem.solve();
+
+        assert_eq!(solution.assets[&id("TINY")].shares, Decimal::ZERO);
+        assert_eq!(solution.assets[&id("OTHER")].shares, dec!(17.08588445));
+        assert_eq!(solution.assets[&id("BIG")].shares, dec!(20.96085822));
+        assert_eq!(solution.budget_left, dec!(0.0002));
     }
 }

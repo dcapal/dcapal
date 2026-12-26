@@ -1,0 +1,30 @@
+{
+  "description": "GIVEN an otherwise valid input declaring contract version 2. WHEN the optimizer is asked to allocate. THEN it refuses with unsupportedVersion.",
+  "input": {
+    "version": 2,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "unsupportedVersion"
+    ]
+  }
+}

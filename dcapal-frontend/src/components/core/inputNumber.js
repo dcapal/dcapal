@@ -1,6 +1,7 @@
 import classNames from "classnames";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { roundDecimals } from "@utils/precision";
 
 export const InputNumberType = Object.freeze({
   INTEGRAL: 0,
@@ -22,18 +23,26 @@ export const InputNumber = ({
   step,
   textSize,
   leadingNone,
+  maxDecimals,
 }) => {
   const [state, setState] = useState(value || value === 0 ? value : "");
+  // Whether the text was edited since the last blur: focusing and leaving a
+  // field must not rewrite (and sync) the stored value
+  const isEdited = useRef(false);
 
   useEffect(() => {
     setState(value || value === 0 ? value : "");
   }, [value]);
 
   const handleChange = (e) => {
+    isEdited.current = true;
     setState(e.target.value);
   };
 
   const handleOnBlur = (e) => {
+    if (!isEdited.current) return;
+    isEdited.current = false;
+
     let newValue = e.target.value;
     if (type === InputNumberType.INTEGRAL && newValue.startsWith("0")) {
       newValue = newValue.substr(1);
@@ -49,6 +58,13 @@ export const InputNumber = ({
 
     if (newValue === NaN || newValue < min || newValue > max) {
       newValue = null;
+    }
+
+    // Round to the field's precision, and show the rounded value even when it
+    // equals the stored one and so would not trigger the effect above.
+    if (maxDecimals != null && newValue != null) {
+      newValue = roundDecimals(newValue, maxDecimals);
+      setState(newValue);
     }
 
     onChange(newValue);

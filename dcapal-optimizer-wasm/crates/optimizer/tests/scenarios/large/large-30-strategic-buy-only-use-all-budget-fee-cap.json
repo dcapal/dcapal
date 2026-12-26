@@ -1,0 +1,519 @@
+{
+  "description": "GIVEN 30 assets in 4 Asset Classes with irregular prices, holdings and relative weights, a 25319.07 EUR budget, buy-only, use-all-budget on, a 1.95 EUR fixed portfolio fee capped at 0.83% fee impact, one free asset and one with its own 0.27% variable fee capped at 1.91%. WHEN the budget is allocated and the leftover is pushed into the assets. THEN assets above their target are never sold and are flagged aboveTarget, whole-unit assets trade whole units, every traded row respects its fee cap (including the buys made only to use up the leftover cash), and cash is conserved.",
+  "input": {
+    "version": 1,
+    "budget": 25319.07,
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": true,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 33.17
+        },
+        {
+          "assetClass": "bond",
+          "targetWeight": 31.64
+        },
+        {
+          "assetClass": "commodity",
+          "targetWeight": 20.88
+        },
+        {
+          "assetClass": "crypto",
+          "targetWeight": 14.31
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VWCE"
+        },
+        "quantity": 146.0017,
+        "price": 106.132,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "relativeTarget": 17.4603
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IWDA"
+        },
+        "quantity": 73,
+        "price": 385.6734,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 8.9677
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EIMI"
+        },
+        "quantity": 17,
+        "price": 189.4493,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 8.2304
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SPYL"
+        },
+        "quantity": 78.17086,
+        "price": 89.4527,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 16.367
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "XDWD"
+        },
+        "quantity": 25.14386,
+        "price": 319.1261,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "relativeTarget": 9.0394
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "MEUD"
+        },
+        "quantity": 51,
+        "price": 158.2728,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 10.5225
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "CSPX"
+        },
+        "quantity": 65,
+        "price": 165.1593,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 18.0251
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IUSN"
+        },
+        "quantity": 158.7325,
+        "price": 70.4439,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "relativeTarget": 11.3876
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "AGGH"
+        },
+        "quantity": 252,
+        "price": 30.9415,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 13.2033
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IEAC"
+        },
+        "quantity": 400.770192,
+        "price": 78.9394,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "relativeTarget": 14.9685
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SEGA"
+        },
+        "quantity": 157.753231,
+        "price": 44.0548,
+        "unit": "forceFractional",
+        "assetClass": "bond",
+        "relativeTarget": 7.3631
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VAGE"
+        },
+        "quantity": 60,
+        "price": 63.7625,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 11.9264
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "LQDE"
+        },
+        "quantity": 1101.9355,
+        "price": 8.1635,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 9.733
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IBGM"
+        },
+        "quantity": 12.4984076,
+        "price": 119.0681,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "relativeTarget": 5.4284
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EUN5"
+        },
+        "quantity": 212.08418272,
+        "price": 19.8545,
+        "unit": "forceFractional",
+        "assetClass": "bond",
+        "relativeTarget": 19.6411
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "XGLE"
+        },
+        "quantity": 0,
+        "price": 8.4889,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 17.7362
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SGLD"
+        },
+        "quantity": 53.63718189,
+        "price": 47.6834,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "relativeTarget": 18.128
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "PHAU"
+        },
+        "quantity": 315.593,
+        "price": 21.4827,
+        "unit": "forceFractional",
+        "assetClass": "commodity",
+        "relativeTarget": 18.7172
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IGLN"
+        },
+        "quantity": 4,
+        "price": 150.3829,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 6.0368
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "OD7F"
+        },
+        "quantity": 6,
+        "price": 1935.4894,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 10.6559
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SLVR"
+        },
+        "quantity": 138.39638549,
+        "price": 44.9411,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "relativeTarget": 16.2101
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "CMOD"
+        },
+        "quantity": 3.99131,
+        "price": 1233.0428,
+        "unit": "forceFractional",
+        "assetClass": "commodity",
+        "relativeTarget": 12.6832
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "BCOM"
+        },
+        "quantity": 9.3926,
+        "price": 789.7054,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 17.5688
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "BTC"
+        },
+        "quantity": 0.09024,
+        "price": 26085.1899,
+        "unit": "forceFractional",
+        "assetClass": "crypto",
+        "relativeTarget": 20.3196
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ETH"
+        },
+        "quantity": 9772,
+        "price": 0.7612,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 6.978
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "SOL"
+        },
+        "quantity": 0,
+        "price": 9732.4358,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 12.9035
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ADA"
+        },
+        "quantity": 49.319953,
+        "price": 125.5173,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "relativeTarget": 15.1194
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "DOT"
+        },
+        "quantity": 0.97684471,
+        "price": 2094.4895,
+        "unit": "forceFractional",
+        "assetClass": "crypto",
+        "relativeTarget": 15.443
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "LINK"
+        },
+        "quantity": 12,
+        "price": 124.2737,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 9.5389
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "AVAX"
+        },
+        "quantity": 2946,
+        "price": 1.8775,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 19.6976
+      }
+    ],
+    "fees": {
+      "maxFeeImpact": 0.0083,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 1.95
+      }
+    }
+  },
+  "expect": {
+    "errors": [],
+    "totals": {
+      "projectedValue": 247260.6312,
+      "saleProceeds": 0
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ADA"
+        },
+        "targetWeight": 2.163586,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 49.319953,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ETH"
+        },
+        "targetWeight": 0.998552,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 9772,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IEAC"
+        },
+        "targetWeight": 4.736033,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 400.770192,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IUSN"
+        },
+        "targetWeight": 3.777267,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 158.7325,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IWDA"
+        },
+        "targetWeight": 2.974586,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 73,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "LQDE"
+        },
+        "targetWeight": 3.079521,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 1101.9355,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "OD7F"
+        },
+        "targetWeight": 2.224952,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 6,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SEGA"
+        },
+        "targetWeight": 2.329685,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 157.753231,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VWCE"
+        },
+        "targetWeight": 5.791582,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 146.0017,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "XDWD"
+        },
+        "targetWeight": 2.998369,
+        "action": "hold",
+        "tradeQuantity": 0,
+        "tradeValue": 0,
+        "proposedQuantity": 25.14386,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      }
+    ]
+  }
+}

@@ -4,6 +4,7 @@ import {
   makeAsset,
   makePortfolio,
   seedPersistedState,
+  seedStoredPortfolioStore,
 } from "../support/state";
 
 const editablePortfolio = makePortfolio({
@@ -223,4 +224,85 @@ test("an investor can remove the last asset and return to portfolios", async ({
   await expect(page.getByTestId("asset-card")).toHaveCount(0);
   await page.getByText("Go back", { exact: true }).click();
   await expect(page.getByTestId("portfolio-card")).toHaveCount(1);
+});
+
+test("an investor confirms weights rounded to 4 decimals that sum to 99.9999", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio of three assets each targeting 33.3333%
+   * WHEN the investor opens the portfolio editor
+   * THEN "Confirm weights" is enabled, since the optimizer accepts totals within 0.005 of 100
+   */
+  const asset = (idx: number, symbol: string) =>
+    makeAsset({
+      idx,
+      symbol,
+      name: `${symbol} coin`,
+      aclass: 20,
+      targetWeight: 33.3333,
+    });
+  const portfolio = makePortfolio({
+    id: "thirds",
+    name: "Thirds",
+    assets: {
+      AAA: asset(0, "AAA"),
+      BBB: asset(1, "BBB"),
+      CCC: asset(2, "CCC"),
+    },
+  });
+  await seedPersistedState(page, {
+    portfolios: { [portfolio.id]: portfolio },
+    selected: portfolio.id,
+    step: 30,
+    preferredCurrency: "usd",
+  });
+  await page.goto("/allocate");
+
+  await expect(
+    page.getByRole("button", { name: "Confirm weights" })
+  ).toBeEnabled();
+});
+
+test("focusing and leaving a weight field without typing does not rewrite it", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a saved portfolio whose AAA target is 50.00001, finer than the 4 decimals a typed weight keeps
+   * WHEN the investor focuses AAA's weight field and leaves it without typing
+   * THEN the stored target is still 50.00001
+   */
+  const portfolio = makePortfolio({
+    id: "untouched-weight",
+    name: "Untouched weight",
+    assets: {
+      AAA: makeAsset({ idx: 0, symbol: "AAA", targetWeight: 50.00001 }),
+      BBB: makeAsset({ idx: 1, symbol: "BBB", targetWeight: 49.99999 }),
+    },
+  });
+  await seedPersistedState(page, {
+    portfolios: { [portfolio.id]: portfolio },
+    selected: portfolio.id,
+    step: 30,
+    preferredCurrency: "usd",
+  });
+  await seedStoredPortfolioStore(page, portfolio, 7);
+  await page.goto("/allocate");
+
+  const weight = page
+    .locator('[data-testid="asset-card"][data-symbol="AAA"]')
+    .getByRole("spinbutton")
+    .nth(2);
+  await weight.focus();
+  await weight.blur();
+
+  const stored = await page.evaluate(() => {
+    const raw = JSON.parse(
+      window.localStorage.getItem("zustand:portfolioStore") || "{}"
+    );
+    return Object.values<{ assets: Record<string, { targetWeight: number }> }>(
+      raw.state.pfolios
+    )[0].assets.AAA.targetWeight;
+  });
+  expect(stored).toBe(50.00001);
 });

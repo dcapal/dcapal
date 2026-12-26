@@ -1,26 +1,20 @@
 import { spawn, Thread, Worker } from "threads";
 import {
+  type AdvancedInput,
+  type AdvancedResult,
   type AnalyzeRequest,
-  type ComputeSolution,
-  type SolveAssets,
-  type TransactionFeesInput,
+  type AnalyzeSolution,
+  isAdvancedInput,
+  isAdvancedResult,
   isAnalyzeRequest,
-  isSolveRequest,
 } from "./types";
 
 interface AnalyzerWorkerRpc {
-  analyzeAndSolve(assets: AnalyzeRequest): Promise<ComputeSolution>;
+  analyzeAndSolve(assets: AnalyzeRequest): Promise<AnalyzeSolution>;
 }
 
 interface SolverWorkerRpc {
-  makeAndSolve(
-    budget: number,
-    assets: SolveAssets,
-    pfolioCcy: string,
-    fees: TransactionFeesInput | null | undefined,
-    isBuyOnly: boolean,
-    useAllBudget: boolean
-  ): Promise<ComputeSolution>;
+  makeAndSolve(input: AdvancedInput): Promise<unknown>;
 }
 
 type WorkerRpc = AnalyzerWorkerRpc | SolverWorkerRpc;
@@ -119,7 +113,7 @@ const runWithWorker = async <TWorker extends WorkerRpc, TResult>(
 
 export const analyze = async (
   assets: AnalyzeRequest
-): Promise<ComputeSolution> => {
+): Promise<AnalyzeSolution> => {
   if (!isAnalyzeRequest(assets)) return null;
 
   try {
@@ -137,39 +131,27 @@ export const analyze = async (
   }
 };
 
+/**
+ * Runs the advanced allocation optimizer. Resolves to the typed result (whose
+ * `status` may be `invalidInput` for domain errors), or null when the request
+ * is malformed, the worker fails, or the worker returns an unexpected shape.
+ */
 export const solve = async (
-  budget: number,
-  assets: SolveAssets,
-  pfolioCcy: string,
-  fees: TransactionFeesInput | null | undefined,
-  isBuyOnly: boolean,
-  useAllBudget: boolean
-): Promise<ComputeSolution> => {
-  const request = {
-    budget,
-    assets,
-    pfolioCcy,
-    fees,
-    isBuyOnly,
-    useAllBudget,
-  };
-
-  if (!isSolveRequest(request)) return null;
+  input: AdvancedInput
+): Promise<AdvancedResult | null> => {
+  if (!isAdvancedInput(input)) return null;
 
   try {
-    return await runWithWorker(
+    const result = await runWithWorker(
       solverState,
       createSolverWorker,
-      async (worker) =>
-        worker.makeAndSolve(
-          budget,
-          assets,
-          pfolioCcy,
-          fees,
-          isBuyOnly,
-          useAllBudget
-        )
+      async (worker) => worker.makeAndSolve(input)
     );
+    if (!isAdvancedResult(result)) {
+      console.error("Unexpected result shape from dcapal-optimizer:", result);
+      return null;
+    }
+    return result;
   } catch (error) {
     console.error(
       "Unexpected exception in dcapal-optimizer solver worker:",

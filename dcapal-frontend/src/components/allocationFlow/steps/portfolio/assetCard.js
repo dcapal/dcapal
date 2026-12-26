@@ -3,6 +3,7 @@ import { useMediaQuery } from "@react-hook/media-query";
 import { useCurrentPortfolio, usePortfolioStore } from "@/state/portfolioStore";
 
 import { InputNumber, InputNumberType } from "@components/core/inputNumber";
+import { WEIGHT_DECIMALS, formatPrice } from "@utils/precision";
 import { MEDIA_SMALL } from "@app/config";
 import { useCollapse } from "react-collapsed";
 import classNames from "classnames";
@@ -121,7 +122,7 @@ export const AssetCard = ({
             </div>
             <div className="uppercase text-sm">{quoteCcy}</div>
             <div className="ml-1 text-sm">
-              {price.toLocaleString(i18n.language, priceFmt)}
+              {formatPrice(price, i18n.language)}
             </div>
           </div>
           <div className="flex items-center h-12">
@@ -171,6 +172,7 @@ export const AssetCard = ({
                 type={InputNumberType.DECIMAL}
                 value={targetWeight}
                 onChange={props.setTargetWeight}
+                maxDecimals={WEIGHT_DECIMALS}
                 isValid={isValidTargetWeight}
                 min={0}
                 max={100}
@@ -217,7 +219,7 @@ export const AssetCard = ({
               </div>
               <div className="uppercase text-sm">{quoteCcy}</div>
               <div className="ml-1 text-sm">
-                {price.toLocaleString(i18n.language, priceFmt)}
+                {formatPrice(price, i18n.language)}
               </div>
             </div>
             {hasQty && (
@@ -253,6 +255,7 @@ export const AssetCard = ({
                 type={InputNumberType.DECIMAL}
                 value={targetWeight}
                 onChange={props.setTargetWeight}
+                maxDecimals={WEIGHT_DECIMALS}
                 isValid={isValidTargetWeight}
                 min={0}
                 max={100}

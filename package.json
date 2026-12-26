@@ -11,6 +11,10 @@
       "minimatch@>=11.0.6 <=11.0.9": "^11.0.10",
       "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1",
       "flat-cache@3": "^5.0.0",
+      "css-what@<8.1.0": "^8.1.0",
+      "domutils@<4.1.0": "^4.1.0",
+      "renderkid>css-select": "^7.0.0",
+      "renderkid>htmlparser2": "^12.0.0",
       "webpack-dev-middleware@<7.4.6": "^7.4.6"
     }
   },

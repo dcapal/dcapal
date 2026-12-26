@@ -1,0 +1,255 @@
+{
+  "description": "GIVEN 15 assets in 4 Asset Classes (37.43/28.91/21.07/12.59) where the three equity assets and the three bond assets are each weighted 33.3333 inside their class, so each class sums to 99.9999 (inside the 0.005 percentage point tolerance), a 9431.07 EUR budget and buy-and-sell. WHEN the portfolio is rebalanced. THEN the input is accepted, the weights are normalised so the echoed target weights sum to 100, the three equal assets of a class get identical target weights, and the cash books balance.",
+  "input": {
+    "version": 1,
+    "budget": 9431.07,
+    "currency": "eur",
+    "buyOnly": false,
+    "useAllBudget": false,
+    "targets": {
+      "type": "strategic",
+      "classTargets": [
+        {
+          "assetClass": "equity",
+          "targetWeight": 37.43
+        },
+        {
+          "assetClass": "bond",
+          "targetWeight": 28.91
+        },
+        {
+          "assetClass": "commodity",
+          "targetWeight": 21.07
+        },
+        {
+          "assetClass": "crypto",
+          "targetWeight": 12.59
+        }
+      ]
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "VWCE"
+        },
+        "quantity": 22.07145799,
+        "price": 248.3642,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "relativeTarget": 33.3333
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IWDA"
+        },
+        "quantity": 14,
+        "price": 303.6987,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 33.3333
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EIMI"
+        },
+        "quantity": 341,
+        "price": 82.0898,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "relativeTarget": 33.3333
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "AGGH"
+        },
+        "quantity": 120.8161,
+        "price": 31.2077,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "relativeTarget": 33.3333
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IEAC"
+        },
+        "quantity": 556.03328626,
+        "price": 16.3481,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "relativeTarget": 33.3333
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SEGA"
+        },
+        "quantity": 109.569182,
+        "price": 85.4027,
+        "unit": "forceFractional",
+        "assetClass": "bond",
+        "relativeTarget": 33.3333
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SGLD"
+        },
+        "quantity": 4.81077,
+        "price": 608.7475,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "relativeTarget": 28.4727
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "PHAU"
+        },
+        "quantity": 7.46641327,
+        "price": 430.137,
+        "unit": "forceFractional",
+        "assetClass": "commodity",
+        "relativeTarget": 33.58
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IGLN"
+        },
+        "quantity": 12.6928,
+        "price": 170.6748,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "relativeTarget": 37.9473
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "BTC"
+        },
+        "quantity": 0.657404,
+        "price": 2852.8564,
+        "unit": "forceFractional",
+        "assetClass": "crypto",
+        "relativeTarget": 21.4066,
+        "fees": {
+          "mode": "zero"
+        }
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ETH"
+        },
+        "quantity": 0,
+        "price": 6974.6642,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 5.1904
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "SOL"
+        },
+        "quantity": 2698,
+        "price": 0.7161,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 30.0932
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "ADA"
+        },
+        "quantity": 0.02416,
+        "price": 31910.001,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "relativeTarget": 7.9113
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "DOT"
+        },
+        "quantity": 18997.41157957,
+        "price": 0.1271,
+        "unit": "forceFractional",
+        "assetClass": "crypto",
+        "relativeTarget": 26.3988
+      },
+      {
+        "id": {
+          "provider": "binance",
+          "symbol": "LINK"
+        },
+        "quantity": 0,
+        "price": 5088.8413,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "relativeTarget": 8.9997
+      }
+    ]
+  },
+  "expect": {
+    "errors": [],
+    "totals": {
+      "projectedValue": 84674.7175,
+      "saleProceeds": 19530.9324
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "EIMI"
+        },
+        "targetWeight": 12.476662,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -212,
+        "tradeValue": -17403.0376,
+        "proposedQuantity": 129,
+        "proposedValue": 10589.5842,
+        "fee": 0,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "IEAC"
+        },
+        "targetWeight": 9.636663,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -56.90198249,
+        "tradeValue": -930.2393,
+        "proposedQuantity": 499.13130377,
+        "proposedValue": 8159.8485,
+        "fee": 0,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "yahoo",
+          "symbol": "SEGA"
+        },
+        "targetWeight": 9.636663,
+        "action": "sell",
+        "status": "ok",
+        "tradeQuantity": -14.02362572,
+        "tradeValue": -1197.6555,
+        "proposedQuantity": 95.54555628,
+        "proposedValue": 8159.8485,
+        "fee": 0,
+        "reasonCodes": []
+      }
+    ]
+  }
+}

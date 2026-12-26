@@ -1,0 +1,40 @@
+{
+  "description": "GIVEN a valid 2-asset buy-only portfolio where one asset is priced 0.00000000004 (4e-11), below the smallest supported price of 1e-10 (prices keep 10 decimals). WHEN the optimizer is asked to allocate. THEN it refuses the input with a single invalidPrice error instead of rounding the price to zero and panicking on a division by zero.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "DUST"
+        },
+        "quantity": 1000,
+        "price": 4e-11,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OK"
+        },
+        "quantity": 1,
+        "price": 10,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "invalidPrice"
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "description": "GIVEN four identical whole-unit assets (10 EUR each, 25% target, none held) and a 20 EUR budget that is not forced to be used. WHEN the budget is allocated. THEN no single unit fits under any asset's 5 EUR target, so nothing is bought, nothing is blocked and the status is noOp with all the cash unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 20,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "C"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "D"
+        },
+        "quantity": 0,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 25
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "errors": [],
+    "totals": {
+      "allocatedBudget": 0,
+      "unallocatedCash": 20
+    }
+  }
+}

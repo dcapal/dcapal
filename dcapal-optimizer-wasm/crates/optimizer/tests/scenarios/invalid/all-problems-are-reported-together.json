@@ -1,0 +1,65 @@
+{
+  "description": "GIVEN an input with a negative budget, an empty currency, a duplicated asset, a zero price, a negative quantity, an inverted min/max fee and a reserved drift band. WHEN the optimizer is asked to allocate. THEN every problem is reported in the same invalidInput result, not only the first.",
+  "input": {
+    "version": 1,
+    "budget": -5,
+    "currency": "",
+    "buyOnly": true,
+    "driftBand": 2.5,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 25
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": -1,
+        "price": 0,
+        "unit": "fractional",
+        "targetWeight": 25,
+        "fees": {
+          "mode": "explicit",
+          "feeStructure": {
+            "type": "variable",
+            "minFee": 5,
+            "maxFee": 1
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "invalidBudget",
+      "invalidCurrency",
+      "duplicateAsset",
+      "invalidPrice",
+      "invalidQuantity",
+      "invalidFee",
+      "driftBandUnsupported"
+    ]
+  }
+}

@@ -1,73 +1,87 @@
 {
-    "algorithm": "advanced",
+  "description": "GIVEN a 3-asset portfolio and a 250 EUR budget with useAllBudget on, where whole-unit prices make exact target weights unreachable. WHEN the budget is allocated. THEN leftover cash is pushed into assets beyond their targets so only 9.33 EUR stay unallocated. Migrated legacy scenario.",
+  "input": {
+    "version": 1,
     "budget": 250.0,
-    "isBuyOnly": true,
+    "currency": "eur",
+    "buyOnly": true,
     "useAllBudget": true,
-    "portfolio": {
-        "name": "Low budget",
-        "quoteCcy": "eur",
-        "fees": {
-            "feeStructure": {
-                "type": "zeroFee"
-            }
-        },
-        "assets": [
-            {
-                "symbol": "SWDA.MI",
-                "name": "iShares Core MSCI World UCITS ETF",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 78.5,
-                "qty": 10,
-                "amount": 785,
-                "weight": 65.46740390469282,
-                "targetWeight": 70
-            },
-            {
-                "symbol": "IMEA.SW",
-                "name": "iShares Core MSCI Europe UCITS ETF EUR (Acc)",
-                "aclass": "EQUITY",
-                "baseCcy": "chf",
-                "provider": "YF",
-                "price": 68.6559,
-                "qty": 4,
-                "amount": 274.62,
-                "weight": 22.903049863644327,
-                "targetWeight": 15
-            },
-            {
-                "symbol": "EIMI.MI",
-                "name": "iShares Core MSCI EM IMI UCITS ETF",
-                "aclass": "EQUITY",
-                "baseCcy": "eur",
-                "provider": "YF",
-                "price": 27.89,
-                "qty": 5,
-                "amount": 139.45,
-                "weight": 11.6298464643432,
-                "targetWeight": 15
-            }
-        ]
+    "fees": {
+      "feeStructure": {
+        "type": "zeroFee"
+      }
     },
-    "expect": {
-        "result": "solved",
-        "solution": {
-            "SWDA.MI": {
-                "shares": 12,
-                "amount": 942.0,
-                "weight": 0.650071
-            },
-            "IMEA.SW": {
-                "shares": 4,
-                "amount": 274.6236,
-                "weight": 0.189517
-            },
-            "EIMI.MI": {
-                "shares": 8,
-                "amount": 223.12,
-                "weight": 0.153974
-            }
-        }
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "SWDA.MI"
+        },
+        "quantity": 10,
+        "price": 78.5,
+        "unit": "wholeOnly",
+        "targetWeight": 70
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "IMEA.SW"
+        },
+        "quantity": 4,
+        "price": 68.6559,
+        "unit": "wholeOnly",
+        "targetWeight": 15
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "EIMI.MI"
+        },
+        "quantity": 5,
+        "price": 27.89,
+        "unit": "wholeOnly",
+        "targetWeight": 15
+      }
+    ]
+  },
+  "expect": {
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "SWDA.MI"
+        },
+        "proposedQuantity": 12,
+        "proposedValue": 942.0,
+        "proposedWeight": 65.0071
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "IMEA.SW"
+        },
+        "proposedQuantity": 4,
+        "proposedValue": 274.6236,
+        "proposedWeight": 18.9517
+      },
+      {
+        "id": {
+          "provider": "YF",
+          "symbol": "EIMI.MI"
+        },
+        "proposedQuantity": 8,
+        "proposedValue": 223.12,
+        "proposedWeight": 15.3974
+      }
+    ],
+    "status": "solved",
+    "totals": {
+      "allocatedBudget": 240.67,
+      "unallocatedCash": 9.33
     }
+  }
 }

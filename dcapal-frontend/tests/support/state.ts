@@ -187,3 +187,31 @@ export const createPortfolioFixtures = (): Record<
     },
   }),
 });
+
+/**
+ * Seeds the portfolio store as already saved by the current app, under its own
+ * storage key and at `version`, so loading it goes through the same path as a
+ * returning investor's data rather than the legacy Redux-persist conversion.
+ */
+export const seedStoredPortfolioStore = async (
+  page: Page,
+  portfolio: PortfolioFixture,
+  version: number
+): Promise<void> => {
+  const payload = {
+    state: {
+      selected: portfolio.id,
+      pfolios: { [portfolio.id]: clone(portfolio) },
+      deletedPortfolios: [],
+    },
+    version,
+  };
+  await page.addInitScript((value) => {
+    if (!window.localStorage.getItem("zustand:portfolioStore")) {
+      window.localStorage.setItem(
+        "zustand:portfolioStore",
+        JSON.stringify(value)
+      );
+    }
+  }, payload);
+};

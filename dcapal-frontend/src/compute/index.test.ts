@@ -18,6 +18,39 @@ vi.mock("threads", () => ({
 }));
 
 import { __resetComputeWorkersForTests, analyze, solve } from "./index";
+import type { AdvancedInput, AdvancedResult } from "./types";
+
+const input: AdvancedInput = {
+  version: 1,
+  budget: 1000,
+  currency: "EUR",
+  buyOnly: true,
+  targets: { type: "absolute" },
+  assets: [
+    {
+      id: { provider: "yahoo", symbol: "VWCE" },
+      quantity: 0,
+      price: 123,
+      unit: "wholeOnly",
+      targetWeight: 100,
+    },
+  ],
+};
+
+const result = (unallocatedCash: number): AdvancedResult => ({
+  version: 1,
+  status: "solved",
+  currency: "EUR",
+  errors: [],
+  assets: [],
+  totals: {
+    projectedValue: 1000,
+    allocatedBudget: 1000 - unallocatedCash,
+    unallocatedCash,
+    totalFees: 0,
+    saleProceeds: 0,
+  },
+});
 
 describe("compute boundary", () => {
   beforeEach(async () => {
@@ -61,6 +94,12 @@ describe("compute boundary", () => {
   });
 
   it("serializes solve calls on the same worker", async () => {
+    /*
+     * GIVEN a solver worker whose first call is still pending
+     * WHEN a second solve is requested
+     * THEN it waits for the first one on the same worker and both resolve
+     * with their own typed result
+     */
     let releaseFirstCall: () => void = () => {};
     const firstCall = new Promise<void>((resolve) => {
       releaseFirstCall = resolve;
@@ -71,24 +110,14 @@ describe("compute boundary", () => {
         .fn()
         .mockImplementationOnce(async () => {
           await firstCall;
-          return { budget_left: 10 };
+          return result(10);
         })
-        .mockResolvedValueOnce({ budget_left: 5 }),
+        .mockResolvedValueOnce(result(5)),
     };
     spawnMock.mockResolvedValue(solverRpc);
 
-    const budget = 1000;
-    const assets = {
-      VWCE: {
-        symbol: "VWCE",
-        shares: 0,
-        price: 123,
-        target_weight: 1,
-      },
-    };
-
-    const call1 = solve(budget, assets, "EUR", null, true, false);
-    const call2 = solve(budget, assets, "EUR", null, true, false);
+    const call1 = solve(input);
+    const call2 = solve(input);
 
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -97,11 +126,34 @@ describe("compute boundary", () => {
 
     releaseFirstCall();
 
-    await expect(call1).resolves.toStrictEqual({ budget_left: 10 });
-    await expect(call2).resolves.toStrictEqual({ budget_left: 5 });
+    await expect(call1).resolves.toStrictEqual(result(10));
+    await expect(call2).resolves.toStrictEqual(result(5));
 
     expect(solverRpc.makeAndSolve).toHaveBeenCalledTimes(2);
+    expect(solverRpc.makeAndSolve).toHaveBeenCalledWith(input);
     expect(terminateMock).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the solver worker fails or returns a bad shape", async () => {
+    /*
+     * GIVEN a solver worker that throws, then one returning a legacy Map-shaped payload
+     * WHEN solve runs twice
+     * THEN each call resolves to null and the failing worker is terminated
+     */
+    const failingRpc = {
+      makeAndSolve: vi.fn().mockRejectedValue(new Error("boom")),
+    };
+    const legacyRpc = {
+      makeAndSolve: vi.fn().mockResolvedValue({ budget_left: 1 }),
+    };
+    spawnMock
+      .mockResolvedValueOnce(failingRpc)
+      .mockResolvedValueOnce(legacyRpc);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(solve(input)).resolves.toBeNull();
+    await expect(solve(input)).resolves.toBeNull();
+    expect(terminateMock).toHaveBeenCalledWith(failingRpc);
   });
 
   it("terminates failed analyzer worker and recreates it on next call", async () => {
@@ -136,14 +188,10 @@ describe("compute boundary", () => {
     const analyzeResult = await analyze(
       null as unknown as Record<string, never>
     );
-    const solveResult = await solve(
-      "100" as unknown as number,
-      { SPY: {} },
-      "USD",
-      null,
-      true,
-      false
-    );
+    const solveResult = await solve({
+      ...input,
+      budget: "100" as unknown as number,
+    });
 
     expect(analyzeResult).toBeNull();
     expect(solveResult).toBeNull();

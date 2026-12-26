@@ -1,128 +1,36 @@
-use std::collections::BTreeMap;
+//! Scenario file format of the test runner.
+//!
+//! A scenario is a JSON document with a plain-English `description` written as
+//! GIVEN / WHEN / THEN, the wire `input` handed to the optimizer, and the
+//! `expect`ations. Expectations are partial: only what is listed is checked.
 
-use dcapal_optimizer_wasm::{
-    JsAdvancedAsset, JsAdvancedOptions, JsProblemOptions, JsTransactionFees,
-};
-use rust_decimal::prelude::*;
-use serde::{Deserialize, Serialize};
+use dcapal_optimizer_wasm::contract::AdvancedInput;
+use serde::Deserialize;
+use serde_json::Value;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scenario {
-    pub algorithm: Algorithm,
-    #[serde(with = "rust_decimal::serde::float")]
-    pub budget: Decimal,
-    pub is_buy_only: bool,
-    #[serde(default)]
-    pub use_all_budget: bool,
-    pub portfolio: Portfolio,
+    /// GIVEN / WHEN / THEN description of the scenario.
+    pub description: String,
+    /// Exactly what the frontend sends over the wasm boundary.
+    pub input: AdvancedInput,
     pub expect: Expect,
 }
 
-impl Scenario {
-    pub fn split(self) -> (JsProblemOptions, Expect) {
-        let expect = self.expect;
-        let options = match self.algorithm {
-            Algorithm::Advanced => {
-                let budget = self.budget.to_f64().unwrap();
-                let assets = self
-                    .portfolio
-                    .assets
-                    .into_iter()
-                    .map(|a| (a.symbol.clone(), a.into()))
-                    .collect::<_>();
-
-                JsProblemOptions::Advanced(JsAdvancedOptions {
-                    budget,
-                    pfolio_ccy: self.portfolio.quote_ccy,
-                    assets,
-                    fees: self.portfolio.fees,
-                    is_buy_only: self.is_buy_only,
-                    use_all_budget: self.use_all_budget,
-                })
-            }
-        };
-
-        (options, expect)
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
+/// Expected outcome. Every field is optional.
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Algorithm {
-    Advanced,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Portfolio {
-    pub quote_ccy: String,
-    pub assets: Vec<Asset>,
-    pub fees: Option<JsTransactionFees>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Asset {
-    pub symbol: String,
-    pub name: String,
-    pub aclass: AssetClass,
-    #[serde(with = "rust_decimal::serde::float")]
-    pub price: Decimal,
-    #[serde(with = "rust_decimal::serde::float")]
-    pub qty: Decimal,
-    #[serde(with = "rust_decimal::serde::float")]
-    pub target_weight: Decimal,
-    pub fees: Option<JsTransactionFees>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum AssetClass {
-    Equity,
-    Crypto,
-    Currency,
-}
-
-impl AssetClass {
-    fn is_whole_shares(&self) -> bool {
-        matches!(self, AssetClass::Equity)
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "camelCase")]
-pub enum Expect {
-    BuildError,
-    Solved(ExpectedSolution),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExpectedSolution {
-    pub solution: Option<BTreeMap<String, AssetSolution>>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AssetSolution {
-    #[serde(with = "rust_decimal::serde::float_option")]
-    pub shares: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
-    pub amount: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
-    pub weight: Option<Decimal>,
-}
-
-impl From<Asset> for JsAdvancedAsset {
-    fn from(value: Asset) -> Self {
-        JsAdvancedAsset {
-            symbol: value.symbol,
-            shares: value.qty.to_f64().unwrap(),
-            price: value.price.to_f64().unwrap(),
-            target_weight: value.target_weight.to_f64().unwrap() / 100.,
-            is_whole_shares: value.aclass.is_whole_shares(),
-            fees: value.fees,
-        }
-    }
+pub struct Expect {
+    /// `solved` | `partial` | `noOp` | `invalidInput`.
+    pub status: Option<String>,
+    /// `onTarget` | `budgetTooSmall`. Absent from the result unless `noOp`.
+    pub no_op_reason: Option<String>,
+    /// The exact set of error codes. `[]` asserts there are none.
+    pub errors: Option<Vec<String>>,
+    /// Subset of the result totals.
+    pub totals: Option<Value>,
+    /// Subset of the rows, matched by asset id. Each entry holds an `id` and
+    /// any row fields to check.
+    pub assets: Option<Vec<Value>>,
 }

@@ -1,0 +1,38 @@
+{
+  "description": "GIVEN absolute target weights that sum to 99.999% because of rounding in the caller. WHEN the optimizer is asked to allocate. THEN the sum is within tolerance and the recommendation is computed normally.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 33.333
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 66.666
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": []
+  }
+}

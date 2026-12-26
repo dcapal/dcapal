@@ -1,4 +1,5 @@
 import * as React from "react";
+import { formatPriceForInput } from "../../../utils/precision";
 import {
   Alert,
   AssetTickerChip,
@@ -143,7 +144,11 @@ export function EditPortfolioAssetDialog({
           <FieldLabel htmlFor="edit-basis">Basis cost / PMC</FieldLabel>
           <InputWithSuffix
             id="edit-basis"
-            defaultValue={asset.averageCostBasis?.toFixed(2) ?? "0.00"}
+            defaultValue={
+              asset.averageCostBasis === undefined
+                ? "0.00"
+                : formatPriceForInput(asset.averageCostBasis)
+            }
             suffix={asset.currency ?? "EUR"}
           />
         </Field>

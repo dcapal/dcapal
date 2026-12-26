@@ -1,0 +1,79 @@
+{
+  "description": "GIVEN a 10 EUR fixed fee per trade with a 2% maximum fee impact, a 90% asset and a 10% asset. WHEN 1100 EUR are allocated. THEN the 990 EUR buy is accepted (1.01% impact) but the 110 EUR buy is rejected (9.09% impact): the small asset is blocked with its fee-rejected allocation, its 110 EUR stay unallocated and the result is partial.",
+  "input": {
+    "version": 1,
+    "budget": 1100,
+    "currency": "eur",
+    "buyOnly": true,
+    "fees": {
+      "maxFeeImpact": 0.02,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 10
+      }
+    },
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 90
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SMALL"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 10
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "action": "buy",
+        "tradeValue": 990,
+        "fee": 10,
+        "feeImpact": 0.010101
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SMALL"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ],
+        "tradeValue": 0,
+        "feeRejectedAllocation": {
+          "quantity": 110,
+          "value": 110,
+          "fee": 10
+        }
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 990,
+      "unallocatedCash": 110,
+      "totalFees": 10
+    }
+  }
+}

@@ -1,0 +1,230 @@
+{
+  "description": "GIVEN the same 16 assets with sub-4-decimal prices as the buy-only scenario, a 1873.41 budget that must be fully allocated, and buy-and-sell mode. WHEN the portfolio is rebalanced. THEN the over-weight sub-cent assets are sold down to their targets with prices preserved (PEPE sells 24811413.28413284 units worth 2017.1679, i.e. about 24811413.28 * 0.0000813, and OILX sells 936906.66666667 units worth 28.1072), TIPS buys 223060.00603197 units worth 18.1347, and the cash books balance with nothing left unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 1873.41,
+    "currency": "eur",
+    "buyOnly": false,
+    "useAllBudget": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "VWCE"
+        },
+        "quantity": 12.34567891,
+        "price": 119.7341,
+        "unit": "forceFractional",
+        "assetClass": "equity",
+        "targetWeight": 19.3884
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "IWDA"
+        },
+        "quantity": 37,
+        "price": 82.6129,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "targetWeight": 14.3321
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EMIM"
+        },
+        "quantity": 0,
+        "price": 34.9917,
+        "unit": "wholeOnly",
+        "assetClass": "equity",
+        "targetWeight": 6.0417
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SPYL"
+        },
+        "quantity": 211.5,
+        "price": 8.1273,
+        "unit": "fractional",
+        "assetClass": "equity",
+        "targetWeight": 4.5028
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "AGGH"
+        },
+        "quantity": 153,
+        "price": 5.0314,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "targetWeight": 9.7731
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "IEAC"
+        },
+        "quantity": 88.12345678,
+        "price": 127.5522,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "targetWeight": 8.2046
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SEGA"
+        },
+        "quantity": 0,
+        "price": 153.8801,
+        "unit": "wholeOnly",
+        "assetClass": "bond",
+        "targetWeight": 5.6612
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "TIPS"
+        },
+        "quantity": 41,
+        "price": 8.13e-05,
+        "unit": "fractional",
+        "assetClass": "bond",
+        "targetWeight": 0.0812
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SGLD"
+        },
+        "quantity": 3.14159265,
+        "price": 331.4417,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "targetWeight": 7.7193
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "PHAU"
+        },
+        "quantity": 0.5,
+        "price": 1587.2231,
+        "unit": "forceFractional",
+        "assetClass": "commodity",
+        "targetWeight": 3.9124
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SLVR"
+        },
+        "quantity": 17,
+        "price": 26.7718,
+        "unit": "wholeOnly",
+        "assetClass": "commodity",
+        "targetWeight": 2.4416
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OILX"
+        },
+        "quantity": 1250000,
+        "price": 3e-05,
+        "unit": "fractional",
+        "assetClass": "commodity",
+        "targetWeight": 0.0312
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BTC"
+        },
+        "quantity": 0.02718281,
+        "price": 61234.5678,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "targetWeight": 9.4103
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ETH"
+        },
+        "quantity": 1,
+        "price": 2845.3319,
+        "unit": "wholeOnly",
+        "assetClass": "crypto",
+        "targetWeight": 5.1118
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SHIB"
+        },
+        "quantity": 98765432,
+        "price": 7e-06,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "targetWeight": 1.9871
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "PEPE"
+        },
+        "quantity": 30000000,
+        "price": 8.13e-05,
+        "unit": "fractional",
+        "assetClass": "crypto",
+        "targetWeight": 1.4012
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "totals": {
+      "unallocatedCash": 0
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "PEPE"
+        },
+        "currentValue": 2439,
+        "action": "sell",
+        "tradeQuantity": -24811413.28413284,
+        "tradeValue": -2017.1679
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OILX"
+        },
+        "currentValue": 37.5,
+        "action": "sell",
+        "tradeQuantity": -936906.66666667,
+        "tradeValue": -28.1072
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "TIPS"
+        },
+        "currentValue": 0.0033,
+        "action": "buy",
+        "tradeQuantity": 223060.00603197,
+        "tradeValue": 18.1347
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "description": "GIVEN a whole-unit asset priced 30 EUR that already holds 2.5 units and is the only asset (100% target). WHEN 100 EUR are allocated. THEN only whole units are bought (3 units, 90 EUR) on top of the existing fractional holding, ending at 5.5 units, and 10 EUR stay unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WHOLE"
+        },
+        "quantity": 2.5,
+        "price": 30,
+        "unit": "wholeOnly",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WHOLE"
+        },
+        "currentQuantity": 2.5,
+        "proposedQuantity": 5.5,
+        "tradeQuantity": 3,
+        "tradeValue": 90,
+        "action": "buy"
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 90,
+      "unallocatedCash": 10
+    }
+  }
+}
