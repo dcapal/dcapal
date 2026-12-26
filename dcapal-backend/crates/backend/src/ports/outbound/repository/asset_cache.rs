@@ -8,6 +8,7 @@ use moka::sync::Cache;
 use crate::{
     DateTime,
     app::domain::asset::{AssetRef, ResolvedAsset, StoredAsset},
+    app::infra::stats::{CacheName, observe_cache_lookup},
     ports::outbound::repository::asset::{AssetDirectory, AssetDirectoryError},
 };
 
@@ -77,7 +78,7 @@ impl AssetDirectory for CachedAssetDirectory {
         let mut found = Vec::with_capacity(refs.len());
         let mut missing = Vec::new();
         for reference in refs {
-            match self.cache.get(reference) {
+            match observe_cache_lookup(CacheName::AssetDirectory, self.cache.get(reference)) {
                 Some(stored) => found.push(stored),
                 None => missing.push(reference.clone()),
             }

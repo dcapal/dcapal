@@ -12,7 +12,10 @@ use crate::{
             market_data_utils::{fetch_market_price, price_provider_for},
         },
         infra::{
-            stats::{Worker, set_worker_last_success},
+            stats::{
+                DiscoveryOperation, DiscoveryOutcome, Worker, WorkerRunning, record_discovery_run,
+                record_worker_tick, set_worker_last_success,
+            },
             utils::{StopToken, should_stop},
         },
         services::{fx_rates::seed_fx_catalog, market_data::MarketDataService},
@@ -60,8 +63,7 @@ impl MarketDiscoveryWorker {
     }
 
     pub async fn run(&self, mut stop_token: StopToken) -> Result<()> {
-        // A worker that never completes a discovery must still age in the metrics.
-        set_worker_last_success(Worker::Discovery, Timestamp::now());
+        let _running = WorkerRunning::start(Worker::Discovery);
         // FX never depends on Kraken: seed it before any Kraken call is made. The
         // startup gate has normally priced the FX markets already and the price
         // updater keeps them fresh, so seeding is idempotent and stores no prices.
@@ -79,6 +81,7 @@ impl MarketDiscoveryWorker {
     }
 
     async fn run_market_reconciliation(&self, stop_token: &mut StopToken) {
+        let _running = WorkerRunning::start(Worker::Reconciliation);
         let mut interval =
             tokio::time::interval_at(Instant::now() + INITIAL_DELAY, HOURLY_INTERVAL);
 
@@ -88,8 +91,22 @@ impl MarketDiscoveryWorker {
                 _ = should_stop(stop_token) => break,
             }
 
-            if let Err(e) = self.reconcile_markets().await {
-                error!("Failed to reconcile Kraken markets: {:?}", e);
+            record_worker_tick(Worker::Reconciliation);
+            match self.reconcile_markets().await {
+                Ok(()) => {
+                    record_discovery_run(
+                        DiscoveryOperation::Reconciliation,
+                        DiscoveryOutcome::Completed,
+                    );
+                    set_worker_last_success(Worker::Reconciliation, Timestamp::now());
+                }
+                Err(e) => {
+                    record_discovery_run(
+                        DiscoveryOperation::Reconciliation,
+                        DiscoveryOutcome::Failed,
+                    );
+                    error!("Failed to reconcile Kraken markets: {:?}", e);
+                }
             }
         }
     }
@@ -107,6 +124,7 @@ impl MarketDiscoveryWorker {
                 _ = interval.tick() => {}
                 _ = should_stop(stop_token) => break,
             }
+            record_worker_tick(Worker::Discovery);
 
             let res = is_outdated(&self.misc_repo).await;
             if let Err(e) = res {
@@ -150,6 +168,7 @@ impl MarketDiscoveryWorker {
             );
             match outcome {
                 Err(e) => {
+                    record_discovery_run(DiscoveryOperation::Discovery, DiscoveryOutcome::Failed);
                     error!("Failed to update Kraken Assets and Markets data: {:?}", e);
                     recovery_pending = true;
                     recovery_backoff = next_recovery_backoff(recovery_backoff);
@@ -161,12 +180,20 @@ impl MarketDiscoveryWorker {
                     .await
                 {
                     Ok(()) => {
+                        record_discovery_run(
+                            DiscoveryOperation::Discovery,
+                            DiscoveryOutcome::Completed,
+                        );
                         set_worker_last_success(Worker::Discovery, Timestamp::now());
                         recovery_pending = false;
                         recovery_backoff = Duration::ZERO;
                         next_recovery_attempt = Instant::now();
                     }
                     Err(e) => {
+                        record_discovery_run(
+                            DiscoveryOperation::Discovery,
+                            DiscoveryOutcome::Failed,
+                        );
                         error!("Failed to update last update time: {:?}", e);
                         recovery_pending = true;
                         recovery_backoff = next_recovery_backoff(recovery_backoff);

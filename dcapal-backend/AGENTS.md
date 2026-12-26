@@ -78,9 +78,15 @@ family in `init_metrics()` (`src/lib.rs`).
 | `dcapal_sync_events_total` | `event` (`stale_retry`, `conflict`, `pull_only`, `new_assets_resolved`, `refresh_attempted`, `too_many_new_assets`) |
 | `dcapal_price_refresh_total` | `feed` (`crypto`, `fx`, `listed`), `result` (`priced`, `unavailable`, `malformed`, `provider_error`, `busy`, `currency_corrected`, `currency_mismatch`, `store_failed`); one result per market per pass, so a market whose fetch worked but whose write failed (including a currency correction the database refused) is `store_failed` only |
 | `dcapal_price_passes_total` | `worker` (`market`, `listed`), `outcome` (`completed`, `gave_up`, `failed`, `markets_not_created`); `markets_not_created` is counted in addition to the outcome of the same pass |
-| `dcapal_worker_last_success_timestamp_seconds` | gauge, unix seconds; `worker` (`market`, `listed`, `discovery`). Set when the worker starts (so one that never finishes ages), then by each completed pass (the discovery worker: each completed discovery). Not set for a worker that is turned off |
+| `dcapal_worker_last_success_timestamp_seconds` | gauge, Unix seconds; `worker` (`market`, `listed`, `discovery`, `reconciliation`). Set after a successful pass or operation. Discovery also reads the last completed time from storage. Absent before the first success |
+| `dcapal_worker_enabled`, `dcapal_worker_running` | gauges by `worker`; 1 means configured or currently running respectively, 0 means disabled or stopped. The running gauge clears when the task exits, panics or is cancelled |
+| `dcapal_worker_ticks_total`, `dcapal_worker_last_tick_timestamp_seconds` | counter and Unix timestamp gauge by `worker`; a tick starts a price pass, discovery check, or reconciliation run. Long passes may span multiple minutes |
+| `dcapal_discovery_runs_total` | `operation` (`discovery`, `reconciliation`), `outcome` (`completed`, `failed`); counts actual operations |
+| `dcapal_asset_metadata_refresh_total` | `result` (`resolved`, `confirmed`, `not_found`, `provider_error`); counts request-driven refresh lookup answers. `resolved` metadata is queued for storage, and `confirmed` retains the existing metadata |
 | `dcapal_stored_prices` | gauge; `feed`, `state` (`unpriced`, `failing`, `outdated`, `ok`), set after every pass for every state of the feeds the worker owns (market: crypto and fx; listed: listed), zeros included. A market is in the first state that applies: `unpriced` (no positive price), `failing` (last refresh failed), `outdated` (price stored more than 1 h ago), `ok` |
 | `dcapal_v1_unpriced_assets_total` | no labels; assets a v1 response priced 0 for lack of a stored price or FX rate |
+| `dcapal_cache_lookups_total` | `cache` (`asset_directory`, `listed_search`, `fx_market`, `market`, `stored_quote`, `unstored_quote`, `catalog_crypto`, `catalog_fiat`, `conversion_rate`), `outcome` (`hit`, `miss`); physical probes, including cached absence as a hit |
+| `dcapal_market_cache_lookups_total` | `outcome` (`hit`, `miss`); combined FX and non-FX lookup per distinct key in a batch, including speculative conversion candidates |
 
 - Labels are low cardinality: never a ticker, symbol, user id or raw URL. Use
   `&'static str` values from strum enums, not literals at call sites.

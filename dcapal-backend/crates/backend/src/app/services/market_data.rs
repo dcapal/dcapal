@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
@@ -25,6 +25,7 @@ use crate::{
             },
             portfolio::Provider,
         },
+        infra::stats::{CacheName, observe_cache_lookup, record_market_cache_lookup},
         services::command::ConversionRateQuery,
     },
     error::{ErrorChain, Result},
@@ -62,9 +63,11 @@ pub struct MarketDataService {
     // Held for reading while a loaded market is inserted and for writing while the
     // caches are invalidated, so an invalidation can never be followed by a stale insert.
     invalidation_lock: RwLock<()>,
-    pricers: RwLock<HashMap<(AssetId, AssetId), Option<Price>>>,
+    pricers: Cache<(AssetId, AssetId), Price>,
     price_deps: RwLock<HashMap<MarketKey, Vec<(AssetId, AssetId)>>>,
-    assets_cache: RwLock<AssetsCache>,
+    rate_epoch: AtomicU64,
+    assets_cache: Cache<AssetKind, Arc<Vec<Asset>>>,
+    catalog_epoch: AtomicU64,
     quote_cache: Cache<MarketKey, Option<StoredQuote>>,
     // Bumped by every quote invalidation; a read that started before a bump must not cache.
     quote_epoch: AtomicU64,
@@ -139,9 +142,11 @@ impl MarketDataService {
             markets,
             market_cache_generation: AtomicU64::new(0),
             invalidation_lock: RwLock::new(()),
-            pricers: RwLock::new(HashMap::new()),
+            pricers: Cache::builder().build(),
             price_deps: RwLock::new(HashMap::new()),
-            assets_cache: RwLock::new(AssetsCache::new()),
+            rate_epoch: AtomicU64::new(0),
+            assets_cache: Cache::builder().build(),
+            catalog_epoch: AtomicU64::new(0),
             quote_cache: Cache::builder()
                 .max_capacity(QUOTE_CACHE_CAPACITY)
                 .time_to_live(QUOTE_CACHE_TTL)
@@ -298,7 +303,7 @@ impl MarketDataService {
         let mut quotes = HashMap::with_capacity(assets.len());
         let mut missing = Vec::new();
         for asset in assets {
-            match self.unstored_quotes.get(asset) {
+            match observe_cache_lookup(CacheName::UnstoredQuote, self.unstored_quotes.get(asset)) {
                 Some(cached) => {
                     quotes.insert(asset.clone(), unstored_price_quote(asset, cached));
                 }
@@ -395,7 +400,10 @@ impl MarketDataService {
         let mut quotes = HashMap::with_capacity(symbols.len());
         let mut missing = Vec::new();
         for symbol in symbols {
-            match self.quote_cache.get(&listed_quote_cache_key(symbol)) {
+            match observe_cache_lookup(
+                CacheName::StoredQuote,
+                self.quote_cache.get(&listed_quote_cache_key(symbol)),
+            ) {
                 Some(Some(quote)) => {
                     quotes.insert(symbol.clone(), quote);
                 }
@@ -456,6 +464,7 @@ impl MarketDataService {
     }
 
     fn update_cached_listed_quote(&self, symbol: &str, update: impl FnOnce(&mut StoredQuote)) {
+        let _guard = self.invalidation_lock.write();
         // Not an invalidation: it only keeps reads that began before this update from
         // caching what they loaded.
         self.quote_epoch.fetch_add(1, Ordering::AcqRel);
@@ -492,7 +501,7 @@ impl MarketDataService {
         let mut quotes = HashMap::with_capacity(keys.len());
         let mut missing = Vec::new();
         for key in keys {
-            match self.quote_cache.get(key) {
+            match observe_cache_lookup(CacheName::StoredQuote, self.quote_cache.get(key)) {
                 Some(Some(quote)) => {
                     quotes.insert(key.clone(), quote);
                 }
@@ -519,6 +528,7 @@ impl MarketDataService {
 
     /// Caches a quote read at `epoch`, unless a quote invalidation happened since then.
     fn cache_loaded_quote(&self, epoch: u64, key: &MarketKey, quote: &Option<StoredQuote>) {
+        let _guard = self.invalidation_lock.read();
         if self.quote_epoch.load(Ordering::Acquire) == epoch {
             self.quote_cache.insert(key.clone(), quote.clone());
         }
@@ -526,6 +536,12 @@ impl MarketDataService {
 
     /// Forgets cached stored quotes of the given markets after their price or failure changed.
     pub fn invalidate_quotes(&self, keys: &[MarketKey]) {
+        let _guard = self.invalidation_lock.write();
+        self.invalidate_quotes_locked(keys);
+    }
+
+    /// Invalidates quotes while the caller holds the cache write lock.
+    fn invalidate_quotes_locked(&self, keys: &[MarketKey]) {
         self.quote_epoch.fetch_add(1, Ordering::AcqRel);
         for key in keys {
             self.quote_cache.invalidate(key);
@@ -536,46 +552,38 @@ impl MarketDataService {
     ///
     /// A storage failure is an error and is never cached as an empty catalog.
     pub async fn get_assets_by_type(&self, kind: AssetKind) -> Result<Arc<Vec<Asset>>> {
-        {
-            let cache = self.assets_cache.read();
-            match kind {
-                AssetKind::Crypto => {
-                    if let Some(assets) = &cache.crypto {
-                        return Ok(assets.clone());
-                    }
-                }
-                AssetKind::Fiat => {
-                    if let Some(assets) = &cache.fiats {
-                        return Ok(assets.clone());
-                    }
-                }
-            }
+        let name = match kind {
+            AssetKind::Crypto => CacheName::CatalogCrypto,
+            AssetKind::Fiat => CacheName::CatalogFiat,
+        };
+        if let Some(assets) = observe_cache_lookup(name, self.assets_cache.get(&kind)) {
+            return Ok(assets);
         }
 
+        let epoch = self.catalog_epoch.load(Ordering::Acquire);
         let assets = self
             .repo
             .load_assets_by_type(kind)
             .await
             .inspect_err(|e| error!("Failed to load assets: {}", ErrorChain(e)))?;
 
-        let mut cache = self.assets_cache.write();
+        let assets = Arc::new(assets);
+        self.cache_loaded_catalog(epoch, kind, assets.clone());
+        Ok(assets)
+    }
 
-        match kind {
-            AssetKind::Crypto => {
-                cache.crypto = Some(Arc::new(assets));
-                Ok(cache.crypto.as_ref().unwrap().clone())
-            }
-            AssetKind::Fiat => {
-                cache.fiats = Some(Arc::new(assets));
-                Ok(cache.fiats.as_ref().unwrap().clone())
-            }
+    /// Publishes a catalog only when no invalidation occurred during its load.
+    fn cache_loaded_catalog(&self, epoch: u64, kind: AssetKind, assets: Arc<Vec<Asset>>) {
+        let _guard = self.invalidation_lock.read();
+        if self.catalog_epoch.load(Ordering::Acquire) == epoch {
+            self.assets_cache.insert(kind, assets);
         }
     }
 
     pub fn invalidate_asset_cache(&self) {
-        let mut cache = self.assets_cache.write();
-        cache.crypto = None;
-        cache.fiats = None;
+        let _guard = self.invalidation_lock.write();
+        self.catalog_epoch.fetch_add(1, Ordering::AcqRel);
+        self.assets_cache.invalidate_all();
     }
 
     /// Clears cached markets and conversion rates after market reconciliation.
@@ -588,8 +596,10 @@ impl MarketDataService {
         self.markets.invalidate_all();
         self.quote_epoch.fetch_add(1, Ordering::AcqRel);
         self.quote_cache.invalidate_all();
-        self.pricers.write().clear();
-        self.price_deps.write().clear();
+        self.rate_epoch.fetch_add(1, Ordering::AcqRel);
+        let mut deps = self.price_deps.write();
+        self.pricers.invalidate_all();
+        deps.clear();
     }
 
     /// Removes deleted markets and conversion rates that depend on them.
@@ -600,7 +610,7 @@ impl MarketDataService {
             self.fx_markets.invalidate(key);
             self.markets.invalidate(key);
         }
-        self.invalidate_quotes(keys);
+        self.invalidate_quotes_locked(keys);
 
         self.invalidate_dependent_rates(keys);
     }
@@ -610,12 +620,12 @@ impl MarketDataService {
     /// Rates never expire on their own, so they must be dropped whenever a market they
     /// depend on is removed or repriced, whether or not the market is still cached.
     fn invalidate_dependent_rates(&self, keys: &[MarketKey]) {
-        let mut pricers = self.pricers.write();
+        self.rate_epoch.fetch_add(1, Ordering::AcqRel);
         let mut price_deps = self.price_deps.write();
         for key in keys {
             if let Some(deps) = price_deps.remove(key) {
                 for dep in deps {
-                    pricers.remove(&dep);
+                    self.pricers.invalidate(&dep);
                 }
             }
         }
@@ -624,6 +634,12 @@ impl MarketDataService {
     /// Returns the cached market, refreshing its recency in the bounded cache.
     fn cached_market(&self, key: &MarketKey) -> Option<Arc<Market>> {
         self.fx_markets.get(key).or_else(|| self.markets.get(key))
+    }
+
+    /// Counts each physical probe of the FX and non-FX caches.
+    fn lookup_market(&self, key: &MarketKey) -> Option<Arc<Market>> {
+        observe_cache_lookup(CacheName::FxMarket, self.fx_markets.get(key))
+            .or_else(|| observe_cache_lookup(CacheName::Market, self.markets.get(key)))
     }
 
     /// Caches a market in the FX cache when both sides are fiat, in the bounded cache otherwise.
@@ -639,9 +655,13 @@ impl MarketDataService {
     ///
     /// `Ok(None)` means the market does not exist; a storage failure is an `Err`.
     pub async fn get_market(&self, key: &MarketKey) -> Result<Option<Arc<Market>>> {
-        for _ in 0..MAX_MARKET_LOAD_ATTEMPTS {
+        for attempt in 0..MAX_MARKET_LOAD_ATTEMPTS {
             let generation = self.market_cache_generation.load(Ordering::Acquire);
-            if let Some(market) = self.cached_market(key)
+            let cached = self.lookup_market(key);
+            if attempt == 0 {
+                record_market_cache_lookup(cached.is_some());
+            }
+            if let Some(market) = cached
                 && self.market_cache_generation.load(Ordering::Acquire) == generation
             {
                 return Ok(Some(market));
@@ -688,6 +708,7 @@ impl MarketDataService {
     /// cached (non-FX markets expire after [`MARKET_CACHE_TTL`]), as the rates never expire.
     /// Callers store the price first, so a rate recomputed afterwards reads the new price.
     pub fn set_price(&self, key: &MarketKey, price: Price) -> bool {
+        let _guard = self.invalidation_lock.write();
         let cached = self.cached_market(key);
         if let Some(market) = &cached {
             let mut updated = market.as_ref().clone();
@@ -705,13 +726,13 @@ impl MarketDataService {
         let (base, quote) = (cmd.base.id(), cmd.quote.id());
         let pair = (base.clone(), quote.clone());
 
+        if let Some(price) =
+            observe_cache_lookup(CacheName::ConversionRate, self.pricers.get(&pair))
         {
-            let pricers = self.pricers.read();
-            if let Some(price) = pricers.get(&pair) {
-                return Ok(*price);
-            }
+            return Ok(Some(price));
         }
 
+        let epoch = self.rate_epoch.load(Ordering::Acquire);
         if let Some((price, deps)) = self
             .compute_conversion_rate(
                 ConversionSide::new(base, cmd.base.provider()),
@@ -719,20 +740,28 @@ impl MarketDataService {
             )
             .await?
         {
-            {
-                // Track market dependencies to this syntetic rate
-                let mut price_deps = self.price_deps.write();
-                for dep in deps {
-                    price_deps.entry(dep).or_default().push(pair.clone());
-                }
-            }
-
-            // Update cached rate
-            let mut pricers = self.pricers.write();
-            pricers.insert(pair, Some(price));
+            self.cache_loaded_rate(epoch, pair, price, deps);
             Ok(Some(price))
         } else {
             Ok(None)
+        }
+    }
+
+    /// Publishes a rate and its dependencies only if no invalidation occurred during its load.
+    fn cache_loaded_rate(
+        &self,
+        epoch: u64,
+        pair: (AssetId, AssetId),
+        price: Price,
+        deps: Vec<MarketKey>,
+    ) {
+        let _guard = self.invalidation_lock.read();
+        if self.rate_epoch.load(Ordering::Acquire) == epoch {
+            let mut price_deps = self.price_deps.write();
+            for dep in deps {
+                price_deps.entry(dep).or_default().push(pair.clone());
+            }
+            self.pricers.insert(pair, price);
         }
     }
 
@@ -780,8 +809,13 @@ impl MarketDataService {
         let generation = self.market_cache_generation.load(Ordering::Acquire);
         let mut found = HashMap::with_capacity(keys.len());
         let mut missing = Vec::new();
+        let mut seen = HashSet::with_capacity(keys.len());
         for key in keys {
-            match self.cached_market(key) {
+            let cached = self.lookup_market(key);
+            if seen.insert(key) {
+                record_market_cache_lookup(cached.is_some());
+            }
+            match cached {
                 Some(market) => {
                     found.insert(key.clone(), market);
                 }
@@ -935,20 +969,6 @@ fn normalized_asset(id: &str) -> &str {
     NORMALIZED.get(id).copied().unwrap_or(id)
 }
 
-struct AssetsCache {
-    fiats: Option<Arc<Vec<Asset>>>,
-    crypto: Option<Arc<Vec<Asset>>>,
-}
-
-impl AssetsCache {
-    fn new() -> Self {
-        Self {
-            fiats: None,
-            crypto: None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use sqlx::PgPool;
@@ -1018,6 +1038,83 @@ mod tests {
 
     fn cached(service: &MarketDataService, id: &str) -> bool {
         service.cached_market(&key(id)).is_some()
+    }
+
+    /// Builds a service for cache-only tests without opening a database connection.
+    fn cache_test_service() -> MarketDataService {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/dcapal")
+            .unwrap();
+        MarketDataService::new(Arc::new(MarketDataRepository::new(pool)))
+    }
+
+    /// GIVEN cached FX and non-FX markets and a repeated candidate,
+    /// WHEN a batch reads them and a cached absent quote is read,
+    /// THEN physical probes and distinct market lookups have separate counts, and absence is a hit.
+    #[tokio::test]
+    async fn cache_metrics_distinguish_probes_candidates_and_cached_absence() {
+        use crate::app::infra::stats::{
+            CACHE_LOOKUPS_TOTAL, MARKET_CACHE_LOOKUPS_TOTAL, test_metrics::TestRecorder,
+        };
+
+        let service = cache_test_service();
+        let fx = Market::new(market_id("usd", "eur"), fiat("usd"), fiat("eur"), None);
+        let other = Market::new(market_id("btc", "eur"), crypto("btc"), fiat("eur"), None);
+        let (fx_key, other_key) = (fx.key(), other.key());
+        service.fx_markets.insert(fx_key.clone(), Arc::new(fx));
+        service.markets.insert(other_key.clone(), Arc::new(other));
+        let absent = key("missing/eur");
+        service.quote_cache.insert(absent.clone(), None);
+
+        let recorder = TestRecorder::default();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        let found = service
+            .get_markets(&[fx_key.clone(), other_key.clone(), other_key])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(service.stored_quotes(&[absent]).await.unwrap().is_empty());
+        assert_eq!(recorder.counter_value(CACHE_LOOKUPS_TOTAL), 6);
+        assert_eq!(recorder.counter_value(MARKET_CACHE_LOOKUPS_TOTAL), 2);
+        let keys = recorder.counter_registrations();
+        let has_labels = |cache: &str, outcome: &str| {
+            keys.iter().any(|key| {
+                key.name() == CACHE_LOOKUPS_TOTAL
+                    && key
+                        .labels()
+                        .any(|label| label.key() == "cache" && label.value() == cache)
+                    && key
+                        .labels()
+                        .any(|label| label.key() == "outcome" && label.value() == outcome)
+            })
+        };
+        assert!(has_labels("fx_market", "hit"));
+        assert!(has_labels("fx_market", "miss"));
+        assert!(has_labels("market", "hit"));
+        assert!(has_labels("stored_quote", "hit"));
+    }
+
+    /// GIVEN catalog and rate loads started before invalidation,
+    /// WHEN those loads finish after invalidation,
+    /// THEN neither stale entries nor their dependency indexes are published.
+    #[tokio::test]
+    async fn invalidation_rejects_late_catalog_and_rate_loads() {
+        let service = cache_test_service();
+        let catalog_epoch = service.catalog_epoch.load(Ordering::Acquire);
+        let rate_epoch = service.rate_epoch.load(Ordering::Acquire);
+        service.invalidate_asset_cache();
+        service.invalidate_markets(&[key("usd/eur")]);
+        service.cache_loaded_catalog(catalog_epoch, AssetKind::Crypto, Arc::new(vec![]));
+        let pair = ("usd".to_string(), "eur".to_string());
+        service.cache_loaded_rate(
+            rate_epoch,
+            pair.clone(),
+            Price::new(1., Timestamp::now()),
+            vec![key("usd/eur")],
+        );
+        assert!(!service.assets_cache.contains_key(&AssetKind::Crypto));
+        assert!(!service.pricers.contains_key(&pair));
+        assert!(service.price_deps.read().is_empty());
     }
 
     /// GIVEN a bounded cache of two entries and several FX markets,
@@ -1111,8 +1208,7 @@ mod tests {
         service.get_market(&market_id).await.unwrap();
         service
             .pricers
-            .write()
-            .insert(dependency.clone(), Some(Price::new(1., Timestamp::now())));
+            .insert(dependency.clone(), Price::new(1., Timestamp::now()));
         service
             .price_deps
             .write()
@@ -1121,7 +1217,7 @@ mod tests {
         service.invalidate_markets(std::slice::from_ref(&market_id));
 
         assert!(!cached(&service, "uni/eur"));
-        assert!(!service.pricers.read().contains_key(&dependency));
+        assert!(!service.pricers.contains_key(&dependency));
         assert!(!service.price_deps.read().contains_key(&market_id));
     }
 
@@ -1140,12 +1236,12 @@ mod tests {
         };
         let pair = ("eur".to_string(), "gbp".to_string());
         assert!(service.get_conversion_rate(query).await.unwrap().is_some());
-        assert!(service.pricers.read().contains_key(&pair));
+        assert!(service.pricers.contains_key(&pair));
 
         service.get_market(&key("gbp/usd")).await.unwrap();
         service.set_price(&key("gbp/usd"), Price::new(2., Timestamp::now()));
 
-        assert!(!service.pricers.read().contains_key(&pair));
+        assert!(!service.pricers.contains_key(&pair));
     }
 
     /// GIVEN a conversion rate cached from a crypto market that has since expired from the
@@ -1459,7 +1555,7 @@ mod tests {
         let second = service.get_assets_by_type(AssetKind::Crypto).await;
 
         assert!(first.is_err() && second.is_err());
-        assert!(service.assets_cache.read().crypto.is_none());
+        assert!(!service.assets_cache.contains_key(&AssetKind::Crypto));
     }
 
     /// GIVEN a quote row read from storage before a writer invalidated its market,

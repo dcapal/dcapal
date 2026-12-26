@@ -19,8 +19,9 @@ use crate::{
         },
         infra::{
             stats::{
-                PassOutcome, PriceFeed, PriceState, RefreshResult, Worker, record_price_pass,
-                record_price_refresh, set_stored_prices, set_worker_last_success,
+                PassOutcome, PriceFeed, PriceState, RefreshResult, Worker, WorkerRunning,
+                record_price_pass, record_price_refresh, record_worker_tick, set_stored_prices,
+                set_worker_last_success,
             },
             utils::{StopToken, should_stop},
         },
@@ -147,8 +148,7 @@ impl PriceUpdaterWorker {
     /// Independent of [`Self::run_listed_price_updates`]: a pass here is paced and can last far longer
     /// than a period, and must not delay the listed refreshes.
     pub async fn run_market_price_updates(&self, mut stop_token: StopToken) -> Result<()> {
-        // A worker that never finishes a pass must still age in the metrics.
-        set_worker_last_success(Worker::Market, Timestamp::now());
+        let _running = WorkerRunning::start(Worker::Market);
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -156,6 +156,7 @@ impl PriceUpdaterWorker {
                 _ = should_stop(&mut stop_token) => break,
             }
 
+            record_worker_tick(Worker::Market);
             match self.update_prices().await {
                 Ok(()) => {
                     record_price_pass(Worker::Market, PassOutcome::Completed);
@@ -186,7 +187,7 @@ impl PriceUpdaterWorker {
             info!("Listed price refresh is turned off (listedRefreshPerSecond is 0)");
             return Ok(());
         };
-        set_worker_last_success(Worker::Listed, Timestamp::now());
+        let _running = WorkerRunning::start(Worker::Listed);
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -194,6 +195,7 @@ impl PriceUpdaterWorker {
                 _ = should_stop(&mut stop_token) => break,
             }
 
+            record_worker_tick(Worker::Listed);
             let wait = match update_listed_prices(
                 &self.market_data_repo,
                 &self.market_data_service,
@@ -809,8 +811,8 @@ mod tests {
 
     /// GIVEN twelve listed assets that Yahoo refuses with HTTP 503,
     /// WHEN the listed loop runs one pass,
-    /// THEN the worker's start is its first success time, the pass counts as gave up (not
-    /// completed) and does not move that time, ten refreshes count as provider errors, and
+    /// THEN the worker ticks without recording a success, the pass counts as gave up (not
+    /// completed), ten refreshes count as provider errors, and
     /// the stored prices of the listed feed are still published, all twelve unpriced with
     /// the other states at zero.
     #[sqlx::test(migrations = "../../migrations")]
@@ -847,11 +849,17 @@ mod tests {
             "dcapal_stored_prices{feed=\"listed\",state=\"ok\"} 0",
             "dcapal_stored_prices{feed=\"listed\",state=\"failing\"} 0",
             "dcapal_stored_prices{feed=\"listed\",state=\"outdated\"} 0",
-            "dcapal_worker_last_success_timestamp_seconds{worker=\"listed\"}",
+            "dcapal_worker_last_tick_timestamp_seconds{worker=\"listed\"}",
+            "dcapal_worker_ticks_total{worker=\"listed\"} 1",
+            "dcapal_worker_running{worker=\"listed\"} 0",
         ] {
             assert!(text.contains(line), "{line}\n{text}");
         }
         assert!(!text.contains("outcome=\"completed\""), "{text}");
+        assert!(
+            !text.contains("dcapal_worker_last_success_timestamp_seconds"),
+            "{text}"
+        );
         assert!(!text.contains("feed=\"crypto\""), "{text}");
     }
 

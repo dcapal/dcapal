@@ -11,6 +11,7 @@ use crate::{
             market_quote::{FailureKind, PriceFailure},
             portfolio::{AssetClass, Provider},
         },
+        infra::stats::{CacheName, observe_cache_lookup},
     },
     error::DcaError,
     ports::outbound::{
@@ -173,16 +174,17 @@ impl AssetSearchService {
         // failures, rate-limit rejections and empty answers (which Yahoo also gives on
         // transient hiccups) are never remembered.
         let key = query.trim().to_lowercase();
-        let listed = match self.listed_cache.get(&key) {
-            Some(listed) => listed,
-            None => {
-                let listed = self.listings.search_assets(query).await?;
-                if !listed.is_empty() {
-                    self.listed_cache.insert(key, listed.clone());
+        let listed =
+            match observe_cache_lookup(CacheName::ListedSearch, self.listed_cache.get(&key)) {
+                Some(listed) => listed,
+                None => {
+                    let listed = self.listings.search_assets(query).await?;
+                    if !listed.is_empty() {
+                        self.listed_cache.insert(key, listed.clone());
+                    }
+                    listed
                 }
-                listed
-            }
-        };
+            };
         Ok(listed
             .into_iter()
             .map(|asset| AssetSearchHit {

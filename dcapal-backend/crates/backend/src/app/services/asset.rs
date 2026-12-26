@@ -13,7 +13,9 @@ use crate::{
             listed::{FirstListedQuote, ListedMarketSeed},
             portfolio::{AssetClass, Provider},
         },
-        infra::stats::{SyncEvent, SyncStage, record_sync_event},
+        infra::stats::{
+            MetadataRefreshResult, SyncEvent, SyncStage, record_metadata_refresh, record_sync_event,
+        },
     },
     ports::outbound::{
         adapter::{AssetProvider, AssetProviderError, ProviderAsset},
@@ -228,9 +230,11 @@ impl AssetService {
                 (LookupPurpose::New, Err(error)) => outage = outage.or(Some(error)),
                 (LookupPurpose::Refresh, Ok(Some(found))) => {
                     if found.name_authoritative {
+                        record_metadata_refresh(MetadataRefreshResult::Resolved);
                         first_listed_quotes.extend(first_quote_of(&found));
                         to_upsert.push(found.asset);
                     } else {
+                        record_metadata_refresh(MetadataRefreshResult::Confirmed);
                         // The provider does not vouch for the name, which
                         // would replace a possibly better cached name.
                         to_confirm.push(reference);
@@ -238,10 +242,15 @@ impl AssetService {
                 }
                 // The provider does not know it: keep the cached metadata and
                 // do not ask again before the cooldown elapsed.
-                (LookupPurpose::Refresh, Ok(None)) => attempted.push(reference),
+                (LookupPurpose::Refresh, Ok(None)) => {
+                    record_metadata_refresh(MetadataRefreshResult::NotFound);
+                    attempted.push(reference);
+                }
                 // A refresh is best effort: keep the cached metadata. The
                 // attempt is not recorded so the next sync retries.
-                (LookupPurpose::Refresh, Err(_)) => {}
+                (LookupPurpose::Refresh, Err(_)) => {
+                    record_metadata_refresh(MetadataRefreshResult::ProviderError);
+                }
             }
         }
         record_sync_event(SyncEvent::NewAssetsResolved, new_resolved);
@@ -525,6 +534,54 @@ mod tests {
 
         assert_eq!(resolved.to_upsert, vec![provider_asset("A")]);
         assert!(resolved.to_confirm.is_empty());
+    }
+
+    /// GIVEN four unconfirmed assets and distinct provider responses,
+    /// WHEN resolution refreshes them, THEN each response is counted once and
+    /// confirmed directory rows do not count as refreshes.
+    #[tokio::test]
+    async fn reports_metadata_refresh_lookup_outcomes() {
+        let directory = directory_with(vec![
+            unverified("A"),
+            unverified("B"),
+            unverified("C"),
+            unverified("D"),
+            confirmed("E"),
+        ]);
+        let mut provider = MockAssetProvider::new();
+        provider
+            .expect_lookup()
+            .times(4)
+            .returning(|reference| match reference.symbol() {
+                "A" => Ok(Some(vouched(provider_asset("A")))),
+                "B" => Ok(Some(ProviderAsset {
+                    name_authoritative: false,
+                    ..vouched(provider_asset("B"))
+                })),
+                "C" => Ok(None),
+                "D" => Err(AssetProviderError::Malformed("unavailable".into())),
+                _ => panic!("confirmed assets should not be refreshed"),
+            });
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+
+        let result = service(directory, provider)
+            .resolve(&[
+                reference("A"),
+                reference("B"),
+                reference("C"),
+                reference("D"),
+                reference("E"),
+            ])
+            .await;
+
+        assert!(result.is_ok());
+        let text = handle.render();
+        for outcome in ["resolved", "confirmed", "not_found", "provider_error"] {
+            let line = format!("dcapal_asset_metadata_refresh_total{{result=\"{outcome}\"}} 1");
+            assert!(text.contains(&line), "{line}\n{text}");
+        }
     }
 
     #[tokio::test]
