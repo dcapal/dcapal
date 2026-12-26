@@ -2,12 +2,12 @@
 
 use std::sync::LazyLock;
 
+use axum::http::StatusCode;
 use axum::{
     Json,
     extract::State,
     response::{IntoResponse, Response},
 };
-use hyper::StatusCode;
 use metrics::counter;
 
 use crate::{

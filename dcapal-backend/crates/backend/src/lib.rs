@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
+use axum::http::header;
 use axum::{
     Router, extract::connect_info::IntoMakeServiceWithConnectInfo, middleware, routing::get,
 };
 use futures::future::BoxFuture;
-use hyper::header;
 use jiff::Timestamp;
 use metrics::{Unit, counter, describe_counter, describe_gauge, describe_histogram};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -111,11 +111,12 @@ impl DcaServer {
     /// Builds a server and initializes its external service clients and repositories.
     pub async fn try_new(config: Config) -> Result<Self> {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
-            rustls::crypto::ring::default_provider()
+            // Use AWS-LC for SQLx and HTTP clients to support post-quantum TLS.
+            rustls::crypto::aws_lc_rs::default_provider()
                 .install_default()
                 .map_err(|_| {
                     DcaError::StartupFailure(
-                        "Failed to install Rustls ring crypto provider".into(),
+                        "Failed to install Rustls AWS-LC crypto provider".into(),
                         anyhow::anyhow!("a Rustls crypto provider was installed concurrently"),
                     )
                 })?;
