@@ -35,11 +35,7 @@ pub trait AssetDirectory: Send + Sync {
     ///
     /// Missing assets are inserted and client-supplied ones are overwritten;
     /// assets that are already provider-confirmed are left untouched.
-    /// Returns references actually inserted or updated, excluding rows already confirmed.
-    async fn upsert_resolved(
-        &self,
-        assets: &[ResolvedAsset],
-    ) -> Result<Vec<AssetRef>, AssetDirectoryError>;
+    async fn upsert_resolved(&self, assets: &[ResolvedAsset]) -> Result<(), AssetDirectoryError>;
 
     /// Marks the referenced client-supplied assets as provider-confirmed
     /// without changing their metadata.

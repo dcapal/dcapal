@@ -344,7 +344,6 @@ impl PortfolioService {
                 command.assets_to_confirm(),
                 command.assets_to_record_attempts(),
                 command.first_listed_quotes(),
-                command.asset_refreshes_to_store(),
             )
             .await
             .map_err(PortfolioServiceError::Asset)?;
@@ -660,7 +659,7 @@ mod tests {
             .returning(move |assets| {
                 assert_eq!(assets, [resolved_vwce()]);
                 onboard_log.lock().unwrap().push("onboard");
-                Ok(assets.iter().map(AssetRef::from).collect())
+                Ok(())
             });
         Arc::new(AssetService::new(
             Arc::new(directory),

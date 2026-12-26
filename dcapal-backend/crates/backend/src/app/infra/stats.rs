@@ -69,8 +69,6 @@ pub const WORKER_ENABLED: &str = concatcp!(BASE, '_', "worker_enabled");
 pub const DISCOVERY_RUNS_TOTAL: &str = concatcp!(BASE, '_', "discovery_runs_total");
 /// Results of request-driven asset metadata refresh lookups, labelled by result.
 pub const ASSET_METADATA_REFRESH_TOTAL: &str = concatcp!(BASE, '_', "asset_metadata_refresh_total");
-/// Existing asset metadata rows actually updated by a refresh.
-pub const ASSET_METADATA_STORED_TOTAL: &str = concatcp!(BASE, '_', "asset_metadata_stored_total");
 /// Stored market prices after the last pass, labelled by `feed` and `state`.
 pub const STORED_PRICES: &str = concatcp!(BASE, '_', "stored_prices");
 /// Assets a v1 response priced 0 because no stored price or FX rate was available.
@@ -342,7 +340,6 @@ pub fn init_worker_counters() {
         counter!(ASSET_METADATA_REFRESH_TOTAL, "result" => <&'static str>::from(result))
             .increment(0);
     }
-    counter!(ASSET_METADATA_STORED_TOTAL).increment(0);
 }
 
 /// Records the start of a scheduled worker iteration.
@@ -394,13 +391,6 @@ pub fn record_metadata_refresh(result: MetadataRefreshResult) {
         "result" => <&'static str>::from(result)
     )
     .increment(1);
-}
-
-/// Counts refreshed metadata rows actually written to the directory.
-pub fn record_metadata_stored(count: u64) {
-    if count > 0 {
-        counter!(ASSET_METADATA_STORED_TOTAL).increment(count);
-    }
 }
 
 /// Sets the number of stored prices of `feed` in `state`.
@@ -999,11 +989,6 @@ mod tests {
                     "{initial}"
                 );
             }
-            assert!(
-                initial.contains("dcapal_asset_metadata_stored_total 0"),
-                "{initial}"
-            );
-            record_metadata_stored(2);
             record_metadata_refresh(MetadataRefreshResult::Resolved);
             record_discovery_run(DiscoveryOperation::Discovery, DiscoveryOutcome::Completed);
             record_worker_tick(Worker::Market);
@@ -1011,7 +996,6 @@ mod tests {
         });
         let text = handle.render();
         for line in [
-            "dcapal_asset_metadata_stored_total 2",
             "dcapal_asset_metadata_refresh_total{result=\"resolved\"} 1",
             "dcapal_discovery_runs_total{operation=\"discovery\",outcome=\"completed\"} 1",
             "dcapal_worker_ticks_total{worker=\"market\"} 1",

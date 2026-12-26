@@ -95,14 +95,10 @@ impl AssetDirectory for CachedAssetDirectory {
         Ok(found)
     }
 
-    async fn upsert_resolved(
-        &self,
-        assets: &[ResolvedAsset],
-    ) -> Result<Vec<AssetRef>, AssetDirectoryError> {
-        let changed = self.inner.upsert_resolved(assets).await?;
+    async fn upsert_resolved(&self, assets: &[ResolvedAsset]) -> Result<(), AssetDirectoryError> {
+        self.inner.upsert_resolved(assets).await?;
         let refs = assets.iter().map(AssetRef::from).collect::<Vec<_>>();
-        self.reload_entries(&refs).await?;
-        Ok(changed)
+        self.reload_entries(&refs).await
     }
 
     async fn confirm(&self, refs: &[AssetRef]) -> Result<(), AssetDirectoryError> {
@@ -244,7 +240,7 @@ mod tests {
             let current = current.clone();
             inner.expect_upsert_resolved().returning(move |_| {
                 *current.lock() = stored("AAPL", "Apple Inc.", MetadataSource::ProviderConfirmed);
-                Ok(vec![AssetRef::new(Provider::YF, "AAPL")])
+                Ok(())
             });
         }
         {

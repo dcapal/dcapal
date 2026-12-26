@@ -14,8 +14,7 @@ use crate::{
             portfolio::{AssetClass, Provider},
         },
         infra::stats::{
-            MetadataRefreshResult, SyncEvent, SyncStage, record_metadata_refresh,
-            record_metadata_stored, record_sync_event,
+            MetadataRefreshResult, SyncEvent, SyncStage, record_metadata_refresh, record_sync_event,
         },
     },
     ports::outbound::{
@@ -78,8 +77,6 @@ pub struct ResolvedAssets {
     /// Provider-resolved metadata to store: assets absent from the directory
     /// and client-supplied rows refreshed from their provider.
     pub to_upsert: Vec<ResolvedAsset>,
-    /// References among `to_upsert` that were refreshes of existing metadata.
-    pub refreshes_to_store: Vec<AssetRef>,
     /// Client-supplied rows whose provider knows them but whose cached
     /// metadata is kept, so they only need marking as provider-confirmed.
     pub to_confirm: Vec<AssetRef>,
@@ -216,7 +213,6 @@ impl AssetService {
             .await;
 
         let mut to_upsert = Vec::new();
-        let mut refreshes_to_store = Vec::new();
         let mut first_listed_quotes = Vec::new();
         let mut to_confirm = Vec::new();
         let mut attempted = Vec::new();
@@ -235,7 +231,6 @@ impl AssetService {
                 (LookupPurpose::Refresh, Ok(Some(found))) => {
                     if found.name_authoritative {
                         record_metadata_refresh(MetadataRefreshResult::Resolved);
-                        refreshes_to_store.push(AssetRef::from(&found.asset));
                         first_listed_quotes.extend(first_quote_of(&found));
                         to_upsert.push(found.asset);
                     } else {
@@ -281,7 +276,6 @@ impl AssetService {
             .sort_by_key(|first: &FirstListedQuote| order.get(&first.asset).copied());
         Ok(ResolvedAssets {
             to_upsert,
-            refreshes_to_store,
             to_confirm,
             attempted,
             first_listed_quotes,
@@ -298,20 +292,10 @@ impl AssetService {
         to_confirm: &[AssetRef],
         attempted: &[AssetRef],
         first_listed_quotes: &[FirstListedQuote],
-        refreshes_to_store: &[AssetRef],
     ) -> Result<(), AssetDirectoryError> {
         let _timer = SyncStage::Onboard.timer();
         if !to_upsert.is_empty() {
-            let changed = self.directory.upsert_resolved(to_upsert).await?;
-            let refreshes = refreshes_to_store
-                .iter()
-                .collect::<std::collections::HashSet<_>>();
-            record_metadata_stored(
-                changed
-                    .iter()
-                    .filter(|reference| refreshes.contains(reference))
-                    .count() as u64,
-            );
+            self.directory.upsert_resolved(to_upsert).await?;
             self.onboard_listed_markets(to_upsert, first_listed_quotes)
                 .await;
         }
@@ -598,37 +582,6 @@ mod tests {
             let line = format!("dcapal_asset_metadata_refresh_total{{result=\"{outcome}\"}} 1");
             assert!(text.contains(&line), "{line}\n{text}");
         }
-    }
-
-    /// GIVEN a batch containing new and refreshed assets, where a concurrent write
-    /// has already confirmed one refresh, WHEN onboarding persists the batch,
-    /// THEN only the refreshed row actually changed is counted.
-    #[tokio::test]
-    async fn counts_only_persisted_metadata_refreshes() {
-        let mut directory = MockAssetDirectory::new();
-        directory
-            .expect_upsert_resolved()
-            .returning(|_| Ok(vec![reference("NEW"), reference("CHANGED")]));
-        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-        let handle = recorder.handle();
-        let _guard = metrics::set_default_local_recorder(&recorder);
-
-        service(directory, MockAssetProvider::new())
-            .onboard(
-                &[asset("NEW"), asset("CHANGED"), asset("ALREADY_CONFIRMED")],
-                &[],
-                &[],
-                &[],
-                &[reference("CHANGED"), reference("ALREADY_CONFIRMED")],
-            )
-            .await
-            .unwrap();
-
-        let text = handle.render();
-        assert!(
-            text.contains("dcapal_asset_metadata_stored_total 1"),
-            "{text}"
-        );
     }
 
     #[tokio::test]
@@ -924,7 +877,7 @@ mod tests {
             .expect_upsert_resolved()
             .withf(|assets| assets == [asset("A")])
             .times(1)
-            .returning(|_| Ok(vec![reference("A")]));
+            .returning(|_| Ok(()));
         directory
             .expect_confirm()
             .withf(|refs| refs == [reference("C")])
@@ -938,16 +891,10 @@ mod tests {
         let service = service(directory, MockAssetProvider::new());
 
         service
-            .onboard(
-                &[asset("A")],
-                &[reference("C")],
-                &[reference("D")],
-                &[],
-                &[],
-            )
+            .onboard(&[asset("A")], &[reference("C")], &[reference("D")], &[])
             .await
             .unwrap();
-        service.onboard(&[], &[], &[], &[], &[]).await.unwrap();
+        service.onboard(&[], &[], &[], &[]).await.unwrap();
     }
 
     #[tokio::test]
@@ -961,7 +908,7 @@ mod tests {
             ports::outbound::repository::market_data::MockListedMarketStore,
         };
         let mut directory = MockAssetDirectory::new();
-        directory.expect_upsert_resolved().returning(|_| Ok(vec![]));
+        directory.expect_upsert_resolved().returning(|_| Ok(()));
         let cash = ResolvedAsset {
             asset_class: AssetClass::Cash,
             ..asset("EUR")
@@ -995,7 +942,7 @@ mod tests {
         };
 
         service
-            .onboard(&[asset("VWCE"), cash, crypto], &[], &[], &[first], &[])
+            .onboard(&[asset("VWCE"), cash, crypto], &[], &[], &[first])
             .await
             .unwrap();
     }
@@ -1007,7 +954,7 @@ mod tests {
         // THEN onboarding still succeeds: the price worker creates the market later.
         use crate::ports::outbound::repository::market_data::MockListedMarketStore;
         let mut directory = MockAssetDirectory::new();
-        directory.expect_upsert_resolved().returning(|_| Ok(vec![]));
+        directory.expect_upsert_resolved().returning(|_| Ok(()));
         let mut store = MockListedMarketStore::new();
         store
             .expect_store_listed_markets()
@@ -1015,7 +962,7 @@ mod tests {
         let service =
             service(directory, MockAssetProvider::new()).with_listed_market_store(Arc::new(store));
 
-        let result = service.onboard(&[asset("VWCE")], &[], &[], &[], &[]).await;
+        let result = service.onboard(&[asset("VWCE")], &[], &[], &[]).await;
 
         assert!(result.is_ok());
     }
@@ -1154,9 +1101,9 @@ mod tests {
         let service = service(directory, MockAssetProvider::new());
 
         service
-            .onboard(&[], &[], &[reference("A"), reference("B")], &[], &[])
+            .onboard(&[], &[], &[reference("A"), reference("B")], &[])
             .await
             .unwrap();
-        service.onboard(&[], &[], &[], &[], &[]).await.unwrap();
+        service.onboard(&[], &[], &[], &[]).await.unwrap();
     }
 }

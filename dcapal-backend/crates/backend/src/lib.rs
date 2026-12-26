@@ -434,11 +434,6 @@ impl DcaServer {
             Unit::Count,
             "Request-driven metadata refresh lookup outcomes; resolved metadata is queued for storage"
         );
-        describe_counter!(
-            infra::stats::ASSET_METADATA_STORED_TOTAL,
-            Unit::Count,
-            "Existing asset metadata rows written by a refresh"
-        );
         describe_gauge!(
             infra::stats::STORED_PRICES,
             Unit::Count,
