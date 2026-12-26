@@ -124,6 +124,8 @@ pub struct ListedMarket {
     pub symbol: String,
     /// Upper-case major currency the market is priced in.
     pub quote_currency: String,
+    /// Whether the last refresh of the listing failed (a failure is recorded next to it).
+    pub previously_failed: bool,
 }
 
 /// The first price of a listed asset, read from the reply that resolved it.

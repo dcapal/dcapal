@@ -372,7 +372,9 @@ impl PriceUpdaterWorker {
 ///
 /// After [`ListedPassPolicy::provider_error_limit`] consecutive provider errors the
 /// pending results are flushed and the pass ends with [`ListedPassOutcome::GaveUp`]; an
-/// answer of any other kind resets the count. A listing quoted in another currency than
+/// answer of any other kind resets the count. Once a listing
+/// was priced in the pass, a provider error of a listing whose last refresh had already failed
+/// does not count: Yahoo is up, so that listing is the problem. A listing quoted in another currency than
 /// its market is handled by [`correct_listed_currency`].
 pub async fn update_listed_prices(
     repo: &MarketDataRepository,
@@ -393,26 +395,43 @@ pub async fn update_listed_prices(
     let mut prices: Vec<(ListedMarket, Price)> = Vec::with_capacity(LISTED_FLUSH_BATCH_SIZE);
     let mut failures: Vec<(ListedMarket, PriceFailure)> = Vec::new();
     let mut consecutive_provider_errors = 0;
+    // Whether Yahoo has priced a listing in this pass, so it is demonstrably up.
+    let mut priced_any = false;
     let mut outcome = ListedPassOutcome::Completed;
     for market in markets {
         let failure = match fetch_listed_price(yahoo, &market).await {
             Ok(ListedFetchOutcome::Priced(price)) => {
                 consecutive_provider_errors = 0;
+                priced_any = true;
                 prices.push((market, price));
                 None
             }
             Ok(ListedFetchOutcome::OtherCurrency { quote, failure }) => {
                 consecutive_provider_errors = 0;
-                if correct_listed_currency(repo, service, &market, &quote).await {
-                    record_price_refresh(PriceFeed::Listed, RefreshResult::CurrencyCorrected, 1);
-                    None
-                } else {
-                    record_price_refresh(PriceFeed::Listed, RefreshResult::CurrencyMismatch, 1);
-                    Some((market, failure))
+                match correct_listed_currency(repo, service, &market, &quote).await {
+                    CurrencyCorrection::Corrected => {
+                        record_price_refresh(
+                            PriceFeed::Listed,
+                            RefreshResult::CurrencyCorrected,
+                            1,
+                        );
+                        None
+                    }
+                    CurrencyCorrection::Left => {
+                        record_price_refresh(PriceFeed::Listed, RefreshResult::CurrencyMismatch, 1);
+                        Some((market, failure))
+                    }
+                    CurrencyCorrection::StoreFailed => {
+                        record_price_refresh(PriceFeed::Listed, RefreshResult::StoreFailed, 1);
+                        Some((market, failure))
+                    }
                 }
             }
             Err(failure) => {
                 match failure.kind {
+                    // A listing that already failed keeps failing while Yahoo prices the
+                    // others: that is the listing's fault, not an outage.
+                    FailureKind::ProviderError if market.previously_failed && priced_any => {}
                     FailureKind::ProviderError => consecutive_provider_errors += 1,
                     FailureKind::Busy => {}
                     FailureKind::Unavailable | FailureKind::Malformed => {
@@ -515,7 +534,17 @@ async fn fetch_listed_price(
     )))
 }
 
-/// Moves a listed asset to the currency Yahoo quotes it in, returning whether it did.
+/// What [`correct_listed_currency`] did.
+enum CurrencyCorrection {
+    /// The market now is in the currency Yahoo quotes.
+    Corrected,
+    /// The currency is provider-confirmed, so the market was left as it is.
+    Left,
+    /// The database refused the correction.
+    StoreFailed,
+}
+
+/// Moves a listed asset to the currency Yahoo quotes it in, reporting what it did.
 ///
 /// Only a client-supplied currency is corrected (the provider has not confirmed it); the
 /// asset's market is then replaced by one in the right currency, priced with the quote
@@ -531,7 +560,7 @@ async fn correct_listed_currency(
     service: &MarketDataService,
     market: &ListedMarket,
     quote: &ListedQuote,
-) -> bool {
+) -> CurrencyCorrection {
     let currency = major_currency(&quote.currency);
     let corrected = match repo
         .correct_client_supplied_currency(&market.symbol, &currency)
@@ -544,7 +573,7 @@ async fn correct_listed_currency(
                 "Cannot correct the currency of a listed asset: {}",
                 ErrorChain(&e)
             );
-            return false;
+            return CurrencyCorrection::StoreFailed;
         }
     };
     if !corrected {
@@ -553,7 +582,7 @@ async fn correct_listed_currency(
             "Yahoo quotes a provider-confirmed listed asset in {currency}, not {}: left as is",
             market.quote_currency
         );
-        return false;
+        return CurrencyCorrection::Left;
     }
 
     let seed = ListedMarketSeed {
@@ -570,7 +599,7 @@ async fn correct_listed_currency(
                 "Corrected the currency of a listed asset from {} to {currency}",
                 market.quote_currency
             );
-            true
+            CurrencyCorrection::Corrected
         }
         Err(e) => {
             error!(
@@ -578,7 +607,7 @@ async fn correct_listed_currency(
                 "Cannot replace the market of a listed asset: {}",
                 ErrorChain(&e)
             );
-            false
+            CurrencyCorrection::StoreFailed
         }
     }
 }
@@ -844,6 +873,7 @@ mod tests {
                 key: MarketKey::yahoo("aapl/usd"),
                 symbol: "AAPL".into(),
                 quote_currency: "USD".into(),
+                previously_failed: false,
             },
             price,
         )];
@@ -867,6 +897,39 @@ mod tests {
             assert!(text.contains(line), "{line}\n{text}");
         }
         assert!(!text.contains("result=\"priced\""), "{text}");
+    }
+
+    /// GIVEN a listing Yahoo quotes in another currency than its market, and a database that
+    /// refuses every query,
+    /// WHEN its currency is corrected,
+    /// THEN the correction reports a store failure, which the pass counts as `store_failed`
+    /// and not as a currency mismatch.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_database_error_while_correcting_a_currency_is_a_store_failure(pool: PgPool) {
+        let yahoo = FakeProvider::start(|_| Reply::status(500, "unexpected")).await;
+        let worker = test_worker(pool.clone(), &yahoo, 5);
+        pool.close().await;
+        let market = ListedMarket {
+            key: MarketKey::yahoo("aapl/eur"),
+            symbol: "AAPL".into(),
+            quote_currency: "EUR".into(),
+            previously_failed: false,
+        };
+        let quote = ListedQuote {
+            price: 1.0,
+            currency: "USD".into(),
+            observed_at: None,
+        };
+
+        let result = correct_listed_currency(
+            &worker.market_data_repo,
+            &worker.market_data_service,
+            &market,
+            &quote,
+        )
+        .await;
+
+        assert!(matches!(result, CurrencyCorrection::StoreFailed));
     }
 
     /// GIVEN provider configuration without `listedRefreshPerSecond`, and one setting it to 0,

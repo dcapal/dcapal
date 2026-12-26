@@ -515,8 +515,9 @@ async fn listings_are_refreshed_stalest_first(pool: PgPool) -> TestResult {
 /// GIVEN thirty listings whose last refresh failed with a provider error an hour ago, and
 /// three healthy listings refreshed ten minutes ago, with a Yahoo that refuses the failing ones,
 /// WHEN the listed pass runs,
-/// THEN the healthy listings are asked about and refreshed first, and only then does the pass
-/// give up on the failing ones, so listings that keep failing never delay healthy ones.
+/// THEN the healthy listings are asked about and refreshed first, and the pass then reaches
+/// all the failing ones and completes: Yahoo answered the healthy ones, so the errors of
+/// listings that already failed do not count toward giving up.
 #[sqlx::test(migrations = "../../migrations")]
 async fn failing_listings_do_not_delay_healthy_ones(pool: PgPool) -> TestResult {
     for i in 0..30 {
@@ -557,14 +558,50 @@ async fn failing_listings_do_not_delay_healthy_ones(pool: PgPool) -> TestResult 
     )
     .await?;
 
-    assert_eq!(outcome, ListedPassOutcome::GaveUp);
+    assert_eq!(outcome, ListedPassOutcome::Completed);
     let asked = requested_symbols(&fake);
     assert_eq!(&asked[..3], ["GOOD0", "GOOD1", "GOOD2"]);
-    assert_eq!(asked.len(), 13);
+    assert_eq!(asked.len(), 33);
     for symbol in ["good0", "good1", "good2"] {
         let (price, _, error) = stored_price_row(&pool, &format!("{symbol}/usd")).await;
         assert_eq!((price, error), (Some(2.0), None), "{symbol}");
     }
+    Ok(())
+}
+
+/// GIVEN twelve listings that all already have a recorded provider error, and a Yahoo that
+/// refuses every request with HTTP 503,
+/// WHEN the listed pass runs,
+/// THEN no listing was priced, so every error counts: the pass gives up after ten requests
+/// and reports it, as for any outage.
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_outage_still_ends_the_pass_when_every_listing_already_failed(
+    pool: PgPool,
+) -> TestResult {
+    for i in 0..12 {
+        store_listed_asset(&pool, &format!("S{i:02}"), "USD", None).await;
+    }
+    sqlx::query(
+        "UPDATE market_price
+         SET last_error = 'providerError: HTTP 503', last_error_at = NOW() - INTERVAL '1 hour'
+         WHERE provider = 2",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = FakeProvider::start(|_| Reply::status(503, "down")).await;
+    let repo = Arc::new(MarketDataRepository::new(pool.clone()));
+    let service = MarketDataService::new(repo.clone());
+
+    let outcome = update_listed_prices(
+        &repo,
+        &service,
+        &yahoo_provider(&fake),
+        policy(Duration::ZERO),
+    )
+    .await?;
+
+    assert_eq!(outcome, ListedPassOutcome::GaveUp);
+    assert_eq!(requested_symbols(&fake).len(), 10);
     Ok(())
 }
 

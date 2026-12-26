@@ -86,6 +86,7 @@ struct ListedMarketRow {
     market_id: String,
     symbol: String,
     quote_symbol: String,
+    previously_failed: bool,
 }
 
 impl MarketDataRepository {
@@ -119,7 +120,8 @@ impl MarketDataRepository {
     ) -> Result<Vec<ListedMarket>> {
         let unavailable_prefix = format!("{}: ", <&str>::from(FailureKind::Unavailable));
         let rows = query_as::<_, ListedMarketRow>(
-            "SELECT p.market_id, b.symbol, q.symbol AS quote_symbol
+            "SELECT p.market_id, b.symbol, q.symbol AS quote_symbol,
+                    (p.last_error IS NOT NULL) AS previously_failed
              FROM market_price AS p
              JOIN assets_data AS b ON b.id = p.base_asset_id
              JOIN assets_data AS q ON q.id = p.quote_asset_id
@@ -144,6 +146,7 @@ impl MarketDataRepository {
                 key: MarketKey::yahoo(row.market_id),
                 symbol: row.symbol,
                 quote_currency: row.quote_symbol,
+                previously_failed: row.previously_failed,
             })
             .collect())
     }

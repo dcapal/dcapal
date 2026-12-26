@@ -76,9 +76,11 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   loop, whose long paced pass must not delay them. Listings are asked about stalest first
   (by the later of the last price and the last failure), so a pass cut short resumes with
   the ones it did not reach; listings whose last refresh failed come after the healthy
-  ones, so ones that keep failing cannot use up a pass first. After ten consecutive provider errors (HTTP 429, 403,
+  ones, so ones that keep failing cannot delay them. After ten consecutive provider errors (HTTP 429, 403,
   timeouts, 5xx; an `unavailable` or `malformed` answer or a success resets the count) the
-  pass stores what it has and ends, and the loop waits 15 minutes before the next one. A
+  pass stores what it has and ends; once a listing was priced in the pass, a provider error
+  of a listing whose last refresh had already failed is not counted (Yahoo is up, that
+  listing is the problem), so listings that keep failing cannot make every pass give up; and the loop waits 15 minutes before the next one. A
   listing whose last failure was `unavailable` is skipped for 24 hours. When Yahoo quotes a
   listing in another currency than its market, a client-supplied currency is corrected to
   Yahoo's: the market in the new currency is created, priced with the quote just fetched,
@@ -124,7 +126,7 @@ stay visible. ADR 0007 reserved `market_price.last_error` for this work.
   one batched price lookup for every returned Portfolio and one FX lookup per distinct
   currency pair, never a provider. An asset with no stored price or no FX rate (a currency
   outside the catalog) gets 0 instead of failing the synchronization with a 500. A v1
-  upsert stores a price or average buy price of 0 as no value (NULL), so placeholders are
+  upsert stores a price or average buy price of 0 as no value (NULL), and the forward migration clears the zeros left by an older backend or a rollback (v2 validation rejects a 0), so placeholders are
   never persisted. Known limit: a v1 client that edits such a Portfolio sends the filled
   price back, and it is saved as a manual price.
 - `MarketDataService::get_market` reports storage failures as errors instead of
