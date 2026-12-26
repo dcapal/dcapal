@@ -432,7 +432,7 @@ impl MarketDataService {
         observed_at: Timestamp,
         fetched_at: Timestamp,
     ) {
-        self.update_listed_quote(symbol, |quote| {
+        self.update_cached_listed_quote(symbol, |quote| {
             quote.price = Some(price);
             quote.observed_at = Some(observed_at);
             quote.fetched_at = Some(fetched_at);
@@ -449,13 +449,13 @@ impl MarketDataService {
         failure: PriceFailure,
         failed_at: Timestamp,
     ) {
-        self.update_listed_quote(symbol, |quote| {
+        self.update_cached_listed_quote(symbol, |quote| {
             quote.failure = Some(failure);
             quote.failed_at = Some(failed_at);
         });
     }
 
-    fn update_listed_quote(&self, symbol: &str, update: impl FnOnce(&mut StoredQuote)) {
+    fn update_cached_listed_quote(&self, symbol: &str, update: impl FnOnce(&mut StoredQuote)) {
         // Not an invalidation: it only keeps reads that began before this update from
         // caching what they loaded.
         self.quote_epoch.fetch_add(1, Ordering::AcqRel);

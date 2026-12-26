@@ -31,11 +31,11 @@ use common::{FakeProvider, ProviderUrls, Reply, bearer_token, serve, store_liste
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const OBSERVED: i64 = 1_700_000_000;
+const OBSERVED_AT: i64 = 1_700_000_000;
 
 fn chart_reply(currency: &str, price: f64) -> Reply {
     Reply::ok(format!(
-        r#"{{"chart":{{"result":[{{"meta":{{"currency":"{currency}","regularMarketPrice":{price},"regularMarketTime":{OBSERVED},"longName":"Listed","instrumentType":"EQUITY"}}}}],"error":null}}}}"#
+        r#"{{"chart":{{"result":[{{"meta":{{"currency":"{currency}","regularMarketPrice":{price},"regularMarketTime":{OBSERVED_AT},"longName":"Listed","instrumentType":"EQUITY"}}}}],"error":null}}}}"#
     ))
 }
 
@@ -84,14 +84,14 @@ async fn reconciliation_keeps_listed_markets_and_both_eth_assets_coexist(
     for asset in [&eth, &btc, &eur, &usd] {
         repo.store_asset(asset).await?;
     }
-    let price = Some(Price::new(1.0, Timestamp::from_second(OBSERVED)?));
+    let price = Some(Price::new(1.0, Timestamp::from_second(OBSERVED_AT)?));
     for (base, quote) in [(&eth, &eur), (&btc, &eur), (&eth, &usd)] {
         let id = format!("{}/{}", base.id(), quote.id());
         repo.store_market(&Market::new(id, base.clone(), quote.clone(), price))
             .await?;
     }
-    store_listed_asset(&pool, "ETH", "USD", Some((30.0, OBSERVED))).await;
-    store_listed_asset(&pool, "VOD.L", "GBp", Some((71.5, OBSERVED))).await;
+    store_listed_asset(&pool, "ETH", "USD", Some((30.0, OBSERVED_AT))).await;
+    store_listed_asset(&pool, "VOD.L", "GBp", Some((71.5, OBSERVED_AT))).await;
     let both: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM market_price WHERE market_id = 'eth/usd'")
             .fetch_one(&pool)
@@ -147,12 +147,12 @@ async fn reconciliation_keeps_listed_markets_and_both_eth_assets_coexist(
 /// THEN the older observation never replaces the stored one and the newer one does.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_first_price_never_replaces_a_fresher_stored_price(pool: PgPool) {
-    store_listed_asset(&pool, "AAPL", "USD", Some((100.0, OBSERVED))).await;
+    store_listed_asset(&pool, "AAPL", "USD", Some((100.0, OBSERVED_AT))).await;
 
-    store_listed_asset(&pool, "AAPL", "USD", Some((90.0, OBSERVED - 60))).await;
+    store_listed_asset(&pool, "AAPL", "USD", Some((90.0, OBSERVED_AT - 60))).await;
     assert_eq!(stored_price_row(&pool, "aapl/usd").await.0, Some(100.0));
 
-    store_listed_asset(&pool, "AAPL", "USD", Some((110.0, OBSERVED + 60))).await;
+    store_listed_asset(&pool, "AAPL", "USD", Some((110.0, OBSERVED_AT + 60))).await;
     assert_eq!(stored_price_row(&pool, "aapl/usd").await.0, Some(110.0));
 }
 
@@ -208,7 +208,7 @@ async fn onboarding_stores_the_first_price_from_the_lookup_response(pool: PgPool
     let (price, observed, error) = stored_price_row(&pool, "vod.l/gbp").await;
     assert_eq!(
         (price, observed, error),
-        (Some(0.715), Some(OBSERVED), None)
+        (Some(0.715), Some(OBSERVED_AT), None)
     );
     let quote_assets: Vec<String> =
         sqlx::query_scalar("SELECT symbol FROM assets_data WHERE provider = 2 AND asset_class = 3")
@@ -234,8 +234,8 @@ async fn the_worker_refreshes_listed_prices_and_updates_the_cache_in_place(
 ) -> TestResult {
     store_listed_asset(&pool, "VOD.L", "GBp", None).await;
     store_listed_asset(&pool, "AAPL", "USD", None).await;
-    store_listed_asset(&pool, "BAD", "EUR", Some((10.0, OBSERVED - 600))).await;
-    store_listed_asset(&pool, "MOVED", "EUR", Some((5.0, OBSERVED - 600))).await;
+    store_listed_asset(&pool, "BAD", "EUR", Some((10.0, OBSERVED_AT - 600))).await;
+    store_listed_asset(&pool, "MOVED", "EUR", Some((5.0, OBSERVED_AT - 600))).await;
     // Yahoo itself vouched for this currency, so a mismatch is not corrected.
     sqlx::query("UPDATE assets_data SET metadata_source = 1 WHERE symbol = 'MOVED'")
         .execute(&pool)
@@ -290,12 +290,12 @@ async fn the_worker_refreshes_listed_prices_and_updates_the_cache_in_place(
 
     assert_eq!(
         stored_price_row(&pool, "vod.l/gbp").await,
-        (Some(1234.0 / 100.0), Some(OBSERVED), None)
+        (Some(1234.0 / 100.0), Some(OBSERVED_AT), None)
     );
     assert_eq!(stored_price_row(&pool, "aapl/usd").await.0, Some(190.5));
     assert_eq!(stored_price_row(&pool, "late/usd").await.0, Some(7.0));
     let (price, observed, error) = stored_price_row(&pool, "bad/eur").await;
-    assert_eq!((price, observed), (Some(10.0), Some(OBSERVED - 600)));
+    assert_eq!((price, observed), (Some(10.0), Some(OBSERVED_AT - 600)));
     assert!(error.unwrap().starts_with("providerError: "));
     let (price, _, error) = stored_price_row(&pool, "moved/eur").await;
     assert_eq!(price, Some(5.0));
@@ -308,7 +308,10 @@ async fn the_worker_refreshes_listed_prices_and_updates_the_cache_in_place(
     let after = service.current_prices(&refs).await?;
     assert_eq!(after[0].price, Some(190.5));
     assert_eq!(after[0].source, Some(QuoteSource::Provider));
-    assert_eq!(after[0].observed_at.map(|t| t.as_second()), Some(OBSERVED));
+    assert_eq!(
+        after[0].observed_at.map(|t| t.as_second()),
+        Some(OBSERVED_AT)
+    );
     assert_eq!(after[1].price, Some(10.0));
     assert_eq!(after[1].source, Some(QuoteSource::LastKnown));
     assert!(after[1].failure.is_some());
@@ -559,9 +562,9 @@ async fn unavailable_listings_are_skipped_for_a_day(pool: PgPool) -> TestResult 
 async fn a_client_supplied_currency_is_corrected_and_a_confirmed_one_is_not(
     pool: PgPool,
 ) -> TestResult {
-    store_listed_asset(&pool, "WRONG", "EUR", Some((5.0, OBSERVED - 600))).await;
-    store_listed_asset(&pool, "PENCE", "EUR", Some((6.0, OBSERVED - 600))).await;
-    store_listed_asset(&pool, "SURE", "EUR", Some((7.0, OBSERVED - 600))).await;
+    store_listed_asset(&pool, "WRONG", "EUR", Some((5.0, OBSERVED_AT - 600))).await;
+    store_listed_asset(&pool, "PENCE", "EUR", Some((6.0, OBSERVED_AT - 600))).await;
+    store_listed_asset(&pool, "SURE", "EUR", Some((7.0, OBSERVED_AT - 600))).await;
     sqlx::query(
         "UPDATE assets_data SET metadata_source = CASE WHEN symbol = 'SURE' THEN 1 ELSE 0 END",
     )

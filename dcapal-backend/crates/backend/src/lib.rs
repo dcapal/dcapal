@@ -282,7 +282,7 @@ impl DcaServer {
             let stop_rx = self.stop_tx.subscribe();
             let handle = spawn_supervised("PriceUpdater", async move {
                 let worker = PriceUpdaterWorker::new(&ctx, Duration::from_secs(5 * 60));
-                worker.run_markets(stop_rx).await
+                worker.run_market_price_updates(stop_rx).await
             });
             self.worker_handlers.push(handle);
         }
@@ -291,7 +291,7 @@ impl DcaServer {
             let stop_rx = self.stop_tx.subscribe();
             let handle = spawn_supervised("ListedPriceUpdater", async move {
                 let worker = PriceUpdaterWorker::new(&ctx, Duration::from_secs(5 * 60));
-                worker.run_listed(stop_rx).await
+                worker.run_listed_price_updates(stop_rx).await
             });
             self.worker_handlers.push(handle);
         }

@@ -115,9 +115,9 @@ impl PriceUpdaterWorker {
 
     /// Refreshes the crypto and FX markets every period until `stop_token` fires.
     ///
-    /// Independent of [`Self::run_listed`]: a pass here is paced and can last far longer
+    /// Independent of [`Self::run_listed_price_updates`]: a pass here is paced and can last far longer
     /// than a period, and must not delay the listed refreshes.
-    pub async fn run_markets(&self, mut stop_token: StopToken) -> Result<()> {
+    pub async fn run_market_price_updates(&self, mut stop_token: StopToken) -> Result<()> {
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -139,7 +139,7 @@ impl PriceUpdaterWorker {
 
     /// Refreshes the Yahoo listed assets every period until `stop_token` fires, waiting
     /// [`LISTED_BACKOFF`] instead after a pass that gave up on provider errors.
-    pub async fn run_listed(&self, mut stop_token: StopToken) -> Result<()> {
+    pub async fn run_listed_price_updates(&self, mut stop_token: StopToken) -> Result<()> {
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -300,7 +300,7 @@ impl PriceUpdaterWorker {
 /// After [`ListedPassPolicy::provider_error_limit`] consecutive provider errors the
 /// pending results are flushed and the pass ends with [`ListedPassOutcome::GaveUp`]; an
 /// answer of any other kind resets the count. A listing quoted in another currency than
-/// its market is handled by [`heal_currency`].
+/// its market is handled by [`correct_listed_currency`].
 pub async fn update_listed_prices(
     repo: &MarketDataRepository,
     service: &MarketDataService,
@@ -322,14 +322,14 @@ pub async fn update_listed_prices(
     let mut outcome = ListedPassOutcome::Completed;
     for market in markets {
         let failure = match fetch_listed_price(yahoo, &market).await {
-            Ok(ListedFetch::Priced(price)) => {
+            Ok(ListedFetchOutcome::Priced(price)) => {
                 consecutive_provider_errors = 0;
                 prices.push((market, price));
                 None
             }
-            Ok(ListedFetch::OtherCurrency { quote, failure }) => {
+            Ok(ListedFetchOutcome::OtherCurrency { quote, failure }) => {
                 consecutive_provider_errors = 0;
-                if heal_currency(repo, service, &market, &quote).await {
+                if correct_listed_currency(repo, service, &market, &quote).await {
                     None
                 } else {
                     Some((market, failure))
@@ -371,7 +371,7 @@ pub async fn update_listed_prices(
 }
 
 /// What Yahoo answered for a listed market.
-enum ListedFetch {
+enum ListedFetchOutcome {
     /// A price in the currency of the market.
     Priced(Price),
     /// A price in another currency than the market's.
@@ -390,7 +390,7 @@ enum ListedFetch {
 async fn fetch_listed_price(
     yahoo: &YahooProvider,
     market: &ListedMarket,
-) -> std::result::Result<ListedFetch, PriceFailure> {
+) -> std::result::Result<ListedFetchOutcome, PriceFailure> {
     let quote = yahoo
         .fetch_listed_quote(&market.symbol, Admission::Wait)
         .await?;
@@ -400,9 +400,9 @@ async fn fetch_listed_price(
             "Yahoo quotes {} in {} instead of {}",
             market.symbol, normalized.currency, market.quote_currency
         ));
-        return Ok(ListedFetch::OtherCurrency { quote, failure });
+        return Ok(ListedFetchOutcome::OtherCurrency { quote, failure });
     }
-    Ok(ListedFetch::Priced(Price::new(
+    Ok(ListedFetchOutcome::Priced(Price::new(
         normalized.price,
         normalized.observed_at,
     )))
@@ -419,7 +419,7 @@ async fn fetch_listed_price(
 ///
 /// The asset row is written directly, not through `CachedAssetDirectory`, whose
 /// 10-minute cache lifetime bounds how long readers still see the old currency.
-async fn heal_currency(
+async fn correct_listed_currency(
     repo: &MarketDataRepository,
     service: &MarketDataService,
     market: &ListedMarket,

@@ -51,7 +51,7 @@ pub enum PortfolioServiceError {
     #[error("portfolio synchronization conflict")]
     Conflict(#[source] PortfolioRepositoryError),
     #[error("stored prices could not be read to fill the v1 response")]
-    StoredPrices(#[source] crate::error::DcaError),
+    MarketData(#[source] crate::error::DcaError),
     #[error("referenced assets could not be onboarded")]
     Asset(#[source] AssetDirectoryError),
     #[error("the saved Portfolio {0} is missing from its own synchronization result")]
@@ -247,7 +247,7 @@ impl PortfolioService {
             return Ok(());
         }
         let Some(market_data) = &self.market_data else {
-            zero_unpriced(portfolios);
+            zero_missing_prices(portfolios);
             return Ok(());
         };
 
@@ -257,7 +257,7 @@ impl PortfolioService {
             market_data
                 .stored_prices(&references)
                 .await
-                .map_err(PortfolioServiceError::StoredPrices)?
+                .map_err(PortfolioServiceError::MarketData)?
         };
         let stored: HashMap<AssetRef, (f64, String)> = quotes
             .into_iter()
@@ -287,7 +287,7 @@ impl PortfolioService {
             let fx = market_data
                 .fx_rate(&base, &quote)
                 .await
-                .map_err(PortfolioServiceError::StoredPrices)?;
+                .map_err(PortfolioServiceError::MarketData)?;
             if let Some(rate) = fx.rate.filter(|rate| *rate > 0.0) {
                 rates.insert((base, quote), rate);
             }
@@ -442,7 +442,7 @@ impl PortfolioServiceError {
 }
 
 /// Prices every asset without a manual price 0, when no market data is available.
-fn zero_unpriced(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
+fn zero_missing_prices(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
     for (_, assets) in portfolios {
         for asset in assets.iter_mut().filter(|a| a.manual_price.is_none()) {
             asset.manual_price = Some(Decimal::ZERO);
