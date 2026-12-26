@@ -3,9 +3,9 @@
 use axum::{
     Json,
     extract::{Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
-use hyper::StatusCode;
 use jiff::Timestamp;
 use tracing::info;
 use uuid::Uuid;

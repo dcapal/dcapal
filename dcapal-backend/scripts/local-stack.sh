@@ -11,7 +11,7 @@ LOCAL_ENV_FILE="${LOCAL_ENV_FILE:-$BACKEND_DIR/docker/local.env}"
 SUPABASE_ENV_FILE="$LOCAL_STATE_DIR/supabase.env"
 SUPABASE_WORKDIR="$BACKEND_DIR/config"
 WASM_PACK_VERSION="0.13.1"
-WASM_BINDGEN_VERSION="0.2.126"
+WASM_BINDGEN_VERSION="0.2.131"
 SUPABASE_VERSION="2.110.0"
 TOOL_ROOT="$LOCAL_STATE_DIR/rust-tools"
 TOOL_BIN="$TOOL_ROOT/bin"
@@ -121,6 +121,7 @@ install_node_dependencies() {
   local stamp="$LOCAL_STATE_DIR/pnpm-install.stamp"
   if [[ -f "$ROOT_DIR/node_modules/.modules.yaml" \
     && "$stamp" -nt "$ROOT_DIR/pnpm-lock.yaml" \
+    && "$stamp" -nt "$ROOT_DIR/pnpm-workspace.yaml" \
     && "$stamp" -nt "$ROOT_DIR/package.json" \
     && "$stamp" -nt "$ROOT_DIR/dcapal-frontend/package.json" \
     && "$stamp" -nt "$ROOT_DIR/packages/api-client/package.json" ]]; then

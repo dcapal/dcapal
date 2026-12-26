@@ -24,6 +24,10 @@ const config: StorybookConfig = {
     options: {},
   },
 
+  // Keep component documentation in the builder to avoid recursive file watches
+  // exhausting file descriptors during builds on macOS.
+  ...(process.platform === "darwin" ? { features: { docgenServer: false } } : {}),
+
   core: {
     disableTelemetry: true,
   },

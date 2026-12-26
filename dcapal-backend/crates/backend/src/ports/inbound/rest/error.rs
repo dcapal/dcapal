@@ -1,8 +1,8 @@
+use axum::http::StatusCode;
 use axum::{
     Json,
     response::{IntoResponse, Response},
 };
-use hyper::StatusCode;
 
 use crate::{
     app::{
