@@ -41,6 +41,15 @@ pub struct Providers {
     /// Root URL that replaces `https://api.kraken.com` (for local fakes and proxies).
     #[serde(default)]
     pub kraken_base_url: Option<String>,
+    /// Yahoo quote requests per second of the listed-asset price worker; `0` turns the
+    /// worker off.
+    #[serde(default = "default_listed_refresh_per_second")]
+    pub listed_refresh_per_second: u32,
+}
+
+/// Supplies the listed-asset request rate when the configuration omits it.
+fn default_listed_refresh_per_second() -> u32 {
+    5
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

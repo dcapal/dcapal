@@ -162,6 +162,7 @@ impl dcapal_backend::ports::outbound::adapter::AssetProvider for NewcoProvider {
                 asset_class: AssetClass::Equity,
             },
             name_authoritative: true,
+            first_quote: None,
         }))
     }
 }
@@ -413,6 +414,53 @@ async fn find_owners_includes_soft_deleted_rows_and_omits_unknown_ids(
     assert_eq!(owners.get(&PORTFOLIO_ID), Some(&USER_ID));
     assert_eq!(owners.len(), 1);
 
+    Ok(())
+}
+
+/// GIVEN a user with a live Portfolio holding assets and a second, soft-deleted Portfolio,
+/// WHEN each is loaded alone, together with an unknown identifier,
+/// THEN the live one is returned with its owner and the same content the user snapshot holds
+/// for it, the tombstone has no content, the unknown identifier is absent, and no other
+/// Portfolio of the user is part of the answer.
+#[sqlx::test(migrations = "../../migrations", fixtures("users", "portfolio"))]
+async fn load_portfolio_reads_only_the_requested_portfolio_with_its_owner(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    sqlx::query(
+        "INSERT INTO portfolios (id, user_id, name, currency, deleted, last_updated_at)
+         VALUES ($1, $2, 'Gone', 'EUR', TRUE, '2025-01-01T00:00:00Z')",
+    )
+    .bind(SECOND_PORTFOLIO_ID)
+    .bind(USER_ID)
+    .execute(&pool)
+    .await?;
+    let repository = SqlxPortfolioRepository::new(pool);
+
+    let live = repository
+        .load_portfolio(PORTFOLIO_ID)
+        .await?
+        .expect("the live Portfolio exists");
+    let tombstone = repository
+        .load_portfolio(SECOND_PORTFOLIO_ID)
+        .await?
+        .expect("the tombstone exists");
+    let unknown = repository
+        .load_portfolio(Uuid::from_u128(0x10000000000000000000000000000099))
+        .await?;
+
+    let snapshot = repository.load_sync_snapshot(USER_ID).await?;
+    assert_eq!(snapshot.portfolios.len(), 2);
+    assert_eq!(live.owner, USER_ID);
+    assert_eq!(live.portfolio.id, PORTFOLIO_ID);
+    assert!(live.portfolio.content.is_some());
+    assert_eq!(
+        Some(&live.portfolio),
+        snapshot.portfolios.iter().find(|p| p.id == PORTFOLIO_ID)
+    );
+    assert_eq!(tombstone.owner, USER_ID);
+    assert!(tombstone.portfolio.is_deleted());
+    assert!(tombstone.portfolio.content.is_none());
+    assert!(unknown.is_none());
     Ok(())
 }
 

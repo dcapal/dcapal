@@ -36,6 +36,7 @@ export * from './importPortfolioBodyFees';
 export * from './importPortfolioBodyFeesFeeStructure';
 export * from './importPortfolioBodyQuoteCcy';
 export * from './importPortfolioResponse';
+export * from './importPortfolioV2Request';
 export * from './lookupAssetsV2Params';
 export * from './lookupAssetsV2Response';
 export * from './portfolioAssetRequest';

@@ -60,6 +60,22 @@ const getLastFourDays = () => {
   };
 };
 
+/**
+ * Currencies Yahoo quotes in a minor unit (pence, cents, agorot), keyed by the
+ * case-sensitive code Yahoo reports and mapped to their major currency.
+ * Mirrors `MINOR_UNITS` in the backend's listed-price domain.
+ */
+const MINOR_UNITS: ReadonlyMap<string, string> = new Map([
+  ["GBp", "gbp"],
+  ["GBX", "gbp"],
+  ["ZAc", "zar"],
+  ["ILA", "ils"],
+  ["ILa", "ils"],
+]);
+
+/** Number of minor units in one major unit. */
+const MINOR_PER_MAJOR = 100;
+
 const isValidClosePrice = (value: number | null): value is number =>
   typeof value === "number" && Number.isFinite(value) && value !== 0;
 
@@ -83,7 +99,10 @@ export const fetchYahooPrice = async ({
   const response = await getAssetsChart(symbol, getLastFourDays(), { signal });
   const chart = response.data.chart;
   const result = chart?.result?.[0];
-  const baseCcy = result?.meta?.currency?.toLowerCase();
+  const quotedCcy = result?.meta?.currency;
+  // Minor units must be matched before lowercasing: `GBp` is pence, `GBP` pounds.
+  const minorUnitCcy = quotedCcy ? MINOR_UNITS.get(quotedCcy) : undefined;
+  const baseCcy = minorUnitCcy ?? quotedCcy?.toLowerCase();
   const supportedCurrencies = validCcys.map((ccy) => ccy.toLowerCase());
 
   if (!result || !baseCcy || !supportedCurrencies.includes(baseCcy)) {
@@ -91,13 +110,16 @@ export const fetchYahooPrice = async ({
   }
 
   const closePrices = result.indicators?.quote?.[0]?.close;
-  const price = Array.isArray(closePrices)
+  const closePrice = Array.isArray(closePrices)
     ? [...closePrices].reverse().find(isValidClosePrice)
     : undefined;
 
-  if (price === undefined) {
+  if (closePrice === undefined) {
     throw new Error(FetchError.BAD_DATA);
   }
+
+  const price =
+    minorUnitCcy === undefined ? closePrice : closePrice / MINOR_PER_MAJOR;
 
   if (baseCcy === quote.toLowerCase()) {
     return { price, baseCcy };

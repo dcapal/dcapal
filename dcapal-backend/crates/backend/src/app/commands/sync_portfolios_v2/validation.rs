@@ -60,7 +60,7 @@ const MESSAGE_DUPLICATE_ASSET_TARGET: &str = "duplicate Portfolio Asset target";
 /// Message for a sync that would onboard more new assets than allowed.
 pub(super) const MESSAGE_TOO_MANY_NEW_ASSETS: &str =
     "introduces too many new assets in one synchronization; sync fewer new assets at a time";
-pub(super) const MESSAGE_UNRESOLVED_ASSET: &str = "is not a known asset";
+pub const MESSAGE_UNRESOLVED_ASSET: &str = "is not a known asset";
 const MESSAGE_MAX_AT_LEAST_MIN: &str = "must be greater than or equal to minFee";
 
 /// One semantic validation issue. The REST boundary renders its path.
@@ -87,12 +87,12 @@ impl ValidationError {
 }
 
 /// A lazily-rendered field path composed of static field names and indexes.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct FieldPath {
     segments: Vec<PathSegment>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum PathSegment {
     Field(&'static str),
     Index(usize),

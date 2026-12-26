@@ -40,7 +40,10 @@ fn build_v1_openapi_router() -> OpenApiRouter<AppContext> {
 }
 
 fn build_v2_openapi_router() -> OpenApiRouter<AppContext> {
-    OpenApiRouter::new().routes(routes!(handlers::sync_portfolios_v2::sync_portfolios))
+    OpenApiRouter::new()
+        .routes(routes!(handlers::sync_portfolios_v2::sync_portfolios))
+        .routes(routes!(handlers::portfolios_v2::import::import_portfolio))
+        .routes(routes!(handlers::portfolios_v2::clone::clone_portfolio))
 }
 
 fn build_markets_v2_openapi_router() -> OpenApiRouter<AppContext> {

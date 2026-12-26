@@ -1,16 +1,17 @@
 use std::collections::HashSet;
 
 use dcapal_backend::{
-    app::domain::entity::{Asset, AssetKind, Crypto, Fiat, Market, Price},
-    config::PriceProvider,
+    app::domain::entity::{Asset, AssetKind, Crypto, Fiat, Market, MarketKey, Price},
     ports::outbound::repository::{
         ImportedRepository, MiscRepository, StatsRepository,
-        market_data::{MarketDataRepository, MarketPriceUpdate},
+        market_data::{MarketDataRepository, MarketPriceFailure, MarketPriceUpdate},
         postgres::types::Provider as DbProvider,
     },
 };
 use jiff::{civil::date, tz::TimeZone};
 use sqlx::PgPool;
+
+mod common;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -46,16 +47,17 @@ async fn seed_catalog(repo: &MarketDataRepository) -> TestResult {
     Ok(())
 }
 
-fn update<'a>(
-    market_id: &'a String,
-    price: Price,
-    provider: PriceProvider,
-) -> MarketPriceUpdate<'a> {
-    MarketPriceUpdate {
-        market_id,
-        price,
-        provider,
+/// The key of a market whose base is `base`: fiat bases are Yahoo's, others Kraken's.
+fn key(id: &str) -> MarketKey {
+    if ["eur/", "usd/"].iter().any(|fiat| id.starts_with(fiat)) {
+        MarketKey::yahoo(id)
+    } else {
+        MarketKey::kraken(id)
     }
+}
+
+fn update(market: &MarketKey, price: Price) -> MarketPriceUpdate<'_> {
+    MarketPriceUpdate { key: market, price }
 }
 
 async fn seed_market(
@@ -65,11 +67,8 @@ async fn seed_market(
     price: Option<Price>,
 ) -> TestResult {
     let id = dcapal_backend::app::domain::entity::market_id(base.id(), quote.id());
-    repo.store_market(
-        &Market::new(id, base.clone(), quote.clone(), price),
-        PriceProvider::Kraken,
-    )
-    .await?;
+    repo.store_market(&Market::new(id, base.clone(), quote.clone(), price))
+        .await?;
     Ok(())
 }
 
@@ -181,25 +180,22 @@ async fn markets_are_read_with_assets_and_optional_price(pool: PgPool) -> TestRe
     seed_market(&repo, &btc, &eur, Some(price(50_000.5, 1))).await?;
     seed_market(&repo, &eth, &eur, None).await?;
 
-    let btceur = repo.find_market(&"btc/eur".to_string()).await?.unwrap();
+    let btceur = repo.find_market(&key("btc/eur")).await?.unwrap();
     assert_eq!(btceur.pair, "BTC/EUR");
     let stored = btceur.price().unwrap();
     assert_eq!((stored.price, stored.ts), (50_000.5, price(0.0, 1).ts));
     assert!(
-        repo.find_market(&"eth/eur".to_string())
+        repo.find_market(&key("eth/eur"))
             .await?
             .unwrap()
             .price()
             .is_none()
     );
-    assert!(repo.find_market(&"nope".to_string()).await?.is_none());
+    assert!(repo.find_market(&key("nope/eur")).await?.is_none());
 
-    let (a, b, c) = (
-        "eth/eur".to_string(),
-        "nope".to_string(),
-        "btc/eur".to_string(),
-    );
-    let found = repo.find_markets(&[&a, &b, &c]).await?;
+    let found = repo
+        .find_markets(&[key("eth/eur"), key("nope/eur"), key("btc/eur")])
+        .await?;
     assert_eq!(
         found.iter().map(Option::is_some).collect::<Vec<_>>(),
         [true, false, true]
@@ -218,17 +214,13 @@ async fn batch_upsert_replaces_prices_and_skips_unknown_markets(pool: PgPool) ->
     seed_market(&repo, &btc, &eur, Some(price(1.0, 0))).await?;
     seed_market(&repo, &eth, &eur, None).await?;
 
-    let (btceur, etheur, gone) = (
-        "btc/eur".to_string(),
-        "eth/eur".to_string(),
-        "gone".to_string(),
-    );
+    let (btceur, etheur, gone) = (key("btc/eur"), key("eth/eur"), key("gone/eur"));
     let stored = repo
         .upsert_prices(&[
-            update(&btceur, price(2.0, 1), PriceProvider::Kraken),
-            update(&btceur, price(3.0, 2), PriceProvider::Yahoo),
-            update(&etheur, price(f64::NAN, 2), PriceProvider::Kraken),
-            update(&gone, price(9.0, 2), PriceProvider::Kraken),
+            update(&btceur, price(2.0, 1)),
+            update(&btceur, price(3.0, 2)),
+            update(&etheur, price(f64::NAN, 2)),
+            update(&gone, price(9.0, 2)),
         ])
         .await?;
 
@@ -240,7 +232,8 @@ async fn batch_upsert_replaces_prices_and_skips_unknown_markets(pool: PgPool) ->
         sqlx::query_as("SELECT provider, last_error FROM market_price WHERE price = 3")
             .fetch_one(&pool)
             .await?;
-    assert_eq!((provider, error), (i16::from(DbProvider::YF), None));
+    // The provider of a market is its base asset's: a price never changes it.
+    assert_eq!((provider, error), (i16::from(DbProvider::Kraken), None));
     Ok(())
 }
 
@@ -251,7 +244,7 @@ async fn prices_round_trip_exactly(pool: PgPool) -> TestResult {
     seed_catalog(&repo).await?;
     let (btc, eur) = (crypto("btc"), fiat("eur", "Euro"));
     seed_market(&repo, &btc, &eur, None).await?;
-    let id = "btc/eur".to_string();
+    let id = key("btc/eur");
 
     for value in [
         1e-9,
@@ -260,8 +253,7 @@ async fn prices_round_trip_exactly(pool: PgPool) -> TestResult {
         1.7e300,
         f64::MIN_POSITIVE,
     ] {
-        repo.upsert_prices(&[update(&id, price(value, 0), PriceProvider::Kraken)])
-            .await?;
+        repo.upsert_prices(&[update(&id, price(value, 0))]).await?;
         let read = repo.find_market(&id).await?.unwrap().price().unwrap().price;
         assert_eq!(read.to_bits(), value.to_bits(), "{value}");
     }
@@ -274,7 +266,9 @@ async fn large_worker_batch_is_stored(pool: PgPool) -> TestResult {
     let repo = MarketDataRepository::new(pool);
     seed_catalog(&repo).await?;
     let eur = fiat("eur", "Euro");
-    let ids = (0..600).map(|i| format!("a{i}/eur")).collect::<Vec<_>>();
+    let ids = (0..600)
+        .map(|i| key(&format!("a{i}/eur")))
+        .collect::<Vec<_>>();
     for i in 0..600 {
         let base = crypto(&format!("a{i}"));
         repo.store_asset(&base).await?;
@@ -284,7 +278,7 @@ async fn large_worker_batch_is_stored(pool: PgPool) -> TestResult {
     let updates = ids
         .iter()
         .enumerate()
-        .map(|(i, id)| update(id, price(i as f64 + 1.0, 0), PriceProvider::Kraken))
+        .map(|(i, id)| update(id, price(i as f64 + 1.0, 0)))
         .collect::<Vec<_>>();
     assert_eq!(repo.upsert_prices(&updates).await?, 600);
     assert!(
@@ -313,23 +307,28 @@ async fn reconciliation_deletes_only_crypto_markets_outside_the_snapshot(
     );
     seed_market(&repo, &btc, &eur, Some(price(1.0, 0))).await?;
     seed_market(&repo, &eth, &eur, Some(price(2.0, 0))).await?;
-    repo.store_market(
-        &Market::new("eur/usd".into(), eur.clone(), usd, Some(price(1.1, 0))),
-        PriceProvider::Yahoo,
-    )
+    repo.store_market(&Market::new(
+        "eur/usd".into(),
+        eur.clone(),
+        usd,
+        Some(price(1.1, 0)),
+    ))
     .await?;
 
     assert!(repo.delete_markets_not_in(&HashSet::new()).await.is_err());
     assert_eq!(repo.load_markets().await?.len(), 3);
 
     let keep = HashSet::from(["btc/eur".to_string()]);
-    assert_eq!(repo.delete_markets_not_in(&keep).await?, ["eth/eur"]);
+    assert_eq!(
+        repo.delete_markets_not_in(&keep).await?,
+        [MarketKey::kraken("eth/eur")]
+    );
     assert_eq!(repo.load_markets().await?.len(), 2);
     let prices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM market_price")
         .fetch_one(&pool)
         .await?;
     assert_eq!(prices, 2);
-    assert!(repo.find_market(&"eur/usd".to_string()).await?.is_some());
+    assert!(repo.find_market(&key("eur/usd")).await?.is_some());
     Ok(())
 }
 
@@ -411,18 +410,14 @@ async fn store_markets_inserts_a_batch_regardless_of_order(pool: PgPool) -> Test
     let etheur = Market::new("eth/eur".into(), eth, eur, None);
 
     repo.store_markets(&[]).await?;
-    repo.store_markets(&[
-        (&etheur, PriceProvider::Kraken),
-        (&btceur, PriceProvider::Kraken),
-        (&btceur_newer, PriceProvider::Kraken),
-    ])
-    .await?;
+    repo.store_markets(&[&etheur, &btceur, &btceur_newer])
+        .await?;
 
     assert_eq!(repo.load_markets().await?.len(), 2);
-    let stored = repo.find_market(&"btc/eur".to_string()).await?.unwrap();
+    let stored = repo.find_market(&key("btc/eur")).await?.unwrap();
     assert_eq!(stored.price().unwrap().price, 3.0);
     assert!(
-        repo.find_market(&"eth/eur".to_string())
+        repo.find_market(&key("eth/eur"))
             .await?
             .unwrap()
             .price()
@@ -447,12 +442,7 @@ async fn store_markets_rolls_back_the_whole_batch_on_a_missing_asset(pool: PgPoo
     );
     let orphan = Market::new("doge/eur".to_string(), crypto("doge"), eur, None);
 
-    let result = repo
-        .store_markets(&[
-            (&valid, PriceProvider::Kraken),
-            (&orphan, PriceProvider::Kraken),
-        ])
-        .await;
+    let result = repo.store_markets(&[&valid, &orphan]).await;
 
     assert!(
         matches!(result, Err(dcapal_backend::error::DcaError::RepositoryStoreFailure(id, _)) if id == "doge/eur")
@@ -471,13 +461,7 @@ async fn store_catalog_is_all_or_nothing(pool: PgPool) -> TestResult {
     let broken = Market::new("eurchf".into(), eur.clone(), fiat("chf", "Franc"), None);
 
     let failed = repo
-        .store_catalog(
-            &[usd.clone(), eur.clone()],
-            &[
-                (&eurusd, PriceProvider::Yahoo),
-                (&broken, PriceProvider::Yahoo),
-            ],
-        )
+        .store_catalog(&[usd.clone(), eur.clone()], &[&eurusd, &broken])
         .await;
     assert!(failed.is_err());
     let assets: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assets_data")
@@ -485,8 +469,7 @@ async fn store_catalog_is_all_or_nothing(pool: PgPool) -> TestResult {
         .await?;
     assert_eq!(assets, 0);
 
-    repo.store_catalog(&[usd, eur], &[(&eurusd, PriceProvider::Yahoo)])
-        .await?;
+    repo.store_catalog(&[usd, eur], &[&eurusd]).await?;
     assert_eq!(repo.load_markets().await?.len(), 1);
     Ok(())
 }
@@ -554,17 +537,17 @@ async fn recorded_failure_keeps_the_last_known_price_until_a_new_price_clears_it
         Some(price(40_000.5, 1)),
     )
     .await?;
-    let market_id = "btc/eur".to_string();
+    let market = key("btc/eur");
     let failure = PriceFailure::provider_error("Kraken answered HTTP 503");
 
     let recorded = repo
         .record_price_failures(&[
             MarketPriceFailure {
-                market_id: &market_id,
+                key: &market,
                 failure: &failure,
             },
             MarketPriceFailure {
-                market_id: &"unknown".to_string(),
+                key: &key("unknown/eur"),
                 failure: &failure,
             },
         ])
@@ -579,11 +562,7 @@ async fn recorded_failure_keeps_the_last_known_price_until_a_new_price_clears_it
     );
     assert!(has_error_time);
 
-    let fresh = [update(
-        &market_id,
-        price(41_000.0, 5),
-        PriceProvider::Kraken,
-    )];
+    let fresh = [update(&market, price(41_000.0, 5))];
     repo.upsert_prices(&fresh).await?;
     let (stored_price, error, has_error_time) = price_and_error(&pool).await?;
     assert_eq!(stored_price.as_deref(), Some("41000"));
@@ -605,12 +584,10 @@ async fn non_positive_prices_are_never_stored(pool: PgPool) -> TestResult {
         Some(price(10.0, 1)),
     )
     .await?;
-    let id = "btc/eur".to_string();
+    let id = key("btc/eur");
 
     for bad in [0.0, -3.0, f64::NAN, f64::INFINITY] {
-        let stored = repo
-            .upsert_prices(&[update(&id, price(bad, 9), PriceProvider::Kraken)])
-            .await?;
+        let stored = repo.upsert_prices(&[update(&id, price(bad, 9))]).await?;
         assert_eq!(stored, 0, "{bad}");
     }
 
@@ -688,12 +665,14 @@ async fn stored_non_positive_prices_read_as_unavailable(pool: PgPool) -> TestRes
         .execute(&pool)
         .await?;
 
-    let quotes = repo.find_market_quotes(&["btc/eur", "eth/eur"]).await?;
+    let quotes = repo
+        .find_market_quotes(&[key("btc/eur"), key("eth/eur")])
+        .await?;
 
     for id in ["btc/eur", "eth/eur"] {
-        assert_eq!(quotes[id].price, None, "{id}");
+        assert_eq!(quotes[&key(id)].price, None, "{id}");
         assert_eq!(
-            quotes[id].failure.as_ref().unwrap().kind,
+            quotes[&key(id)].failure.as_ref().unwrap().kind,
             FailureKind::Unavailable
         );
     }
@@ -740,7 +719,7 @@ async fn markets_store_their_v1_id_and_foreign_keys_are_indexed(pool: PgPool) ->
     let indexes: Vec<String> = sqlx::query_scalar(
         "SELECT indexname FROM pg_indexes
          WHERE indexname IN ('market_price_quote_asset_id_idx', 'portfolio_asset_assets_data_id_idx',
-                             'market_price_market_id_key')
+                             'market_price_provider_market_id_key')
          ORDER BY indexname",
     )
     .fetch_all(&pool)
@@ -765,7 +744,7 @@ async fn pairs_with_equal_concatenated_symbols_coexist(pool: PgPool) -> TestResu
             crypto(quote),
             Some(price(value, 1)),
         );
-        repo.store_market(&market, PriceProvider::Kraken).await?;
+        repo.store_market(&market).await?;
     }
 
     let rows: Vec<(String, Option<String>)> =
@@ -794,5 +773,164 @@ async fn assets_with_a_slash_in_their_symbol_are_skipped(pool: PgPool) -> TestRe
 
     assert!(repo.find_asset(&"btc".to_string()).await?.is_some());
     assert!(repo.find_asset(&"a/b".to_string()).await?.is_none());
+    Ok(())
+}
+
+/// Stores the Kraken `ETH/USD` market (price 3000) and, with the same market id, the market of
+/// a Yahoo "ETH" equity quoted in USD (price 30).
+async fn seed_two_eth_markets(pool: &PgPool, repo: &MarketDataRepository) -> TestResult {
+    seed_catalog(repo).await?;
+    seed_market(
+        repo,
+        &crypto("eth"),
+        &fiat("usd", "US Dollar"),
+        Some(price(3000.0, 1)),
+    )
+    .await?;
+    common::store_listed_asset(pool, "ETH", "USD", Some((30.0, 1_700_000_000))).await;
+    Ok(())
+}
+
+/// The stored price of the market `eth/usd` of a provider code.
+async fn eth_usd_price(pool: &PgPool, provider: i16) -> sqlx::Result<Option<f64>> {
+    sqlx::query_scalar(
+        "SELECT price::float8 FROM market_price WHERE provider = $1 AND market_id = 'eth/usd'",
+    )
+    .bind(provider)
+    .fetch_one(pool)
+    .await
+}
+
+/// GIVEN a Kraken `eth/usd` market and a Yahoo `eth/usd` market (an equity named ETH),
+/// WHEN a price is upserted for the Kraken key and a failure is recorded for the Yahoo key,
+/// THEN each statement touches only the row of its own provider: the Kraken price changes and
+/// keeps no error, the Yahoo price is kept and carries the failure.
+#[sqlx::test(migrations = "../../migrations")]
+async fn price_and_failure_updates_hit_only_the_intended_provider(pool: PgPool) -> TestResult {
+    let repo = MarketDataRepository::new(pool.clone());
+    seed_two_eth_markets(&pool, &repo).await?;
+    let (kraken, yahoo) = (MarketKey::kraken("eth/usd"), MarketKey::yahoo("eth/usd"));
+
+    repo.upsert_prices(&[update(&kraken, price(3100.0, 5))])
+        .await?;
+    let failure = dcapal_backend::app::domain::market_quote::PriceFailure::provider_error("503");
+    repo.record_price_failures(&[MarketPriceFailure {
+        key: &yahoo,
+        failure: &failure,
+    }])
+    .await?;
+
+    assert_eq!(eth_usd_price(&pool, 1).await?, Some(3100.0));
+    assert_eq!(eth_usd_price(&pool, 2).await?, Some(30.0));
+    let errors: Vec<(i16, Option<String>)> = sqlx::query_as(
+        "SELECT provider, last_error FROM market_price WHERE market_id = 'eth/usd' ORDER BY provider",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(errors[0], (1, None));
+    assert_eq!(errors[1].0, 2);
+    assert!(errors[1].1.as_deref().unwrap().starts_with("providerError"));
+    Ok(())
+}
+
+/// GIVEN a Kraken `eth/usd` market and a Yahoo `eth/usd` market,
+/// WHEN markets and quotes are read by key and the Kraken snapshot reconciles,
+/// THEN every lookup answers the market of the requested provider only (the Yahoo listing is
+/// not a catalog market), and reconciliation deletes the Kraken market without touching the
+/// Yahoo one.
+#[sqlx::test(migrations = "../../migrations")]
+async fn lookups_and_reconciliation_are_scoped_to_the_provider(pool: PgPool) -> TestResult {
+    let repo = MarketDataRepository::new(pool.clone());
+    seed_two_eth_markets(&pool, &repo).await?;
+    let (kraken, yahoo) = (MarketKey::kraken("eth/usd"), MarketKey::yahoo("eth/usd"));
+
+    assert_eq!(
+        repo.find_market(&kraken)
+            .await?
+            .unwrap()
+            .price()
+            .unwrap()
+            .price,
+        3000.0
+    );
+    assert!(repo.find_market(&yahoo).await?.is_none());
+    let found = repo.find_markets(&[yahoo.clone(), kraken.clone()]).await?;
+    assert_eq!(
+        found.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [false, true]
+    );
+    let quotes = repo
+        .find_market_quotes(&[kraken.clone(), yahoo.clone()])
+        .await?;
+    assert_eq!(quotes.len(), 1);
+    assert_eq!(quotes[&kraken].price, Some(3000.0));
+
+    let deleted = repo
+        .delete_markets_not_in(&HashSet::from(["btc/usd".to_string()]))
+        .await?;
+    assert_eq!(deleted, [kraken]);
+    assert_eq!(eth_usd_price(&pool, 2).await?, Some(30.0));
+    Ok(())
+}
+
+/// GIVEN stored markets of every feed in every price state: a fresh crypto price, a crypto
+/// market without a price, a crypto price refreshed two hours ago, a crypto price whose last
+/// refresh failed and is also two hours old, a fresh FX rate, and a priced and an unpriced
+/// listed asset (whose observation time is a year old, as when its stock market is closed),
+/// WHEN the stored prices are counted with a one hour threshold,
+/// THEN each market is counted once, in its feed, under the first state that applies
+/// (unpriced, failing, outdated, ok), and the listed observation time does not make it outdated.
+#[sqlx::test(migrations = "../../migrations")]
+async fn stored_prices_are_counted_once_by_feed_and_state(pool: PgPool) -> TestResult {
+    use dcapal_backend::app::infra::stats::{PriceFeed, PriceState};
+    let repo = MarketDataRepository::new(pool.clone());
+    seed_catalog(&repo).await?;
+    repo.store_asset(&crypto("ltc")).await?;
+    repo.store_asset(&crypto("xrp")).await?;
+    let eur = fiat("eur", "Euro");
+    seed_market(&repo, &crypto("btc"), &eur, Some(price(1.0, 0))).await?;
+    seed_market(&repo, &crypto("eth"), &eur, None).await?;
+    seed_market(&repo, &crypto("ltc"), &eur, Some(price(1.0, 0))).await?;
+    seed_market(&repo, &crypto("xrp"), &eur, Some(price(1.0, 0))).await?;
+    seed_market(&repo, &fiat("usd", "US Dollar"), &eur, Some(price(1.0, 0))).await?;
+    common::store_listed_asset(&pool, "AAPL", "USD", Some((190.0, 1_700_000_000))).await;
+    common::store_listed_asset(&pool, "NEW", "USD", None).await;
+    sqlx::query(
+        "UPDATE market_price SET fetched_at = NOW() - INTERVAL '2 hours'
+         WHERE market_id IN ('ltc/eur', 'xrp/eur')",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE market_price SET last_error = 'providerError: HTTP 503', last_error_at = NOW()
+         WHERE market_id = 'xrp/eur'",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE market_price SET fetched_at = NOW() WHERE market_id IN ('btc/eur', 'usd/eur', 'aapl/usd')")
+        .execute(&pool)
+        .await?;
+
+    let counts = repo
+        .count_stored_prices(std::time::Duration::from_secs(3600))
+        .await?;
+
+    let mut counted = counts
+        .iter()
+        .map(|c| (c.feed, c.state, c.count))
+        .collect::<Vec<_>>();
+    counted.sort_by_key(|(feed, state, _)| (<&str>::from(*feed), <&str>::from(*state)));
+    assert_eq!(
+        counted,
+        vec![
+            (PriceFeed::Crypto, PriceState::Failing, 1),
+            (PriceFeed::Crypto, PriceState::Ok, 1),
+            (PriceFeed::Crypto, PriceState::Outdated, 1),
+            (PriceFeed::Crypto, PriceState::Unpriced, 1),
+            (PriceFeed::Fx, PriceState::Ok, 1),
+            (PriceFeed::Listed, PriceState::Ok, 1),
+            (PriceFeed::Listed, PriceState::Unpriced, 1),
+        ]
+    );
     Ok(())
 }

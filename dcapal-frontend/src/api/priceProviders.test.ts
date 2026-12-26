@@ -17,7 +17,11 @@ vi.mock("@dcapal/api-client", async (importOriginal) => ({
   getAssetsChart,
 }));
 
-import { getPriceForProvider, Provider } from "./priceProviders";
+import {
+  fetchYahooPrice,
+  getPriceForProvider,
+  Provider,
+} from "./priceProviders";
 import { queryClient } from "./queryClient";
 
 const VALID_CCYS = ["eur", "usd", "gbp"];
@@ -138,5 +142,104 @@ describe("getPriceForProvider", () => {
     );
 
     expect(price).toBeNull();
+  });
+});
+
+describe("fetchYahooPrice minor units", () => {
+  beforeEach(() => {
+    queryClient.clear();
+    vi.clearAllMocks();
+    getPrice.mockResolvedValue({ data: { price: 1.25 } });
+  });
+
+  /**
+   * GIVEN a London listing Yahoo quotes in pence (`GBp`) at 1000
+   * WHEN its price is fetched in the quote currency gbp
+   * THEN the price is 10 pounds and the base currency is gbp, with no conversion.
+   */
+  it("divides pence by 100 on the same-currency path", async () => {
+    getAssetsChart.mockResolvedValue(chartResponse("GBp", 1000));
+
+    const result = await fetchYahooPrice({
+      symbol: "VWRL.L",
+      quote: "gbp",
+      validCcys: VALID_CCYS,
+    });
+
+    expect(result).toEqual({ price: 10, baseCcy: "gbp" });
+    expect(getPrice).not.toHaveBeenCalled();
+  });
+
+  /**
+   * GIVEN a London listing Yahoo quotes in pence (`GBX`) at 1000
+   * WHEN its price is fetched in eur
+   * THEN 10 pounds is converted with the gbp->eur rate, not 1000 pounds.
+   */
+  it("divides pence by 100 before converting", async () => {
+    getAssetsChart.mockResolvedValue(chartResponse("GBX", 1000));
+
+    const result = await fetchYahooPrice({
+      symbol: "VWRL.L",
+      quote: "eur",
+      validCcys: VALID_CCYS,
+    });
+
+    expect(result).toEqual({ price: 12.5, baseCcy: "gbp" });
+    expect(getPrice).toHaveBeenCalledWith(
+      "gbp",
+      { quote: "eur" },
+      expect.anything()
+    );
+  });
+
+  /**
+   * GIVEN South African cents (`ZAc`) and Israeli agorot (`ILA`, `ILa`)
+   * WHEN prices are fetched in their major currencies
+   * THEN each is divided by 100 and reported as zar or ils.
+   */
+  it.each([
+    ["ZAc", "zar"],
+    ["ILA", "ils"],
+    ["ILa", "ils"],
+  ])("maps %s to %s and divides by 100", async (code, major) => {
+    getAssetsChart.mockResolvedValue(chartResponse(code, 500));
+
+    const result = await fetchYahooPrice({
+      symbol: "X",
+      quote: major,
+      validCcys: [major],
+    });
+
+    expect(result).toEqual({ price: 5, baseCcy: major });
+  });
+
+  /**
+   * GIVEN a listing quoted in pounds (`GBP`, capital P)
+   * WHEN its price is fetched in gbp
+   * THEN the price is left unchanged.
+   */
+  it("leaves GBP (pounds) untouched", async () => {
+    getAssetsChart.mockResolvedValue(chartResponse("GBP", 1000));
+
+    const result = await fetchYahooPrice({
+      symbol: "X",
+      quote: "gbp",
+      validCcys: VALID_CCYS,
+    });
+
+    expect(result).toEqual({ price: 1000, baseCcy: "gbp" });
+  });
+
+  /**
+   * GIVEN a listing quoted in a currency that is not supported
+   * WHEN its price is fetched
+   * THEN the fetch is rejected with BAD_DATA.
+   */
+  it("still rejects an unsupported currency", async () => {
+    getAssetsChart.mockResolvedValue(chartResponse("JPY", 1000));
+
+    await expect(
+      fetchYahooPrice({ symbol: "X", quote: "eur", validCcys: VALID_CCYS })
+    ).rejects.toThrow("BAD_DATA");
   });
 });

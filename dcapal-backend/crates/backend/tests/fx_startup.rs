@@ -18,7 +18,6 @@ use dcapal_backend::{
             market_data::MarketDataService,
         },
     },
-    config::PriceProvider,
     error::DcaError,
     ports::outbound::adapter::YAHOO_FX_TICKERS,
     ports::outbound::repository::market_data::MarketDataRepository,
@@ -92,7 +91,6 @@ async fn gate_seeds_the_catalog_and_loads_missing_prices_after_retries(pool: PgP
         &repo,
         &service,
         &yahoo,
-        PriceProvider::Kraken,
         fast_policy(Duration::from_secs(30)),
     )
     .await
@@ -115,7 +113,6 @@ async fn gate_is_a_no_op_when_every_fx_market_already_has_a_stale_price(pool: Pg
         &repo,
         &service,
         &FakeYahoo::new(0),
-        PriceProvider::Kraken,
         fast_policy(Duration::from_secs(30)),
     )
     .await
@@ -131,7 +128,6 @@ async fn gate_is_a_no_op_when_every_fx_market_already_has_a_stale_price(pool: Pg
         &repo,
         &service,
         &offline,
-        PriceProvider::Kraken,
         fast_policy(Duration::from_millis(50)),
     )
     .await;
@@ -157,7 +153,6 @@ async fn gate_fails_startup_when_prices_stay_unavailable(pool: PgPool) {
         &repo,
         &service,
         &FakeYahoo::new(usize::MAX),
-        PriceProvider::Kraken,
         fast_policy(Duration::from_millis(200)),
     )
     .await;

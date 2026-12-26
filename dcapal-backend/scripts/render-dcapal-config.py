@@ -39,6 +39,16 @@ def integer_environment(name: str, default: int) -> int:
         raise SystemExit(f"{name} must be an integer") from error
 
 
+def non_negative_integer_environment(name: str, default: int) -> int:
+    """Read a non-negative integer (0 is allowed); an unset or empty value is the default."""
+    if not os.environ.get(name, "").strip():
+        return default
+    value = integer_environment(name, default)
+    if value < 0:
+        raise SystemExit(f"{name} must not be negative")
+    return value
+
+
 def boolean_environment(name: str, default: bool) -> bool:
     """Read a boolean environment value using common shell spellings."""
     value = os.environ.get(name)
@@ -85,6 +95,9 @@ def render(template: str) -> str:
         ),
         "@@DCAPAL_CMC_API_KEY@@": json_value(
             os.environ.get("DCAPAL_CMC_API_KEY") or None
+        ),
+        "@@DCAPAL_LISTED_REFRESH_PER_SECOND@@": str(
+            non_negative_integer_environment("DCAPAL_LISTED_REFRESH_PER_SECOND", 5)
         ),
         "@@DCAPAL_JWT_SECRET@@": json_value(required_environment("DCAPAL_JWT_SECRET")),
         "@@DCAPAL_JWT_JWKS@@": json_value(jwks_environment()),

@@ -17,4 +17,5 @@ export const QuoteStatusV2 = {
   providerError: 'providerError',
   malformed: 'malformed',
   pending: 'pending',
+  busy: 'busy',
 } as const;

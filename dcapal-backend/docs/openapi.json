@@ -98,7 +98,8 @@
         "enum": [
           "unavailable",
           "providerError",
-          "malformed"
+          "malformed",
+          "busy"
         ],
         "type": "string"
       },
@@ -457,6 +458,19 @@
         "required": [
           "id",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "ImportPortfolioV2Request": {
+        "description": "Names the Imported portfolio to save as a new Portfolio.",
+        "properties": {
+          "importId": {
+            "description": "The identifier returned by `POST /import/portfolio`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "importId"
         ],
         "type": "object"
       },
@@ -1107,7 +1121,8 @@
           "unavailable",
           "providerError",
           "malformed",
-          "pending"
+          "pending",
+          "busy"
         ],
         "type": "string"
       },
@@ -2541,6 +2556,194 @@
           }
         },
         "summary": "Applies authenticated local portfolio changes and returns the server state."
+      }
+    },
+    "/v2/portfolios/import": {
+      "post": {
+        "operationId": "import_portfolio_v2",
+        "parameters": [
+          {
+            "description": "Bearer JWT token",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPortfolioV2Request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioV2Response"
+                }
+              }
+            },
+            "description": "Portfolio created from the import"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "The import cannot become a valid Portfolio"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "The import does not exist or has expired"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Serialization conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Portfolio import failure"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Asset or price provider unavailable"
+          }
+        },
+        "summary": "Saves an Imported portfolio as a new Portfolio of the authenticated user."
+      }
+    },
+    "/v2/portfolios/{id}/clone": {
+      "post": {
+        "operationId": "clone_portfolio_v2",
+        "parameters": [
+          {
+            "description": "The Portfolio to copy; it must belong to the authenticated user.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bearer JWT token",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioV2Response"
+                }
+              }
+            },
+            "description": "Independent copy of the Portfolio"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "The stored Portfolio cannot be copied as valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Portfolio ownership violation"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "The Portfolio does not exist or is deleted"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Serialization conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Portfolio clone failure"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorResponse"
+                }
+              }
+            },
+            "description": "Asset provider unavailable"
+          }
+        },
+        "summary": "Saves a copy of one of the authenticated user's Portfolios under a new identity."
       }
     },
     "/v2/sync/portfolios": {

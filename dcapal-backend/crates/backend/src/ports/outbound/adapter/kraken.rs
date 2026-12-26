@@ -15,9 +15,12 @@ use super::{DefaultCircuitBreaker, PriceCallError};
 use crate::{
     DateTime,
     app::domain::{
-        entity::{Asset, AssetId, Crypto, Fiat, Market, MarketId, OHLCFrequency, market_id},
+        entity::{
+            Asset, AssetId, Crypto, Fiat, Market, MarketId, MarketKey, OHLCFrequency, market_id,
+        },
         fiat::{fiat_name, is_fiat},
         market_quote::{FailureKind, PriceFailure},
+        portfolio::Provider,
     },
     app::infra::stats::{MetricProvider, ProviderOp, ProviderOutcome, observe_provider},
     config,
@@ -802,7 +805,7 @@ async fn get_new_markets(
     let pairs = split_base_quote(market_symbols);
     let ids = pairs
         .iter()
-        .map(|(base, quote)| market_id(base, quote))
+        .map(|(base, quote)| market_key(base, quote))
         .collect::<Vec<_>>();
 
     match repo.find_markets(&ids).await {
@@ -820,6 +823,17 @@ async fn get_new_markets(
             pairs
         }
     }
+}
+
+/// Key of the market of a discovered pair: its base is a catalog fiat currency (Yahoo) or
+/// a Kraken crypto asset, like the market it will be stored as.
+fn market_key(base: &str, quote: &str) -> MarketKey {
+    let provider = if is_fiat(base) {
+        Provider::YF
+    } else {
+        Provider::Kraken
+    };
+    MarketKey::new(provider, market_id(base, quote))
 }
 
 fn get_unique_ccys(market_pairs: &[MarketPair]) -> HashSet<AssetId> {
@@ -1207,11 +1221,11 @@ mod tests {
             assets.get("usd").unwrap().clone(),
             None,
         );
-        repo.store_market(&market, crate::config::PriceProvider::Kraken)
+        repo.store_market(&market)
             .await
             .expect("market should be stored");
         assert!(
-            repo.find_market(&"pearlusd".to_string())
+            repo.find_market(&crate::app::domain::entity::MarketKey::kraken("pearlusd"))
                 .await
                 .expect("market should resolve")
                 .is_some()

@@ -88,8 +88,8 @@ the last value) that Redis cannot give.
 - `MarketDataRepository` keeps its public methods and now uses a `PgPool`.
   `MarketDataService` caches markets with `moka`: FX markets (fiat against
   fiat) are never evicted (no TTL, no capacity bound, replaced in place by the
-  price worker); all other markets sit in a cache bounded to 10,000 entries
-  with LRU eviction. Neither cache has a TTL.
+  price worker); all other markets sit in a cache bounded to 50,000 entries
+  with LRU eviction and a ten-minute safety TTL (see the update on the market key).
 - The runtime state moves to `worker_marker`, `app_counter`, `visitor` and
   `imported_portfolio`. Imported portfolios keep UUIDv4 identifiers because
   the id is the capability to fetch the portfolio. Readers ignore expired rows
@@ -119,3 +119,42 @@ separator makes ids unique by construction, unlike the former plain concatenatio
 where `ab`+`cd` and `a`+`bcd` collided. Asset symbols containing `/` are not stored.
 Kraken pair names are still sent without a separator to the Kraken API. The v1 REST
 API does not expose market ids.
+
+## Update (Yahoo listed asset prices)
+
+ADR 0008 now stores the prices of Yahoo listed assets (equities, funds, ETFs) in
+`market_price`, which changes some invariants above. The table holds one row per
+catalog market (crypto, FX) plus one per stored listed asset, so the "few thousand rows"
+estimate grows with the number of distinct assets users reference. Listed markets have a
+natural id (`vwce.de/eur`; Kraken and fiat ids are unchanged), and their
+quote asset is a Yahoo cash row of any currency, so a Yahoo cash row is no longer
+necessarily one of the eight catalog fiat symbols (the catalog lists still filter on
+them). Provider routing is by asset, not by market: the catalog loaders, `load_markets`,
+reconciliation (`delete_markets_not_in`) and `find_market` exclude listed markets (a Yahoo
+base that is not cash), so hourly reconciliation never deletes them, and a separate
+loader feeds the worker's Yahoo pass. Prices are written by the price worker's two passes
+(crypto and FX, paced; listed assets, concurrent) and the migration
+`20260924000000_listed_asset_markets` gave existing Yahoo assets their market.
+
+## Update (market key and caches)
+
+`market_price` is keyed by `UNIQUE (provider, market_id)` instead of `market_id` alone
+(migration `20260924000000`, edited in place before it was merged), so a Yahoo listing
+`ETH` quoted in USD and the Kraken crypto `ETH` are both `eth/usd` under different
+providers. `provider` is the provider of the market's base asset and is set when the
+market is created; it is no longer overwritten by the provider that prices the market
+(the migration restores it on rows an older backend priced through Yahoo). Every
+UNNEST price or failure update, `find_market(s)`, `find_market_quotes`, reconciliation
+(its result is returned with providers) and every cache entry carries `(provider,
+market_id)`; a market creation that would clash with another pair of the same provider is
+skipped, logged and counted. The markets cache holds up to 50,000 entries (LRU) with a
+ten-minute safety TTL because another replica can write the database; it is
+write-through (the price worker updates entries in place, after it has written the database, and drops the conversion rates derived from the market even when the market itself has expired from the cache, as the rates never expire), read-through (a miss reads
+the database and caches the market) and warmed at startup with one query. FX markets stay
+pinned. The cache holds catalog markets (crypto and FX) only; the quotes of listed
+markets live in the quote cache (5,000 entries, 30 s, epoch guard). The asset directory
+(`assets_data`) is cached in front of PostgreSQL: 50,000 entries keyed by provider and
+symbol, ten-minute TTL, only stored assets (an absent asset is never cached), refreshed
+by re-reading after `upsert_resolved`, `confirm` and `record_confirm_attempts`. Each
+replica warms and updates only its own caches, so cross-replica staleness is bounded by
+those TTLs.

@@ -6,6 +6,7 @@ use async_trait::async_trait;
 
 use crate::app::domain::{
     asset::{AssetRef, ResolvedAsset},
+    listed::ListedQuote,
     portfolio::Provider,
 };
 
@@ -25,6 +26,9 @@ pub enum AssetProviderError {
 pub struct ProviderAsset {
     /// The metadata the provider resolved.
     pub asset: ResolvedAsset,
+    /// The latest price the lookup reply carried, when the provider gives one
+    /// (Yahoo does; it becomes the first stored price of a listed asset).
+    pub first_quote: Option<ListedQuote>,
     /// Whether `asset.name` is a real display name that may replace a name a
     /// client cached earlier. Providers that only echo the symbol as name
     /// report `false`, so their lookups confirm existence but never rename.
@@ -80,6 +84,7 @@ mod tests {
                 asset_class: AssetClass::Other,
             },
             name_authoritative: true,
+            first_quote: None,
         }
     }
 

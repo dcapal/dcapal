@@ -11,7 +11,10 @@ use crate::{
             entity::Market,
             market_data_utils::{fetch_market_price, price_provider_for},
         },
-        infra::utils::{StopToken, should_stop},
+        infra::{
+            stats::{Worker, set_worker_last_success},
+            utils::{StopToken, should_stop},
+        },
         services::{fx_rates::seed_fx_catalog, market_data::MarketDataService},
     },
     config::PriceProvider,
@@ -57,6 +60,8 @@ impl MarketDiscoveryWorker {
     }
 
     pub async fn run(&self, mut stop_token: StopToken) -> Result<()> {
+        // A worker that never completes a discovery must still age in the metrics.
+        set_worker_last_success(Worker::Discovery, Timestamp::now());
         // FX never depends on Kraken: seed it before any Kraken call is made. The
         // startup gate has normally priced the FX markets already and the price
         // updater keeps them fresh, so seeding is idempotent and stores no prices.
@@ -121,6 +126,10 @@ impl MarketDiscoveryWorker {
                 continue;
             }
             if !recovery_pending && !is_outdated {
+                // The last completed discovery is the last success, whichever run it was.
+                if let Some(completed) = last_fetched_ts {
+                    set_worker_last_success(Worker::Discovery, completed);
+                }
                 debug!(
                     "Kraken assets already fetched today ({})",
                     last_fetched_ts.map(|t| t.to_string()).unwrap_or_default()
@@ -152,6 +161,7 @@ impl MarketDiscoveryWorker {
                     .await
                 {
                     Ok(()) => {
+                        set_worker_last_success(Worker::Discovery, Timestamp::now());
                         recovery_pending = false;
                         recovery_backoff = Duration::ZERO;
                         next_recovery_attempt = Instant::now();
@@ -189,12 +199,7 @@ impl MarketDiscoveryWorker {
     /// Idempotently stores the fiat catalog and the FX markets (see
     /// [`seed_fx_catalog`]); prices are the startup gate's and the price updater's job.
     async fn seed_fx_catalog(&self) -> Result<()> {
-        seed_fx_catalog(
-            &self.market_data_repo,
-            &self.market_data_service,
-            self.price_provider,
-        )
-        .await
+        seed_fx_catalog(&self.market_data_repo, &self.market_data_service).await
     }
 
     async fn discover_new_markets(&self) -> Result<()> {
@@ -226,7 +231,7 @@ impl MarketDiscoveryWorker {
     /// Fetches the price of each market and stores them in batches instead of one
     /// transaction per market.
     async fn store_priced_markets(&self, markets: Vec<Market>) -> Result<()> {
-        let mut batch: Vec<(Market, PriceProvider)> = Vec::with_capacity(MARKET_FLUSH_SIZE);
+        let mut batch: Vec<Market> = Vec::with_capacity(MARKET_FLUSH_SIZE);
         for mut m in markets {
             info!("Fetching price for market '{}'", m.id);
             let provider = price_provider_for(&m, self.price_provider);
@@ -235,7 +240,7 @@ impl MarketDiscoveryWorker {
             };
 
             m.set_price(price);
-            batch.push((m, provider));
+            batch.push(m);
 
             if batch.len() >= MARKET_FLUSH_SIZE {
                 self.flush_markets(&mut batch).await?;
@@ -246,16 +251,13 @@ impl MarketDiscoveryWorker {
 
     /// Stores and clears the pending priced markets in one transaction.
     ///
-    async fn flush_markets(&self, batch: &mut Vec<(Market, PriceProvider)>) -> Result<()> {
+    async fn flush_markets(&self, batch: &mut Vec<Market>) -> Result<()> {
         if batch.is_empty() {
             return Ok(());
         }
 
         info!("Storing {} markets", batch.len());
-        let markets = batch
-            .iter()
-            .map(|(market, provider)| (market, *provider))
-            .collect::<Vec<_>>();
+        let markets = batch.iter().collect::<Vec<_>>();
         let result = self.market_data_repo.store_markets(&markets).await;
         batch.clear();
         result

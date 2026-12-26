@@ -19,6 +19,8 @@ pub enum FailureKindV2 {
     ProviderError,
     /// The provider answered with an unreadable payload.
     Malformed,
+    /// The service was too busy to ask the provider; retry shortly.
+    Busy,
 }
 
 /// Outcome of one price or rate.
@@ -35,6 +37,8 @@ pub enum QuoteStatusV2 {
     Malformed,
     /// The market is known but has never been priced.
     Pending,
+    /// The service was too busy to ask the provider; retry shortly.
+    Busy,
 }
 
 /// Where a price comes from.
@@ -64,6 +68,7 @@ impl From<FailureKind> for FailureKindV2 {
             FailureKind::Unavailable => Self::Unavailable,
             FailureKind::ProviderError => Self::ProviderError,
             FailureKind::Malformed => Self::Malformed,
+            FailureKind::Busy => Self::Busy,
         }
     }
 }
@@ -76,6 +81,7 @@ impl From<QuoteStatus> for QuoteStatusV2 {
             QuoteStatus::ProviderError => Self::ProviderError,
             QuoteStatus::Malformed => Self::Malformed,
             QuoteStatus::Pending => Self::Pending,
+            QuoteStatus::Busy => Self::Busy,
         }
     }
 }
@@ -101,6 +107,7 @@ impl FailureV2 {
                 "The provider could not be reached or answered with an error."
             }
             FailureKind::Malformed => "The provider answered with an unreadable payload.",
+            FailureKind::Busy => "The service is busy; retry shortly.",
         };
         Self {
             kind: failure.kind.into(),

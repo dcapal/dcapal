@@ -13,8 +13,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use hyper::HeaderMap;
-use metrics::{counter, histogram};
-use strum_macros::IntoStaticStr;
+use metrics::{counter, gauge, histogram};
+use strum_macros::{EnumIter, EnumString, IntoStaticStr};
+
+use crate::app::domain::market_quote::FailureKind;
 
 const BASE: &str = "dcapal";
 
@@ -46,6 +48,18 @@ pub const SYNC_STAGE_SECONDS: &str = concatcp!(BASE, '_', "sync_stage_seconds");
 /// Notable v2 synchronization events, labelled by `event`.
 pub const SYNC_EVENTS_TOTAL: &str = concatcp!(BASE, '_', "sync_events_total");
 
+/// Results of refreshing a market price, labelled by `feed` and `result`.
+pub const PRICE_REFRESH_TOTAL: &str = concatcp!(BASE, '_', "price_refresh_total");
+/// Price worker passes, labelled by `worker` and `outcome`.
+pub const PRICE_PASSES_TOTAL: &str = concatcp!(BASE, '_', "price_passes_total");
+/// Unix time in seconds of the last successful pass of a worker, labelled by `worker`.
+pub const WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS: &str =
+    concatcp!(BASE, '_', "worker_last_success_timestamp_seconds");
+/// Stored market prices after the last pass, labelled by `feed` and `state`.
+pub const STORED_PRICES: &str = concatcp!(BASE, '_', "stored_prices");
+/// Assets a v1 response priced 0 because no stored price or FX rate was available.
+pub const V1_UNPRICED_ASSETS_TOTAL: &str = concatcp!(BASE, '_', "v1_unpriced_assets_total");
+
 /// External provider behind an outbound call (`provider` label).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
@@ -53,6 +67,8 @@ pub enum MetricProvider {
     Yahoo,
     Kraken,
     CoinMarketCap,
+    /// The IP geolocation service.
+    IpApi,
 }
 
 /// Kind of outbound provider call (`op` label).
@@ -80,6 +96,141 @@ pub enum ProviderOutcome {
     /// The circuit breaker rejected the call; no upstream request was made.
     CircuitOpen,
     Error,
+}
+
+/// Group of markets priced by one source (`feed` label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum PriceFeed {
+    /// Crypto markets priced by Kraken (or the configured crypto provider).
+    Crypto,
+    /// Fiat against fiat markets priced by Yahoo.
+    Fx,
+    /// Markets of Yahoo listed assets (equities, funds, ETFs).
+    Listed,
+}
+
+/// What one refresh attempt of one market ended with (`result` label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum RefreshResult {
+    /// A price was fetched and stored.
+    Priced,
+    /// The provider has no usable price.
+    Unavailable,
+    /// The provider answered with a payload that cannot be understood.
+    Malformed,
+    /// The provider could not be reached or answered with an error.
+    ProviderError,
+    /// Our own limiter had no capacity, so the provider was not asked.
+    Busy,
+    /// Yahoo quotes a listing in another currency and the market was moved to it.
+    CurrencyCorrected,
+    /// Yahoo quotes a listing in another currency and the market was left as it is.
+    CurrencyMismatch,
+    /// A price was fetched but the database write failed.
+    StoreFailed,
+}
+
+impl From<FailureKind> for RefreshResult {
+    fn from(kind: FailureKind) -> Self {
+        match kind {
+            FailureKind::Unavailable => Self::Unavailable,
+            FailureKind::ProviderError => Self::ProviderError,
+            FailureKind::Malformed => Self::Malformed,
+            FailureKind::Busy => Self::Busy,
+        }
+    }
+}
+
+/// Background worker (`worker` label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum Worker {
+    /// Refreshes the crypto and FX markets.
+    Market,
+    /// Refreshes the Yahoo listed assets.
+    Listed,
+    /// Discovers new Kraken markets daily.
+    Discovery,
+}
+
+/// How a price worker pass ended (`outcome` label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum PassOutcome {
+    /// Every due market was asked about.
+    Completed,
+    /// Too many consecutive provider errors ended the pass early.
+    GaveUp,
+    /// The pass could not run (its markets could not be loaded).
+    Failed,
+    /// The missing markets of listed assets could not be created. Counted in addition to
+    /// the outcome of the same pass.
+    MarketsNotCreated,
+}
+
+/// State of a stored market price (`state` label). A market is in exactly one state; the
+/// first that applies wins, in the order of the variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum PriceState {
+    /// No positive price is stored.
+    Unpriced,
+    /// The last refresh failed (the last price, if any, is kept).
+    Failing,
+    /// The last refresh did not fail but stored its price more than an hour ago.
+    Outdated,
+    /// Priced, not failing, refreshed within the last hour.
+    Ok,
+}
+
+/// Counts `count` refresh attempts of `feed` that ended with `result`.
+pub fn record_price_refresh(feed: PriceFeed, result: RefreshResult, count: u64) {
+    if count > 0 {
+        counter!(
+            PRICE_REFRESH_TOTAL,
+            "feed" => <&'static str>::from(feed),
+            "result" => <&'static str>::from(result)
+        )
+        .increment(count);
+    }
+}
+
+/// Counts one pass of `worker` that ended with `outcome`.
+pub fn record_price_pass(worker: Worker, outcome: PassOutcome) {
+    counter!(
+        PRICE_PASSES_TOTAL,
+        "worker" => <&'static str>::from(worker),
+        "outcome" => <&'static str>::from(outcome)
+    )
+    .increment(1);
+}
+
+/// Sets the last success time of `worker`.
+pub fn set_worker_last_success(worker: Worker, at: jiff::Timestamp) {
+    gauge!(
+        WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS,
+        "worker" => <&'static str>::from(worker)
+    )
+    .set(at.as_second() as f64);
+}
+
+/// Sets the number of stored prices of `feed` in `state`.
+pub fn set_stored_prices(feed: PriceFeed, state: PriceState, count: u64) {
+    gauge!(
+        STORED_PRICES,
+        "feed" => <&'static str>::from(feed),
+        "state" => <&'static str>::from(state)
+    )
+    .set(count as f64);
+}
+
+/// Counts assets a v1 response priced 0 for lack of a stored price or FX rate.
+pub fn record_v1_unpriced_assets(count: u64) {
+    if count > 0 {
+        counter!(V1_UNPRICED_ASSETS_TOTAL).increment(count);
+    }
 }
 
 /// Records time spent waiting for an available Yahoo request slot.
@@ -660,6 +811,45 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("dcapal_latency_summary_bucket"), "{text}");
+    }
+
+    /// GIVEN a recorder configured like the exporter,
+    /// WHEN every price health family is emitted once,
+    /// THEN each shows in the rendered text with its labels and value, and counting zero
+    /// refreshes emits nothing.
+    #[test]
+    fn exposes_the_price_health_families() {
+        let text = render(|| {
+            record_price_refresh(PriceFeed::Listed, RefreshResult::StoreFailed, 2);
+            record_price_refresh(PriceFeed::Fx, RefreshResult::Priced, 0);
+            record_price_refresh(PriceFeed::Crypto, FailureKind::Busy.into(), 1);
+            record_price_pass(Worker::Listed, PassOutcome::GaveUp);
+            set_worker_last_success(
+                Worker::Discovery,
+                jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+            );
+            set_stored_prices(PriceFeed::Crypto, PriceState::Outdated, 0);
+            record_v1_unpriced_assets(3);
+            record_provider_request(
+                MetricProvider::IpApi,
+                ProviderOp::Lookup,
+                ProviderOutcome::Ok,
+                Duration::from_millis(5),
+            );
+        });
+
+        for line in [
+            "dcapal_price_refresh_total{feed=\"listed\",result=\"store_failed\"} 2",
+            "dcapal_price_refresh_total{feed=\"crypto\",result=\"busy\"} 1",
+            "dcapal_price_passes_total{worker=\"listed\",outcome=\"gave_up\"} 1",
+            "dcapal_worker_last_success_timestamp_seconds{worker=\"discovery\"} 1700000000",
+            "dcapal_stored_prices{feed=\"crypto\",state=\"outdated\"} 0",
+            "dcapal_v1_unpriced_assets_total 3",
+            "dcapal_provider_requests_total{provider=\"ip_api\",op=\"lookup\",outcome=\"ok\"} 1",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        assert!(!text.contains("feed=\"fx\""), "{text}");
     }
 
     #[tokio::test]

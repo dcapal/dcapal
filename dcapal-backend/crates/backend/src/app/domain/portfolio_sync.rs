@@ -296,6 +296,13 @@ impl StoredPortfolio {
     }
 }
 
+/// A stored Portfolio together with the user who owns it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnedPortfolio {
+    pub owner: Uuid,
+    pub portfolio: StoredPortfolio,
+}
+
 /// All Portfolios (including tombstones) of one user, ordered by identifier.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SyncSnapshot {

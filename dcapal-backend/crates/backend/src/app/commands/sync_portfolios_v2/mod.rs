@@ -6,6 +6,7 @@ use crate::{
     app::{
         domain::{
             asset::{AssetRef, ResolvedAsset},
+            listed::FirstListedQuote,
             portfolio::SyncPortfoliosV2Request,
         },
         services::asset::{AssetResolutionError, AssetService, ResolvedAssets},
@@ -138,6 +139,36 @@ impl SyncPortfoliosV2Command {
         &self.assets.attempted
     }
 
+    /// Borrows the first listed quotes that the lookups of the assets to upsert carried: a
+    /// Yahoo listed asset resolved by this request has no stored price yet.
+    pub fn first_listed_quotes(&self) -> &[FirstListedQuote] {
+        &self.assets.first_listed_quotes
+    }
+
+    /// Removes the manual price of the listed assets of Portfolio `portfolio_id`,
+    /// keeping the already resolved assets, so the command need not be rebuilt.
+    ///
+    /// Dropping a manual price cannot invalidate a validated request: no rule
+    /// requires one, none depends on its value, and asset resolution looks at asset
+    /// references only. Ownership is unaffected as well, so nothing is re-validated.
+    pub fn drop_manual_prices(mut self, portfolio_id: Uuid, assets: &HashSet<AssetRef>) -> Self {
+        for portfolio in self
+            .request
+            .portfolios
+            .iter_mut()
+            .filter(|portfolio| portfolio.id == portfolio_id)
+        {
+            for asset in portfolio
+                .assets
+                .iter_mut()
+                .filter(|asset| assets.contains(&asset.asset))
+            {
+                asset.manual_price = None;
+            }
+        }
+        self
+    }
+
     /// Consumes the command and returns its normalized request.
     pub fn into_request(self) -> SyncPortfoliosV2Request {
         self.request
@@ -241,6 +272,7 @@ mod tests {
         ProviderAsset {
             asset: resolved(symbol),
             name_authoritative: true,
+            first_quote: None,
         }
     }
 

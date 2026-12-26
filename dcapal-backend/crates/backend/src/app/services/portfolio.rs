@@ -1,16 +1,30 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
+use rust_decimal::{Decimal, prelude::FromPrimitive};
 use uuid::Uuid;
 
 use crate::{
     app::{
-        commands::sync_portfolios_v2::SyncPortfoliosV2Command,
-        domain::{fiat::is_fiat, portfolio::SyncPortfoliosV2Response, portfolio_sync::plan_sync},
+        commands::{
+            clone_portfolio_v2::ClonePortfolioV2Command,
+            import_portfolio_v2::ImportPortfolioV2Command,
+            sync_portfolios_v2::SyncPortfoliosV2Command,
+        },
+        domain::{
+            asset::AssetRef,
+            fiat::is_fiat,
+            market_quote::QuoteStatus,
+            portfolio::{PortfolioV2, SyncPortfoliosV2Response},
+            portfolio_sync::plan_sync,
+        },
         infra::{
             retry::retry_sync,
-            stats::{SyncEvent, SyncStage, record_sync_event},
+            stats::{SyncEvent, SyncStage, record_sync_event, record_v1_unpriced_assets},
         },
-        services::asset::AssetService,
+        services::{asset::AssetService, market_data::MarketDataService},
     },
     error::DcaError,
     ports::{
@@ -20,7 +34,7 @@ use crate::{
         outbound::repository::{
             asset::AssetDirectoryError,
             portfolio::{PortfolioRepository, PortfolioRepositoryError},
-            postgres::types::{AssetClass, Provider},
+            postgres::types::{AssetClass, PortfolioAssetRow, PortfolioRow, Provider},
         },
     },
 };
@@ -36,8 +50,12 @@ pub enum PortfolioServiceError {
     ResponseConversion(#[source] crate::error::DcaError),
     #[error("portfolio synchronization conflict")]
     Conflict(#[source] PortfolioRepositoryError),
+    #[error("stored prices could not be read to fill the v1 response")]
+    MarketData(#[source] crate::error::DcaError),
     #[error("referenced assets could not be onboarded")]
     Asset(#[source] AssetDirectoryError),
+    #[error("the saved Portfolio {0} is missing from its own synchronization result")]
+    MissingSavedPortfolio(Uuid),
 }
 
 impl From<PortfolioRepositoryError> for PortfolioServiceError {
@@ -68,6 +86,7 @@ impl From<PortfolioServiceError> for DcaError {
 pub struct PortfolioService {
     portfolio_repository: Arc<dyn PortfolioRepository>,
     assets: Arc<AssetService>,
+    market_data: Option<Arc<MarketDataService>>,
 }
 
 impl PortfolioService {
@@ -80,7 +99,15 @@ impl PortfolioService {
         Self {
             portfolio_repository,
             assets,
+            market_data: None,
         }
+    }
+
+    /// Sets the stored market data that prices the assets of v1 responses that
+    /// carry no price of their own. Without it such assets are priced 0.
+    pub fn with_market_data(mut self, market_data: Arc<MarketDataService>) -> Self {
+        self.market_data = Some(market_data);
+        self
     }
 
     /// Synchronizes a user's local portfolios with the server state.
@@ -116,7 +143,7 @@ impl PortfolioService {
             .collect();
 
         // Response data
-        let mut updated_portfolios: Vec<PortfolioResponse> = Vec::new();
+        let mut updated_rows: Vec<(PortfolioRow, Vec<PortfolioAssetRow>)> = Vec::new();
         let mut deleted_portfolios = Vec::new();
 
         // Process server-side portfolios
@@ -125,21 +152,13 @@ impl PortfolioService {
                 if db_pf.0.deleted {
                     deleted_portfolios.push(db_pf.0.id);
                 } else if db_pf.0.last_updated_at > client_pf.last_updated_at {
-                    updated_portfolios.push(
-                        db_pf
-                            .try_into()
-                            .map_err(PortfolioServiceError::ResponseConversion)?,
-                    );
+                    updated_rows.push(db_pf);
                 }
                 // portfolios not on client side
             } else if db_pf.0.deleted {
                 deleted_portfolios.push(db_pf.0.id);
             } else {
-                updated_portfolios.push(
-                    db_pf
-                        .try_into()
-                        .map_err(PortfolioServiceError::ResponseConversion)?,
-                );
+                updated_rows.push(db_pf);
             }
         }
 
@@ -171,10 +190,136 @@ impl PortfolioService {
                 .map_err(PortfolioServiceError::from)?;
         }
 
+        // Rows are projected after the loops: v1 needs a price on every asset, so
+        // the unpriced ones are filled in a single batch for all returned portfolios.
+        self.fill_missing_prices(&mut updated_rows).await?;
+        let updated_portfolios = updated_rows
+            .into_iter()
+            .map(|row| {
+                PortfolioResponse::try_from(row).map_err(PortfolioServiceError::ResponseConversion)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
         Ok(SyncPortfoliosResponse {
             updated_portfolios,
             deleted_portfolios,
         })
+    }
+
+    /// Gives every asset of `portfolios` that has no manual price (or a 0 one, see
+    /// [`is_unpriced`]) a price for the v1 response, on the given copies of the rows.
+    ///
+    /// v1 requires a price per asset, while v2 stores none for provider-priced
+    /// assets (such as imported ones). An existing average buy price is a cost basis
+    /// and is never replaced. A missing one is always returned as 0 by v1 (see the
+    /// projection): clients keep the 0, which is stored as no value, and use the
+    /// current price for gain calculations.
+    ///
+    /// The price is the stored provider price converted into the quote currency of the Portfolio; for fiat cash it is the
+    /// FX rate of the currency itself. Only storage is read, with one batched price
+    /// lookup, never a provider. An asset that cannot be priced (no stored price or
+    /// no FX rate) gets 0 rather than failing the whole synchronization.
+    async fn fill_missing_prices(
+        &self,
+        portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)],
+    ) -> std::result::Result<(), PortfolioServiceError> {
+        let is_cash = |asset: &PortfolioAssetRow| {
+            asset.provider == Provider::YF && is_fiat(asset.symbol.trim())
+        };
+
+        // The assets to price from a stored market price: unpriced and not fiat cash.
+        let mut references = Vec::new();
+        let mut seen = HashSet::new();
+        for (_, assets) in portfolios.iter() {
+            for asset in assets.iter().filter(|a| is_unpriced(a) && !is_cash(a)) {
+                let reference = AssetRef::new(asset.provider.into(), &asset.symbol);
+                if seen.insert(reference.clone()) {
+                    references.push(reference);
+                }
+            }
+        }
+        if references.is_empty()
+            && !portfolios
+                .iter()
+                .any(|(_, assets)| assets.iter().any(|a| is_unpriced(a) && is_cash(a)))
+        {
+            return Ok(());
+        }
+        let Some(market_data) = &self.market_data else {
+            zero_missing_prices(portfolios);
+            return Ok(());
+        };
+
+        let quotes = if references.is_empty() {
+            Vec::new()
+        } else {
+            market_data
+                .stored_prices(&references)
+                .await
+                .map_err(PortfolioServiceError::MarketData)?
+        };
+        let stored: HashMap<AssetRef, (f64, String)> = quotes
+            .into_iter()
+            .filter(|quote| quote.status == QuoteStatus::Usable)
+            .filter_map(|quote| Some((quote.asset, (quote.price?, quote.currency?))))
+            .collect();
+
+        // One FX lookup per distinct currency pair, whatever the number of assets.
+        let mut pairs: HashSet<(String, String)> = HashSet::new();
+        for (portfolio, assets) in portfolios.iter() {
+            let quote_ccy = portfolio.currency.to_uppercase();
+            for asset in assets.iter().filter(|a| is_unpriced(a)) {
+                let from = if is_cash(asset) {
+                    asset.symbol.trim().to_uppercase()
+                } else {
+                    let reference = AssetRef::new(asset.provider.into(), &asset.symbol);
+                    match stored.get(&reference) {
+                        Some((_, currency)) => currency.to_uppercase(),
+                        None => continue,
+                    }
+                };
+                pairs.insert((from, quote_ccy.clone()));
+            }
+        }
+        let mut rates: HashMap<(String, String), f64> = HashMap::new();
+        for (base, quote) in pairs {
+            let fx = market_data
+                .fx_rate(&base, &quote)
+                .await
+                .map_err(PortfolioServiceError::MarketData)?;
+            if let Some(rate) = fx.rate.filter(|rate| *rate > 0.0) {
+                rates.insert((base, quote), rate);
+            }
+        }
+
+        let mut unpriced = 0;
+        for (portfolio, assets) in portfolios.iter_mut() {
+            let quote_ccy = portfolio.currency.to_uppercase();
+            for asset in assets.iter_mut().filter(|a| is_unpriced(a)) {
+                let price = if is_cash(asset) {
+                    rates
+                        .get(&(asset.symbol.trim().to_uppercase(), quote_ccy.clone()))
+                        .copied()
+                } else {
+                    let reference = AssetRef::new(asset.provider.into(), &asset.symbol);
+                    stored.get(&reference).and_then(|(price, currency)| {
+                        rates
+                            .get(&(currency.to_uppercase(), quote_ccy.clone()))
+                            .map(|rate| price * rate)
+                    })
+                };
+                let price = price
+                    .and_then(Decimal::from_f64)
+                    .filter(|price| price.is_sign_positive() && !price.is_zero());
+                unpriced += u64::from(price.is_none());
+                let price = price.unwrap_or(Decimal::ZERO);
+                asset.manual_price = Some(price);
+                // The market price is not a cost basis the user entered.
+                asset.average_buy_price.get_or_insert(Decimal::ZERO);
+            }
+        }
+        record_v1_unpriced_assets(unpriced);
+        Ok(())
     }
 
     /// Synchronizes validated complete v2 Portfolio aggregates by planning the
@@ -198,6 +343,7 @@ impl PortfolioService {
                 command.assets_to_upsert(),
                 command.assets_to_confirm(),
                 command.assets_to_record_attempts(),
+                command.first_listed_quotes(),
             )
             .await
             .map_err(PortfolioServiceError::Asset)?;
@@ -251,9 +397,66 @@ impl PortfolioService {
     }
 }
 
+impl PortfolioService {
+    /// Saves an Imported portfolio as a new Portfolio and returns it.
+    ///
+    /// The new Portfolio is written by the regular v2 synchronization flow, so
+    /// it is stored atomically or not at all.
+    pub async fn import_portfolio_v2(
+        &self,
+        command: ImportPortfolioV2Command,
+    ) -> std::result::Result<PortfolioV2, PortfolioServiceError> {
+        let id = command.portfolio_id();
+        self.save_new_portfolio(id, command.into_sync()).await
+    }
+
+    /// Saves a copy of one of the user's Portfolios under a new identity and
+    /// returns it. The source Portfolio is not modified.
+    pub async fn clone_portfolio_v2(
+        &self,
+        command: ClonePortfolioV2Command,
+    ) -> std::result::Result<PortfolioV2, PortfolioServiceError> {
+        let id = command.portfolio_id();
+        self.save_new_portfolio(id, command.into_sync()).await
+    }
+
+    /// Synchronizes a command that creates the Portfolio `id` and picks that
+    /// Portfolio out of the synchronization result, which also echoes the
+    /// user's other Portfolios.
+    async fn save_new_portfolio(
+        &self,
+        id: Uuid,
+        command: SyncPortfoliosV2Command,
+    ) -> std::result::Result<PortfolioV2, PortfolioServiceError> {
+        self.sync_portfolios_v2(command)
+            .await?
+            .updated_portfolios
+            .into_iter()
+            .find(|portfolio| portfolio.id == id)
+            .ok_or(PortfolioServiceError::MissingSavedPortfolio(id))
+    }
+}
+
 impl PortfolioServiceError {
     fn is_retryable_concurrency(&self) -> bool {
         matches!(self, Self::Repository(error) if error.is_retryable_concurrency())
+    }
+}
+
+/// Whether a stored asset has no usable price: none was saved, or 0, which an older
+/// backend stored for assets it could not price (a price of 0 is never a real one).
+fn is_unpriced(asset: &PortfolioAssetRow) -> bool {
+    asset.manual_price.is_none_or(|price| price.is_zero())
+}
+
+/// Prices every unpriced asset 0, when no market data is available.
+fn zero_missing_prices(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
+    for (_, assets) in portfolios {
+        for asset in assets.iter_mut().filter(|a| is_unpriced(a)) {
+            record_v1_unpriced_assets(1);
+            asset.manual_price = Some(Decimal::ZERO);
+            asset.average_buy_price.get_or_insert(Decimal::ZERO);
+        }
     }
 }
 
@@ -438,6 +641,7 @@ mod tests {
             Ok(Some(ProviderAsset {
                 asset: resolved_vwce(),
                 name_authoritative: true,
+                first_quote: None,
             }))
         });
         provider
@@ -1254,6 +1458,15 @@ mod tests {
                 log.lock().unwrap().push("load");
             }
             Ok(SyncSnapshot::default())
+        }
+
+        async fn load_portfolio(
+            &self,
+            _portfolio_id: Uuid,
+        ) -> crate::ports::outbound::repository::portfolio::Result<
+            Option<crate::app::domain::portfolio_sync::OwnedPortfolio>,
+        > {
+            Ok(None)
         }
 
         async fn apply_sync_plan(

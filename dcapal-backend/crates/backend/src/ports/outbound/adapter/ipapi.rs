@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{config, error::Result};
+use crate::{
+    app::infra::stats::{MetricProvider, ProviderOp, ProviderOutcome, observe_provider},
+    config,
+    error::Result,
+};
 
 #[derive(Clone)]
 pub struct IpApi {
@@ -16,20 +20,42 @@ impl IpApi {
         }
     }
 
+    /// Looks up the location of `ip`; `Ok(None)` when the service has no data for it.
+    /// Recorded as one `lookup` provider call.
     pub async fn fetch_geo(&self, ip: &str) -> Result<Option<GeoData>> {
+        observe_provider(
+            MetricProvider::IpApi,
+            ProviderOp::Lookup,
+            self.request_geo(ip),
+            |result| match result {
+                Ok((_, outcome)) => *outcome,
+                Err(e) if e.is_timeout() => ProviderOutcome::Timeout,
+                Err(_) => ProviderOutcome::Error,
+            },
+        )
+        .await
+        .map(|(geo, _)| geo)
+        .map_err(Into::into)
+    }
+
+    /// Asks the service and reports what it answered, with the outcome of the call.
+    async fn request_geo(
+        &self,
+        ip: &str,
+    ) -> std::result::Result<(Option<GeoData>, ProviderOutcome), reqwest::Error> {
         let api_key = &self.api_key;
         let url = format!("http://api.ipapi.com/{ip}?access_key={api_key}&format=1");
 
         let res = self.http.get(url).send().await?;
+        let outcome = ProviderOutcome::from_status(res.status());
         if res.status().is_success() {
-            let res = res.json::<res::IpApiResult>().await?;
-            match res {
-                res::IpApiResult::GeoIP(geo) => return Ok(Some(geo.into())),
-                res::IpApiResult::Error(_) => return Ok(None),
-            }
+            return Ok(match res.json::<res::IpApiResult>().await? {
+                res::IpApiResult::GeoIP(geo) => (Some(geo.into()), outcome),
+                res::IpApiResult::Error(_) => (None, outcome),
+            });
         }
 
-        Ok(None)
+        Ok((None, outcome))
     }
 }
 

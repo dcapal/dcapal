@@ -19,9 +19,9 @@ use tracing::{info, warn};
 use crate::{
     app::{
         domain::{
-            entity::{Asset, Fiat, Market, MarketId, Price},
+            entity::{Asset, Fiat, Market, MarketId, MarketKey, Price},
             fiat::{FIAT_CATALOG, fiat_name},
-            market_data_utils::{fetch_market_price, price_provider_for},
+            market_data_utils::fetch_market_price,
         },
         services::market_data::MarketDataService,
     },
@@ -101,21 +101,18 @@ impl FxStartupPolicy {
 pub async fn seed_fx_catalog(
     repo: &MarketDataRepository,
     service: &MarketDataService,
-    crypto_provider: PriceProvider,
 ) -> Result<()> {
     let fiats = FIAT_CATALOG
         .iter()
         .map(|(symbol, name)| Asset::Fiat(Fiat::new(symbol.to_lowercase(), name.to_string())))
         .collect::<Vec<_>>();
     let markets = fx_markets();
-    let priced_by = markets
-        .iter()
-        .map(|market| (market, price_provider_for(market, crypto_provider)))
-        .collect::<Vec<_>>();
 
     // Assets and markets land together, so a failure never leaves FX markets
     // without their fiat assets.
-    let stored = repo.store_catalog(&fiats, &priced_by).await;
+    let stored = repo
+        .store_catalog(&fiats, &markets.iter().collect::<Vec<_>>())
+        .await;
     service.invalidate_asset_cache();
     service.invalidate_market_cache();
     stored
@@ -151,10 +148,9 @@ pub async fn ensure_fx_rates(
     repo: &MarketDataRepository,
     service: &MarketDataService,
     fetcher: &dyn FxPriceFetcher,
-    crypto_provider: PriceProvider,
     policy: FxStartupPolicy,
 ) -> Result<()> {
-    seed_fx_catalog(repo, service, crypto_provider).await?;
+    seed_fx_catalog(repo, service).await?;
 
     let missing = unpriced_fx_markets(repo).await?;
     if missing.is_empty() {
@@ -167,8 +163,7 @@ pub async fn ensure_fx_rates(
         missing.len()
     );
     let outcome = load_prices(missing, fetcher, policy, |market| async move {
-        let provider = price_provider_for(&market, crypto_provider);
-        repo.store_market(&market, provider).await
+        repo.store_market(&market).await
     })
     .await?;
     service.invalidate_market_cache();
@@ -191,11 +186,11 @@ pub async fn ensure_fx_rates(
 
 /// The FX markets that have no stored price yet.
 async fn unpriced_fx_markets(repo: &MarketDataRepository) -> Result<Vec<Market>> {
-    let ids = YAHOO_FX_TICKERS
+    let keys = YAHOO_FX_TICKERS
         .iter()
-        .map(|(market_id, _)| market_id.to_string())
+        .map(|(market_id, _)| MarketKey::yahoo(*market_id))
         .collect::<Vec<_>>();
-    let stored = repo.find_markets(&ids).await?;
+    let stored = repo.find_markets(&keys).await?;
 
     Ok(fx_markets()
         .into_iter()

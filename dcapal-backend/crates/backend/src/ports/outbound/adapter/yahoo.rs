@@ -14,8 +14,7 @@ use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use tracing::{debug, error, warn};
 
 use super::{
-    AssetSearchError, AssetSearchProvider, ListedAsset, LivePrice, LivePriceProvider,
-    PriceCallError,
+    AssetSearchError, AssetSearchProvider, ListedAsset, PriceCallError,
     asset_provider::{AssetProvider, AssetProviderError, ProviderAsset},
 };
 use crate::{
@@ -23,6 +22,7 @@ use crate::{
     app::domain::{
         asset::{AssetRef, ResolvedAsset},
         entity::{Market, OHLCFrequency},
+        listed::ListedQuote,
         market_quote::{FailureKind, PriceFailure, validate_price},
         portfolio::{AssetClass, Provider},
     },
@@ -39,20 +39,20 @@ use crate::{
 /// production has never been throttled, so this is a generous ceiling that
 /// smooths bursts and stops runaway loops. Lower it (for example with
 /// `Quota::per_hour(2000).allow_burst(20)`) if Yahoo ever answers 429.
-const YAHOO_REQUESTS_PER_SECOND: NonZeroU32 = NonZeroU32::new(10).unwrap();
+const YAHOO_REQUESTS_PER_SECOND: NonZeroU32 = NonZeroU32::new(30).unwrap();
 
 /// Upper bound on one Yahoo request made by a worker or a proxy endpoint.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How a Yahoo call behaves when the shared rate limiter has no capacity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Admission {
+pub enum Admission {
     /// Wait until a request is allowed (workers and synchronization lookups).
     Wait,
     /// Fail immediately instead of holding the caller (public proxy endpoints).
     Reject,
-    /// Wait for capacity at most this long, then fail (on-demand live quotes, whose
-    /// requests fan out beyond the limiter's burst).
+    /// Wait for capacity at most this long, then fail as rate limited (on-demand quotes
+    /// of unstored symbols, whose requests fan out beyond the limiter's burst).
     WaitUpTo(Duration),
 }
 
@@ -414,10 +414,14 @@ impl YahooProvider {
         .map_err(|e| AssetProviderError::Unavailable(Box::new(e)))??;
 
         // Yahoo reports real display names, so they may replace cached ones.
+        // The same reply carries the latest price; a reply without a usable one still
+        // resolves the asset, which is then stored without a first price.
+        let first_quote = parse_listed_quote(status, &body).ok();
         Ok(
             parse_lookup_response(asset, status, &body)?.map(|asset| ProviderAsset {
                 asset,
                 name_authoritative: true,
+                first_quote,
             }),
         )
     }
@@ -565,9 +569,9 @@ impl YahooProvider {
             .append_pair("quotesCount", &SEARCH_RESULT_LIMIT.to_string())
             .append_pair("newsCount", "0");
 
-        let (status, body) = tokio::time::timeout(LIVE_QUOTE_TIMEOUT, async {
+        let (status, body) = tokio::time::timeout(SEARCH_TIMEOUT, async {
             let response = self
-                .get(url.as_str(), LIVE_QUOTE_TIMEOUT, Admission::Reject)
+                .get(url.as_str(), SEARCH_TIMEOUT, Admission::Reject)
                 .await
                 .map_err(|e| match e {
                     GetError::RateLimited => SearchCallError::RateLimited,
@@ -642,65 +646,77 @@ mod search {
     }
 }
 
-/// Upper bound on one live quote, rate-limiter wait included.
-const LIVE_QUOTE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on one Yahoo search request, rate-limiter wait included.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Longest a live quote waits for the shared limiter before failing as rate limited.
-///
-/// Long enough to drain a 20-symbol request past the limiter's burst, short enough to
-/// keep the HTTP request from being held open.
-const LIVE_QUOTE_MAX_WAIT: Duration = Duration::from_secs(2);
+/// Time an on-demand quote has for the request itself once admitted, on top of the wait
+/// for the shared limiter.
+const ON_DEMAND_QUOTE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[async_trait]
-impl LivePriceProvider for YahooProvider {
-    /// Reads the regular-market price from the `meta` block of a one-day chart.
+impl super::ListedQuoteProvider for YahooProvider {
+    /// Fetches a quote waiting at most `max_wait` for the shared limiter, so a request
+    /// that fans out past the burst is spread over the next moments while on-demand
+    /// quotes still never starve the price worker or lookups: a limiter that stays
+    /// saturated fails the quote as busy. The whole call is bounded by `max_wait` plus
+    /// [`ON_DEMAND_QUOTE_TIMEOUT`].
+    async fn fetch_quote(
+        &self,
+        symbol: &str,
+        max_wait: Duration,
+    ) -> std::result::Result<ListedQuote, PriceFailure> {
+        tokio::time::timeout(
+            max_wait + ON_DEMAND_QUOTE_TIMEOUT,
+            self.fetch_listed_quote(symbol, Admission::WaitUpTo(max_wait)),
+        )
+        .await
+        .unwrap_or_else(|_| Err(PriceFailure::provider_error("Yahoo quote timed out")))
+    }
+}
+
+impl YahooProvider {
+    /// Fetches the latest price of a listed symbol from the `meta` block of a one-day
+    /// chart: the price, the currency Yahoo lists the symbol in (`GBp` stays pence here)
+    /// and `regularMarketTime`.
     ///
-    /// Recorded as one `price` provider call.
-    async fn current_price(&self, symbol: &str) -> std::result::Result<LivePrice, PriceFailure> {
+    /// `admission` is chosen by the caller: the price worker waits for the shared
+    /// limiter, which sets its pace. Recorded as one `price` provider call. The request
+    /// itself is bounded by [`REQUEST_TIMEOUT`]; the wait for the limiter is not.
+    pub async fn fetch_listed_quote(
+        &self,
+        symbol: &str,
+        admission: Admission,
+    ) -> std::result::Result<ListedQuote, PriceFailure> {
         observe_provider(
             MetricProvider::Yahoo,
             ProviderOp::Price,
-            self.current_price_inner(symbol),
+            self.fetch_listed_quote_inner(symbol, admission),
             PriceCallError::outcome,
         )
         .await
         .map_err(|e| e.failure)
     }
-}
 
-impl YahooProvider {
-    /// Fetches a live quote, waiting at most [`LIVE_QUOTE_MAX_WAIT`] for the shared limiter,
-    /// so a request that fans out past the burst is spread over the next moments while
-    /// on-demand price requests still never starve the price worker or lookups: a
-    /// limiter that stays saturated fails the quote as a rate-limited provider error.
-    async fn current_price_inner(
+    async fn fetch_listed_quote_inner(
         &self,
         symbol: &str,
-    ) -> std::result::Result<LivePrice, PriceCallError> {
+        admission: Admission,
+    ) -> std::result::Result<ListedQuote, PriceCallError> {
         let url = self
             .endpoints
             .chart_url(symbol, &[("range", "1d"), ("interval", "1d")])
             .map_err(PriceFailure::malformed)?;
-        let (status, body) = tokio::time::timeout(LIVE_QUOTE_TIMEOUT, async {
-            let response = self
-                .get(
-                    url.as_str(),
-                    LIVE_QUOTE_TIMEOUT,
-                    Admission::WaitUpTo(LIVE_QUOTE_MAX_WAIT),
-                )
-                .await
-                .map_err(|e| call_error_of(&e))?;
-            let status = response.status().as_u16();
-            let body = response
-                .bytes()
-                .await
-                .map_err(|e| call_error_of(&GetError::Request(e)))?;
-            Ok::<_, PriceCallError>((status, body.to_vec()))
-        })
-        .await
-        .map_err(|_| PriceCallError::timeout("Yahoo quote timed out"))??;
+        let response = self
+            .get(url.as_str(), REQUEST_TIMEOUT, admission)
+            .await
+            .map_err(|e| call_error_of(&e))?;
+        let status = response.status().as_u16();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| call_error_of(&GetError::Request(e)))?;
 
-        Ok(parse_live_price(status, &body)?)
+        Ok(parse_listed_quote(status, &body)?)
     }
 }
 
@@ -710,7 +726,7 @@ impl YahooProvider {
 /// non-positive `regularMarketPrice` are unavailable; other statuses and chart
 /// errors are provider errors; an undecodable reply, or one without a currency, is
 /// malformed.
-fn parse_live_price(status: u16, body: &[u8]) -> std::result::Result<LivePrice, PriceFailure> {
+fn parse_listed_quote(status: u16, body: &[u8]) -> std::result::Result<ListedQuote, PriceFailure> {
     if matches!(status, 400 | 404 | 422) {
         return Err(PriceFailure::unavailable("Yahoo does not list the symbol"));
     }
@@ -747,7 +763,7 @@ fn parse_live_price(status: u16, body: &[u8]) -> std::result::Result<LivePrice, 
         .ok_or_else(|| PriceFailure::unavailable("Yahoo reports no market price"))
         .and_then(validate_price)?;
 
-    Ok(LivePrice {
+    Ok(ListedQuote {
         price,
         currency,
         observed_at: meta
@@ -1092,6 +1108,28 @@ mod rate_limit_tests {
 
         assert_eq!(search.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(chart.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bounded_wait_for_a_saturated_limiter_is_reported_as_busy() {
+        // GIVEN a limiter whose only slot is spent for an hour,
+        // WHEN an on-demand quote waits for it for a short time,
+        // THEN the wait gives up as a busy failure (our own saturation, not a provider
+        // outage), counted as a limiter rejection, and Yahoo is never contacted.
+        use super::super::ListedQuoteProvider;
+        let recorder = TestRecorder::default();
+        let _recorder_guard = metrics::set_default_local_recorder(&recorder);
+        let provider = single_request_provider();
+        provider.limiter.check().unwrap();
+
+        let failure = provider
+            .fetch_quote("AAPL", Duration::from_millis(20))
+            .await
+            .unwrap_err();
+
+        assert_eq!(failure.kind, FailureKind::Busy);
+        assert_eq!(recorder.counter_value(YAHOO_LIMITER_REJECTIONS_TOTAL), 1);
+        assert_eq!(recorder.counter_value(YAHOO_UPSTREAM_RATE_LIMITS_TOTAL), 0);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1542,7 +1580,7 @@ mod price_tests {
     /// time, the zero price is unavailable, the reply without currency is malformed, and
     /// the unknown symbol is unavailable.
     #[tokio::test]
-    async fn live_quotes_read_the_chart_metadata() {
+    async fn listed_quotes_read_the_chart_metadata() {
         let fake = FakeProvider::start(|target| {
             if target.contains("/VOD.L") {
                 Reply::ok(meta_chart(
@@ -1559,19 +1597,21 @@ mod price_tests {
         .await;
         let provider = provider_at(&fake);
 
-        let live = provider.current_price("VOD.L").await.unwrap();
+        let fetch = |symbol: &'static str| provider.fetch_listed_quote(symbol, Admission::Wait);
+
+        let live = fetch("VOD.L").await.unwrap();
         assert_eq!((live.price, live.currency.as_str()), (71.5, "GBp"));
         assert_eq!(live.observed_at.map(|t| t.as_second()), Some(1_700_000_000));
         assert_eq!(
-            provider.current_price("ZERO").await.unwrap_err().kind,
+            fetch("ZERO").await.unwrap_err().kind,
             FailureKind::Unavailable
         );
         assert_eq!(
-            provider.current_price("NOCCY").await.unwrap_err().kind,
+            fetch("NOCCY").await.unwrap_err().kind,
             FailureKind::Malformed
         );
         assert_eq!(
-            provider.current_price("NOPE").await.unwrap_err().kind,
+            fetch("NOPE").await.unwrap_err().kind,
             FailureKind::Unavailable
         );
         assert!(fake.requests()[0].ends_with("/VOD.L?range=1d&interval=1d"));
@@ -1670,33 +1710,5 @@ mod price_tests {
 
         assert_eq!(result.unwrap_err(), AssetSearchError::RateLimited);
         assert!(fake.requests().is_empty());
-    }
-
-    /// GIVEN a Yahoo limiter whose only slot is spent,
-    /// WHEN a live quote is requested,
-    /// THEN it waits no longer than [`LIVE_QUOTE_MAX_WAIT`], then fails as a provider error
-    /// without contacting Yahoo, and the call is recorded as rate limited rather than as a
-    /// provider timeout or error.
-    #[tokio::test]
-    async fn live_quotes_wait_a_bounded_time_for_the_limiter() {
-        let fake = FakeProvider::start(|_| Reply::ok("{}")).await;
-        let quota = Quota::per_hour(NonZeroU32::new(1).unwrap());
-        let provider =
-            YahooProvider::with_quota(rquest::Client::new(), quota).with_base_url(&fake.base_url());
-        provider.limiter.check().unwrap();
-
-        let started = std::time::Instant::now();
-        let failure = provider.current_price("VWCE.DE").await.unwrap_err();
-        let call = provider.current_price_inner("VWCE.DE").await;
-
-        assert!(started.elapsed() < 2 * LIVE_QUOTE_MAX_WAIT + Duration::from_secs(1));
-        assert_eq!(failure.kind, FailureKind::ProviderError);
-        assert!(fake.requests().is_empty());
-        let call = call.unwrap_err();
-        assert!(call.rate_limited && !call.timed_out);
-        assert_eq!(
-            PriceCallError::outcome::<()>(&Err(call)),
-            ProviderOutcome::RateLimited
-        );
     }
 }

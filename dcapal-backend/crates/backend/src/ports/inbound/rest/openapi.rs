@@ -418,6 +418,7 @@ mod tests {
                 "providerError",
                 "malformed",
                 "pending",
+                "busy",
             ],
         );
         assert_enum_contains(&schemas["QuoteSourceV2"], &["provider", "lastKnown"]);

@@ -69,13 +69,18 @@ family in `init_metrics()` (`src/lib.rs`).
 | Family | Labels and values |
 | --- | --- |
 | `dcapal_requests_total` | `path` (route template), `status` (`2xx`, `4xx`, `5xx`, `other`) |
-| `dcapal_provider_requests_total` | `provider` (`yahoo`, `kraken`, `coin_market_cap`), `op` (`lookup`, `price`, `proxy`), `outcome` (`ok`, `not_found`, `rate_limited`, `timeout`, `circuit_open`, `error`) |
+| `dcapal_provider_requests_total` | `provider` (`yahoo`, `kraken`, `coin_market_cap`, `ip_api`), `op` (`lookup`, `price`, `proxy`), `outcome` (`ok`, `not_found`, `rate_limited`, `timeout`, `circuit_open`, `error`) |
 | `dcapal_provider_request_seconds` | `provider`, `op` (no `outcome`); seconds, includes limiter wait |
 | `dcapal_yahoo_limiter_wait_seconds` | no labels; seconds spent waiting for a local Yahoo request slot |
 | `dcapal_yahoo_limiter_rejections_total` | no labels; Yahoo calls rejected before reaching the provider |
 | `dcapal_yahoo_upstream_rate_limits_total` | no labels; HTTP 429 responses returned by Yahoo |
 | `dcapal_sync_stage_seconds` | `stage` (`resolve`, `onboard`, `load`, `apply`); seconds |
 | `dcapal_sync_events_total` | `event` (`stale_retry`, `conflict`, `pull_only`, `new_assets_resolved`, `refresh_attempted`, `too_many_new_assets`) |
+| `dcapal_price_refresh_total` | `feed` (`crypto`, `fx`, `listed`), `result` (`priced`, `unavailable`, `malformed`, `provider_error`, `busy`, `currency_corrected`, `currency_mismatch`, `store_failed`); one result per market per pass, so a market whose fetch worked but whose write failed (including a currency correction the database refused) is `store_failed` only |
+| `dcapal_price_passes_total` | `worker` (`market`, `listed`), `outcome` (`completed`, `gave_up`, `failed`, `markets_not_created`); `markets_not_created` is counted in addition to the outcome of the same pass |
+| `dcapal_worker_last_success_timestamp_seconds` | gauge, unix seconds; `worker` (`market`, `listed`, `discovery`). Set when the worker starts (so one that never finishes ages), then by each completed pass (the discovery worker: each completed discovery). Not set for a worker that is turned off |
+| `dcapal_stored_prices` | gauge; `feed`, `state` (`unpriced`, `failing`, `outdated`, `ok`), set after every pass for every state of the feeds the worker owns (market: crypto and fx; listed: listed), zeros included. A market is in the first state that applies: `unpriced` (no positive price), `failing` (last refresh failed), `outdated` (price stored more than 1 h ago), `ok` |
+| `dcapal_v1_unpriced_assets_total` | no labels; assets a v1 response priced 0 for lack of a stored price or FX rate |
 
 - Labels are low cardinality: never a ticker, symbol, user id or raw URL. Use
   `&'static str` values from strum enums, not literals at call sites.

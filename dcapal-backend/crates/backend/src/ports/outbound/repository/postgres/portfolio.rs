@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::app::domain::{
     portfolio::TransactionFees,
-    portfolio_sync::{LEGACY_WRITE_ALLOCATION, SyncPlan, SyncSnapshot},
+    portfolio_sync::{LEGACY_WRITE_ALLOCATION, OwnedPortfolio, SyncPlan, SyncSnapshot},
 };
 use crate::ports::{
     inbound::rest::types::sync_portfolios::{PortfolioRequest, TransactionFeesRequest},
@@ -466,8 +466,11 @@ impl PortfolioRepository for SqlxPortfolioRepository {
                     ),
                     quantity: asset.qty,
                     target_weight: asset.target_weight,
-                    manual_price: Some(asset.price),
-                    average_buy_price: Some(asset.average_buy_price),
+                    // v1 requires both prices, so a client without one sends 0: that
+                    // is no price, and the placeholder is never stored.
+                    manual_price: (!asset.price.is_zero()).then_some(asset.price),
+                    average_buy_price: (!asset.average_buy_price.is_zero())
+                        .then_some(asset.average_buy_price),
                     fees: asset.fees,
                 })
             })
@@ -489,6 +492,10 @@ impl PortfolioRepository for SqlxPortfolioRepository {
 
     async fn load_sync_snapshot(&self, user_id: Uuid) -> Result<SyncSnapshot> {
         self.load_snapshot(user_id).await
+    }
+
+    async fn load_portfolio(&self, portfolio_id: Uuid) -> Result<Option<OwnedPortfolio>> {
+        self.load_owned_portfolio(portfolio_id).await
     }
 
     async fn apply_sync_plan(&self, user_id: Uuid, plan: &SyncPlan) -> Result<()> {

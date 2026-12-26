@@ -258,6 +258,7 @@ jobs:
         env:
           DCAPAL_IP_API_KEY: ${{ secrets.DCAPAL_IP_API_KEY }}
           DCAPAL_CMC_API_KEY: ${{ secrets.DCAPAL_CMC_API_KEY }}
+          DCAPAL_LISTED_REFRESH_PER_SECOND: ${{ vars.DCAPAL_LISTED_REFRESH_PER_SECOND }}
           JWT_SECRET: ${{ inputs.deploy_environment == 'production' && secrets.JWT_SECRET || secrets.JWT_SECRET_DEV }}
           POSTGRES_USER: ${{ secrets.PG_DCAPAL_USER }}
           POSTGRES_PASSWORD: ${{ secrets.PG_DCAPAL_PASSWORD }}
@@ -266,6 +267,7 @@ jobs:
           export DCAPAL_JWT_SECRET="${JWT_SECRET}"
           export DCAPAL_IP_API_KEY="${DCAPAL_IP_API_KEY}"
           export DCAPAL_CMC_API_KEY="${DCAPAL_CMC_API_KEY}"
+          export DCAPAL_LISTED_REFRESH_PER_SECOND="${DCAPAL_LISTED_REFRESH_PER_SECOND}"
           export DCAPAL_IP2LOCATION_PATH="data/${IP2LOCATION_FILENAME}"
           export DCAPAL_WEB_HOSTNAME=0.0.0.0
           export DCAPAL_METRICS_HOSTNAME=0.0.0.0
