@@ -4,6 +4,7 @@ import {
   makeAsset,
   makePortfolio,
   seedPersistedState,
+  seedStoredPortfolioStore,
   type PortfolioFixture,
 } from "../support/state";
 
@@ -234,4 +235,396 @@ test("an investor allocates a portfolio holding a sub-cent priced asset", async 
     return stored.state.pfolios[id].assets.TINY.price;
   }, portfolio.id);
   expect(storedPrice).toBe(0.0000813);
+});
+
+test("an investor's Update saves the cash position the card shows", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio holding 100 USD of cash and no AAA, with 50/50 targets and 30 USD per AAA unit
+   * AND the investor turns "Tax Efficient" off, with no new budget
+   * WHEN they run the allocation and press Update Portfolio
+   * THEN the End step proposes buying 1 AAA and shows the cash card at 70 USD (50 held plus 20 left over)
+   * AND the portfolio stores 1 AAA and 70 USD of cash, the same amount the card shows
+   */
+  const portfolio = makePortfolio({
+    id: "cash-write-back",
+    name: "Cash write back",
+    assets: {
+      usd: makeAsset({
+        idx: 0,
+        symbol: "usd",
+        name: "US Dollar",
+        aclass: 30,
+        price: 1,
+        qty: 100,
+        amount: 100,
+        weight: 100,
+        targetWeight: 50,
+        averageBuyPrice: 1,
+      }),
+      AAA: makeAsset({
+        idx: 1,
+        symbol: "AAA",
+        name: "Under allocated fund",
+        price: 30,
+        qty: 0,
+        amount: 0,
+        weight: 0,
+        targetWeight: 50,
+        averageBuyPrice: 30,
+      }),
+    },
+  });
+  await openInvestStep(page, portfolio);
+
+  await page.getByText("Tax Efficient").first().click();
+  await expect(page.getByRole("checkbox").first()).not.toBeChecked();
+  await page.getByRole("button", { name: "Run Allocation" }).click();
+
+  await expect(page.getByText(/Your allocation is ready/)).toBeVisible();
+  await expect(page.getByText("Buy 1 AAA")).toBeVisible();
+  await expect(page.getByText("US Dollar")).toBeVisible();
+  await expect(page.getByText("70", { exact: false }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Update Portfolio" }).click();
+
+  await expect
+    .poll(() => persistedQuantities(page, portfolio.id))
+    .toEqual({ usd: 70, AAA: 1 });
+});
+
+test("an investor with a drifted portfolio and no budget is told no trade is possible", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a buy-only portfolio of two fractional assets held 75/25 against 50/50 targets
+   * WHEN the investor runs the allocation with a budget of 0
+   * THEN the End step says no trade is possible with this budget and these settings
+   * AND it does not claim the portfolio is already aligned with its targets
+   */
+  const portfolio = makePortfolio({
+    id: "drifted-no-budget",
+    name: "Drifted no budget",
+    assets: {
+      AAA: makeAsset({
+        idx: 0,
+        symbol: "AAA",
+        name: "Over allocated coin",
+        aclass: 20,
+        price: 100,
+        qty: 6,
+        amount: 600,
+        weight: 75,
+        targetWeight: 50,
+        averageBuyPrice: 100,
+      }),
+      BBB: makeAsset({
+        idx: 1,
+        symbol: "BBB",
+        name: "Under allocated coin",
+        aclass: 20,
+        price: 100,
+        qty: 2,
+        amount: 200,
+        weight: 25,
+        targetWeight: 50,
+        averageBuyPrice: 100,
+      }),
+    },
+  });
+  await openInvestStep(page, portfolio);
+
+  await page.getByRole("button", { name: "Run Allocation" }).click();
+
+  await expect(page.getByText(/Your allocation is ready/)).toBeVisible();
+  await expect(
+    page.getByText("No trade is possible with this budget and these settings.")
+  ).toBeVisible();
+  await expect(page.getByText(/already aligned/)).toHaveCount(0);
+});
+
+test("an investor with a portfolio on target is told it is already aligned", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio held exactly on its 50/50 targets
+   * WHEN the investor runs the allocation with a budget of 0
+   * THEN the End step says the portfolio is already aligned with its targets
+   */
+  const portfolio = makePortfolio({
+    id: "on-target",
+    name: "On target",
+    assets: {
+      AAA: makeAsset({
+        idx: 0,
+        symbol: "AAA",
+        name: "First coin",
+        aclass: 20,
+        price: 100,
+        qty: 4,
+        amount: 400,
+        weight: 50,
+        targetWeight: 50,
+        averageBuyPrice: 100,
+      }),
+      BBB: makeAsset({
+        idx: 1,
+        symbol: "BBB",
+        name: "Second coin",
+        aclass: 20,
+        price: 100,
+        qty: 4,
+        amount: 400,
+        weight: 50,
+        targetWeight: 50,
+        averageBuyPrice: 100,
+      }),
+    },
+  });
+  await openInvestStep(page, portfolio);
+
+  await page.getByRole("button", { name: "Run Allocation" }).click();
+
+  await expect(page.getByText(/Your allocation is ready/)).toBeVisible();
+  await expect(page.getByText(/already aligned/)).toBeVisible();
+});
+
+test("an investor whose input is rejected sees which asset and why", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio where AAA has a target weight too small to be applied
+   * WHEN the investor runs the allocation
+   * THEN the error screen lists AAA with the reason its target weight is too small
+   */
+  const portfolio = makePortfolio({
+    id: "rejected-input",
+    name: "Rejected input",
+    assets: {
+      AAA: makeAsset({
+        idx: 0,
+        symbol: "AAA",
+        name: "Tiny target coin",
+        aclass: 20,
+        price: 100,
+        qty: 1,
+        amount: 100,
+        weight: 50,
+        targetWeight: 0.00001,
+        averageBuyPrice: 100,
+      }),
+      BBB: makeAsset({
+        idx: 1,
+        symbol: "BBB",
+        name: "Other coin",
+        aclass: 20,
+        price: 100,
+        qty: 1,
+        amount: 100,
+        weight: 50,
+        targetWeight: 99.99999,
+        averageBuyPrice: 100,
+      }),
+    },
+  });
+  await openInvestStep(page, portfolio);
+
+  await page.getByRole("button", { name: "Run Allocation" }).click();
+
+  await expect(page.getByText(/Something bad happened/)).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "AAA" })
+  ).toContainText("target weight of this asset is too small");
+});
+
+test("an investor allocates assets saved without a provider and with thirds as targets", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio already saved by the app (previous store version) with assets that have no provider and targets of 33.3333 three times (summing to 99.9999)
+   * WHEN the investor runs an allocation with a budget
+   * THEN the End step shows an allocation instead of the error screen
+   */
+  const asset = (idx: number, symbol: string, targetWeight: number) => ({
+    ...makeAsset({
+      idx,
+      symbol,
+      name: `${symbol} coin`,
+      aclass: 20,
+      price: 10,
+      qty: 1,
+      amount: 10,
+      weight: 33.33,
+      targetWeight,
+      averageBuyPrice: 10,
+    }),
+    provider: "",
+  });
+  const portfolio = makePortfolio({
+    id: "no-provider",
+    name: "No provider",
+    assets: {
+      AAA: asset(0, "AAA", 33.3333),
+      BBB: asset(1, "BBB", 33.3333),
+      CCC: asset(2, "CCC", 33.3333),
+    },
+  });
+  await seedStoredPortfolioStore(page, portfolio, 5);
+  await openInvestStep(page, portfolio);
+
+  await page.getByRole("spinbutton").fill("100");
+  await page.getByRole("spinbutton").blur();
+  await page.getByRole("button", { name: "Run Allocation" }).click();
+
+  await expect(page.getByText(/Your allocation is ready/)).toBeVisible();
+  await expect(page.getByText(/Something bad happened/)).toHaveCount(0);
+});
+
+test("an investor with a portfolio on target is told so before investing", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio held exactly on its 50/50 targets
+   * WHEN the investor reaches the Invest step
+   * THEN it says they have already reached their target allocation
+   */
+  await openInvestStep(
+    page,
+    makePortfolio({
+      id: "on-target-invest",
+      name: "On target",
+      assets: {
+        AAA: makeAsset({
+          idx: 0,
+          symbol: "AAA",
+          name: "First coin",
+          aclass: 20,
+          price: 100,
+          qty: 4,
+          amount: 400,
+          weight: 50,
+          targetWeight: 50,
+        }),
+        BBB: makeAsset({
+          idx: 1,
+          symbol: "BBB",
+          name: "Second coin",
+          aclass: 20,
+          price: 100,
+          qty: 4,
+          amount: 400,
+          weight: 50,
+          targetWeight: 50,
+        }),
+      },
+    })
+  );
+
+  await expect(
+    page.getByText("You have already reached your target allocation.")
+  ).toBeVisible();
+});
+
+test("an investor holding an asset with a 0% target is told money alone cannot reach the targets", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio holding OLD, whose target is 0%, next to NEW
+   * WHEN the investor reaches the Invest step with "Tax Efficient" on
+   * THEN it says adding money alone cannot reach the targets and to turn off "tax efficient"
+   * AND not that the targets are already reached
+   * AND after turning "Tax Efficient" off it says the allocation will sell OLD
+   */
+  await openInvestStep(
+    page,
+    makePortfolio({
+      id: "zero-target",
+      name: "Zero target",
+      assets: {
+        OLD: makeAsset({
+          idx: 0,
+          symbol: "OLD",
+          name: "Old coin",
+          aclass: 20,
+          price: 100,
+          qty: 4,
+          amount: 400,
+          weight: 100,
+          targetWeight: 0,
+        }),
+        NEW: makeAsset({
+          idx: 1,
+          symbol: "NEW",
+          name: "New coin",
+          aclass: 20,
+          price: 100,
+          qty: 0,
+          amount: 0,
+          weight: 0,
+          targetWeight: 100,
+        }),
+      },
+    })
+  );
+
+  await expect(
+    page.getByText("Adding money alone cannot reach your targets", {
+      exact: false,
+    })
+  ).toBeVisible();
+  await expect(page.getByText(/already reached your target/)).toHaveCount(0);
+
+  await page.getByRole("checkbox").first().click();
+  await expect(
+    page.getByText("the allocation will sell it", { exact: false })
+  ).toBeVisible();
+});
+
+test("an investor whose only 0% target is the cash position gets the usual suggestion", async ({
+  page,
+}) => {
+  /*
+   * GIVEN a portfolio holding leftover cash with a 0% target next to an asset targeting 100%
+   * WHEN the investor reaches the Invest step
+   * THEN the 0% target message is not shown
+   */
+  await openInvestStep(
+    page,
+    makePortfolio({
+      id: "zero-target-cash",
+      name: "Zero target cash",
+      assets: {
+        usd: makeAsset({
+          idx: 0,
+          symbol: "usd",
+          name: "US Dollar",
+          aclass: 30,
+          price: 1,
+          qty: 20,
+          amount: 20,
+          weight: 20,
+          targetWeight: 0,
+        }),
+        AAA: makeAsset({
+          idx: 1,
+          symbol: "AAA",
+          name: "Coin",
+          aclass: 20,
+          price: 100,
+          qty: 1,
+          amount: 100,
+          weight: 80,
+          targetWeight: 100,
+        }),
+      },
+    })
+  );
+
+  await expect(page.getByText("Computing the amount")).toHaveCount(0);
+  await expect(
+    page.getByText("Adding money alone cannot reach your targets", {
+      exact: false,
+    })
+  ).toHaveCount(0);
 });

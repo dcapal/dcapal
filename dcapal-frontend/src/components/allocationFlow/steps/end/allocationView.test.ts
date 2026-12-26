@@ -170,4 +170,134 @@ describe("allocation view", () => {
       feeImpact: 10,
     });
   });
+
+  describe("cash write-back", () => {
+    const cash = (over: Partial<PortfolioAsset> = {}) =>
+      asset("EUR", {
+        aclass: ACLASS.CURRENCY,
+        price: 1,
+        qty: 100,
+        amount: 100,
+        ...over,
+      });
+    const cashRow = (over: Partial<AssetResult> = {}) =>
+      row("EUR", { currentQuantity: 100, proposedQuantity: 100, ...over });
+
+    it("writes the cash left after buying, as the cash card shows it", () => {
+      /*
+       * GIVEN a cash position of 100 and a result that buys with 40 of it and
+       * leaves 7 unallocated (cash row: 60 proposed)
+       * WHEN cards are built and Update picks the cards to write
+       * THEN the cash card shows 67 and Update writes 67 for it
+       */
+      const cards = buildCards(
+        { EUR: cash() },
+        result(
+          [
+            cashRow({
+              action: "sell",
+              tradeQuantity: -40,
+              proposedQuantity: 60,
+              proposedValue: 60,
+            }),
+          ],
+          7
+        ),
+        "EUR"
+      );
+
+      expect(cards[0].amount).toBe(67);
+      expect(tradedCards(cards).map((c) => [c.symbol, c.updatedQty])).toEqual([
+        ["EUR", 67],
+      ]);
+    });
+
+    it("writes the proceeds of a sale added to the cash position", () => {
+      /*
+       * GIVEN a result that sells other assets so the cash row grows to 160
+       * WHEN cards are built
+       * THEN Update writes 160 for the cash
+       */
+      const cards = buildCards(
+        { EUR: cash() },
+        result(
+          [
+            cashRow({
+              action: "buy",
+              tradeQuantity: 60,
+              proposedQuantity: 160,
+              proposedValue: 160,
+            }),
+          ],
+          0
+        ),
+        "EUR"
+      );
+
+      expect(tradedCards(cards).map((c) => c.updatedQty)).toEqual([160]);
+    });
+
+    it("writes the leftover cash even when the cash row holds", () => {
+      /*
+       * GIVEN a hold cash row and 25 unallocated cash
+       * WHEN cards are built
+       * THEN the cash card shows 125 and Update writes 125
+       */
+      const cards = buildCards({ EUR: cash() }, result([cashRow()], 25), "EUR");
+
+      expect(cards[0].amount).toBe(125);
+      expect(tradedCards(cards).map((c) => c.updatedQty)).toEqual([125]);
+    });
+
+    it("never shows or writes a negative cash position", () => {
+      /*
+       * GIVEN a result that sells all the cash and whose rounding leaves the
+       * unallocated cash at -0.0002
+       * WHEN cards are built
+       * THEN the cash card shows 0 and Update writes 0, not a negative quantity
+       */
+      const cards = buildCards(
+        { EUR: cash() },
+        result(
+          [
+            cashRow({
+              action: "sell",
+              tradeQuantity: -100,
+              proposedQuantity: 0,
+              proposedValue: 0,
+            }),
+          ],
+          -0.0002
+        ),
+        "EUR"
+      );
+
+      expect(cards[0].amount).toBe(0);
+      expect(cards[0].weight).toBe(0);
+      expect(tradedCards(cards).map((c) => c.updatedQty)).toEqual([0]);
+    });
+
+    it("leaves an unchanged cash position and the synthetic card alone", () => {
+      /*
+       * GIVEN a hold cash row with nothing left over, and a portfolio without
+       * cash that leaves cash over
+       * WHEN cards are built
+       * THEN Update writes neither the unchanged cash nor the synthetic card
+       */
+      const unchanged = buildCards(
+        { EUR: cash() },
+        result([cashRow()], 0),
+        "EUR"
+      );
+      expect(tradedCards(unchanged)).toEqual([]);
+
+      const synthetic = buildCards(
+        { A: asset("A") },
+        result([row("A")], 9),
+        "EUR"
+      );
+      expect(synthetic.map((c) => c.symbol)).toEqual(["A", "EUR"]);
+      expect(tradedCards(synthetic)).toEqual([]);
+    });
+  });
 });

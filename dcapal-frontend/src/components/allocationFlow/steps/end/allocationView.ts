@@ -26,6 +26,11 @@ export interface AllocationCard {
   name: string;
   aclass: number;
   qty: number;
+  /**
+   * Quantity Update writes to the portfolio, or null when the asset is left
+   * untouched. For the cash position it includes the unallocated cash.
+   */
+  updatedQty: number | null;
   oldQty: number;
   price: number;
   amount: number;
@@ -46,6 +51,9 @@ export interface AllocationCard {
   reasonCodes: ReasonCode[];
   feeRejected: FeeRejectedBuy | null;
 }
+
+/** Rounds a share quantity to the 8 decimals the optimizer works with. */
+const roundQuantity = (quantity: number) => Math.round(quantity * 1e8) / 1e8;
 
 /**
  * Joins the portfolio assets with the optimizer result into card view models.
@@ -84,6 +92,7 @@ export const buildCards = (
       return {
         ...base,
         qty: -1,
+        updatedQty: null,
         amount: a.amount,
         weight: a.weight,
         tradeQty: 0,
@@ -96,8 +105,17 @@ export const buildCards = (
       };
     }
 
-    const amount = row.proposedValue + (isCash ? unallocatedCash : 0);
+    // Rounding of share quantities can leave the cash a hair below zero
+    const amount = isCash
+      ? Math.max(0, row.proposedValue + unallocatedCash)
+      : row.proposedValue;
     const rejected = row.feeRejectedAllocation;
+    const cashQty = Math.max(
+      0,
+      a.price > 0
+        ? roundQuantity(row.proposedQuantity + unallocatedCash / a.price)
+        : row.proposedQuantity
+    );
 
     return {
       ...base,
@@ -106,6 +124,13 @@ export const buildCards = (
       oldWeight: row.currentWeight,
       targetWeight: row.targetWeight,
       qty: isCash ? -1 : row.proposedQuantity,
+      updatedQty: isCash
+        ? cashQty !== row.currentQuantity
+          ? cashQty
+          : null
+        : row.action === "buy" || row.action === "sell"
+          ? row.proposedQuantity
+          : null,
       amount,
       weight: isCash ? weightOf(amount) : row.proposedWeight,
       tradeQty: row.tradeQuantity,
@@ -132,6 +157,7 @@ export const buildCards = (
       name: UNALLOCATED_CASH,
       aclass: ACLASS.CURRENCY,
       qty: -1,
+      updatedQty: null,
       oldQty: 0,
       price: 0,
       amount: unallocatedCash,
@@ -152,8 +178,6 @@ export const buildCards = (
   return cards;
 };
 
-/** Cards with a buy or a sell, which Update writes back to the portfolio. */
+/** Cards whose quantity changes, which Update writes back to the portfolio. */
 export const tradedCards = (cards: AllocationCard[]): AllocationCard[] =>
-  cards.filter(
-    (c) => c.qty !== -1 && (c.action === "buy" || c.action === "sell")
-  );
+  cards.filter((c) => c.updatedQty != null);

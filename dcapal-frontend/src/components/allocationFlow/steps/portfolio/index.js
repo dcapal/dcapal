@@ -22,6 +22,15 @@ import { Button } from "@/components/ui/button";
 import { PreferencesDialog } from "./preferencesDialog";
 import { ResponsiveHelpIcon } from "@components/core/helpIcon";
 
+/**
+ * Largest accepted distance, in percentage points, between the target weights
+ * total and 100. Matches the optimizer's tolerance, so weights rounded to 4
+ * decimals (e.g. thirds) are accepted.
+ */
+const WEIGHT_SUM_TOLERANCE = 0.005;
+/** Absorbs the floating point error of comparing a sum with the tolerance. */
+const FLOAT_EPSILON = 1e-9;
+
 // Prices are refreshed on the existing five-minute boundary so a portfolio
 // does not silently change while the user is editing it.
 const refreshAssetPrices = async (
@@ -159,11 +168,12 @@ export const PortfolioStep = () => {
   let cumWeight = 0;
   const validity = assets.map((a) => {
     cumWeight += a.targetWeight;
-    return cumWeight <= 100;
+    return cumWeight <= 100 + WEIGHT_SUM_TOLERANCE + FLOAT_EPSILON;
   });
 
   cumWeight = Math.round(cumWeight * 1e6) / 1e6;
-  const isAllAllocated = cumWeight === 100;
+  const isAllAllocated =
+    Math.abs(cumWeight - 100) <= WEIGHT_SUM_TOLERANCE + FLOAT_EPSILON;
 
   const isFirstCardFilled =
     assets && assets.length === 1 && assets[0].targetWeight > 0;

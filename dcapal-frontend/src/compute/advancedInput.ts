@@ -130,12 +130,15 @@ export const buildAdvancedInput = ({
   strategic,
 }: BuildAdvancedInputParams): AdvancedInput => {
   const inputAssets: AssetInput[] = Object.values(assets).map((a) => {
+    // The cash position (the asset named like the quote currency) moves
+    // without broker fees and in any amount
+    const isCash = a.symbol === currency;
     const base: AssetInput = {
       id: { provider: a.provider, symbol: a.symbol },
       quantity: a.qty,
       price: a.price,
-      unit: toUnitRule(a.aclass, useWholeShares),
-      fees: toAssetFeeOverride(a.fees),
+      unit: isCash ? "fractional" : toUnitRule(a.aclass, useWholeShares),
+      fees: isCash ? { mode: "zero" } : toAssetFeeOverride(a.fees),
     };
 
     if (!strategic) return { ...base, targetWeight: a.targetWeight };

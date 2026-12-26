@@ -25,6 +25,9 @@ _Avoid_: Solution, plan
 **Recommendation status**:
 `solved` (trades recommended, nothing blocked), `partial` (at least one asset is blocked, the other rows are still valid), `noOp` (valid input, nothing to trade, nothing blocked) or `invalidInput` (a blocking input error, no rows computed).
 
+**No-op reason**:
+Why a `noOp` recommendation trades nothing. `noOpReason` is `onTarget` only when every row's proposed weight is within 0.01 percentage points of its target; otherwise it is `budgetTooSmall`: the budget and the settings (unit rules, fees, buy-only) leave the portfolio off target, whether or not cash is left.
+
 **Blocked asset**:
 An asset that needs a trade the unit rule or fee policy prevents: a whole-unit asset priced above the cash available to it, a sale smaller than one whole unit, or a trade whose fee impact is too high. It is reported with a reason code, never silently dropped.
 _Avoid_: Skipped asset

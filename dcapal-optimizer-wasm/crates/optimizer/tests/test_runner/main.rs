@@ -129,6 +129,14 @@ fn check_expectations(name: &str, expect: &Expect, result: &AdvancedResult) {
         );
     }
 
+    if let Some(reason) = &expect.no_op_reason {
+        assert_eq!(
+            actual["noOpReason"].as_str(),
+            Some(reason.as_str()),
+            "{name}: noOpReason"
+        );
+    }
+
     if let Some(codes) = &expect.errors {
         let mut actual_codes = actual["errors"]
             .as_array()

@@ -260,4 +260,36 @@ describe("buildAdvancedInput", () => {
       })
     ).toThrow("Missing strategic target for asset yahoo/VWCE");
   });
+
+  it("sends the cash position with zero fees and fractional units", () => {
+    /*
+     * GIVEN a portfolio holding its quote currency as a currency asset, with
+     * asset fees and whole shares enabled
+     * WHEN the adapter builds an input
+     * THEN the cash asset has zero fees and a fractional unit rule, and other
+     * assets keep theirs
+     */
+    const input = buildAdvancedInput({
+      ...base,
+      assets: {
+        EUR: asset({
+          symbol: "EUR",
+          aclass: ACLASS.CURRENCY,
+          price: 1,
+          fees: {
+            maxFeeImpact: 1,
+            feeStructure: { type: FeeType.FIXED, feeAmount: 5 },
+          },
+        }),
+        VWCE: asset({}),
+      },
+    });
+
+    const cash = input.assets.find((a) => a.id.symbol === "EUR");
+    const equity = input.assets.find((a) => a.id.symbol === "VWCE");
+    expect(cash?.fees).toEqual({ mode: "zero" });
+    expect(cash?.unit).toBe("fractional");
+    expect(equity?.unit).toBe("wholeOnly");
+    expect(equity?.fees).toEqual({ mode: "inherit" });
+  });
 });

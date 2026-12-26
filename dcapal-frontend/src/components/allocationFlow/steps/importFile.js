@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { Step, useAppStore } from "@/state/appStore";
-import { getPriceForProvider } from "@/api/priceProviders";
+import { getPriceForProvider, Provider } from "@/api/priceProviders";
 import { timeout } from "@utils/index.js";
 import { Spinner } from "@components/spinner/spinner";
 import {
@@ -60,8 +60,13 @@ const importPfolio = async (id, pfolio, validCcys, portfolioActions) => {
   selectPortfolio({ id: imported.id });
 
   for (const a of pfolio.assets) {
+    // Files may omit the provider: Yahoo Finance is the default
+    const provider =
+      typeof a.provider === "string" && a.provider !== ""
+        ? a.provider
+        : Provider.YF;
     const price = await getPriceForProvider(
-      a.provider,
+      provider,
       validCcys,
       a.symbol,
       pfolio.quoteCcy
@@ -70,7 +75,7 @@ const importPfolio = async (id, pfolio, validCcys, portfolioActions) => {
       console.warn(
         "[ImportStep] Failed to fetch price for",
         a.symbol,
-        `(provider=${a.provider} quoteCcy=${pfolio.quoteCcy})`
+        `(provider=${provider} quoteCcy=${pfolio.quoteCcy})`
       );
       return false;
     }
@@ -81,7 +86,7 @@ const importPfolio = async (id, pfolio, validCcys, portfolioActions) => {
       aclass: a.aclass ? parseAClass(a.aclass) : ACLASS.UNDEFINED,
       baseCcy: a.baseCcy,
       price: price,
-      provider: a.provider,
+      provider,
     });
 
     setQty({ symbol: a.symbol, qty: a.qty });

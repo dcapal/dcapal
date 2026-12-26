@@ -29,6 +29,8 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
   const fees = pfolio?.fees || null;
 
   const hasRecommendation = !!solution && solution.status !== "invalidInput";
+  // Blocking input problems, which the error screen lists one by one
+  const errors = solution?.errors || [];
   const cards = hasRecommendation ? buildCards(assets, solution, quoteCcy) : [];
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
       updatedAssets.forEach((card) => {
         setQty({
           symbol: card.symbol,
-          qty: card.qty,
+          qty: card.updatedQty,
         });
       });
 
@@ -128,7 +130,9 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
           </div>
           {solution.status === "noOp" && (
             <p className="mb-4 text-center font-light" role="status">
-              {t("endStep.noOpNotice")}
+              {solution.noOpReason === "onTarget"
+                ? t("endStep.noOpNotice")
+                : t("endStep.noTradeNotice")}
             </p>
           )}
           {solution.status === "partial" && (
@@ -176,6 +180,22 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
             <span className="text-4xl">⚠️</span> {t("endStep.opsBadHappened")}
             {t("endStep.reviewPortfolio")}
           </div>
+          {errors.length > 0 && (
+            <ul className="mt-2 flex flex-col gap-2 text-center font-light">
+              {errors.map((e, idx) => (
+                <li key={idx}>
+                  {(e.assetId?.symbol || e.assetClass) && (
+                    <span className="font-medium">
+                      {e.assetId?.symbol || e.assetClass}:{" "}
+                    </span>
+                  )}
+                  {t(`endStep.error.${e.code}`, {
+                    defaultValue: t("endStep.error.generic"),
+                  })}
+                </li>
+              ))}
+            </ul>
+          )}
           <span
             className="mt-6 font-medium underline cursor-pointer"
             onClick={onClickGoBack}

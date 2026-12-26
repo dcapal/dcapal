@@ -53,19 +53,33 @@ export const InvestStep = ({
   const [solution, setSolution] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Money alone cannot move an asset held above a 0% target to its target:
+  // reaching it takes a sale, which the tax efficient (buy-only) mode forbids.
+  // The cash position is left out: it holds leftover cash after an allocation.
+  const hasHeldZeroTarget = Object.values(assets).some(
+    (a) => a.targetWeight === 0 && a.qty > 0 && a.symbol !== quoteCcy
+  );
+  const hasSuggestion = solution != null && Number(solution) !== 0;
+
   const handleButtonClick = () => {
     setCash(+Number(solution).toFixed(amtDecimals));
   };
 
   useEffect(() => {
     if (totalAmount === 0) return;
+    if (hasHeldZeroTarget) {
+      // The suggested amount would be meaningless: skip the analysis
+      setIsLoading(false);
+      return;
+    }
 
     const solve = async () => {
       const as = buildProblemInput(assets);
       const sol = await analyze(as);
       console.debug(`solution=${JSON.stringify(sol, replacer)}`);
       setIsLoading(false);
-      if (sol) {
+      // 0 is a valid result: the portfolio is already on target
+      if (sol != null) {
         setSolution(sol);
       }
     };
@@ -101,8 +115,15 @@ export const InvestStep = ({
   let i18nKey = "";
 
   if (totalAmount !== 0) {
-    if (solution === null && isLoading) {
+    if (hasHeldZeroTarget) {
+      i18nKey = useTaxEfficient
+        ? "investStep.zeroTargetHeld"
+        : "investStep.zeroTargetHeldWillSell";
+    } else if (solution === null && isLoading) {
       i18nKey = "investStep.loading";
+    } else if (solution === null) {
+      // The analysis gave no result: show no suggestion
+      i18nKey = "";
     } else if (Number(solution) !== 0) {
       i18nKey = "investStep.youShouldAllocateAmount";
     } else {
@@ -136,10 +157,9 @@ export const InvestStep = ({
         <Trans
           i18nKey={i18nKey}
           values={{
-            solution:
-              Number(solution) !== 0
-                ? (+Number(solution).toFixed(amtDecimals)).toLocaleString()
-                : solution,
+            solution: hasSuggestion
+              ? (+Number(solution).toFixed(amtDecimals)).toLocaleString()
+              : solution,
             quoteCcy: String(quoteCcy),
           }}
           components={[
@@ -147,7 +167,7 @@ export const InvestStep = ({
             <span className="uppercase" />,
           ]}
         />
-        {Number(solution) !== 0 ? (
+        {hasSuggestion ? (
           <>
             <Button
               variant="link"

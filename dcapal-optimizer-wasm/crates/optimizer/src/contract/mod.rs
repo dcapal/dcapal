@@ -60,10 +60,10 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
     };
 
     let totals = build_totals(&solution, budget, current_total);
-    let no_op_reason = (status == ResultStatus::NoOp).then_some(if totals.unallocated_cash > 0. {
-        NoOpReason::BudgetTooSmall
-    } else {
+    let no_op_reason = (status == ResultStatus::NoOp).then_some(if is_on_target(&assets) {
         NoOpReason::OnTarget
+    } else {
+        NoOpReason::BudgetTooSmall
     });
 
     AdvancedResult {
@@ -75,6 +75,19 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
         totals,
         assets,
     }
+}
+
+/// Largest gap, in percentage points, between a proposed and a target weight
+/// that still counts as being on target.
+const ON_TARGET_TOLERANCE: f64 = 0.01;
+
+/// Whether every row ends within [`ON_TARGET_TOLERANCE`] of its target weight.
+/// A recommendation without trades that is off target is held back by the
+/// budget or the settings, not by an already balanced portfolio.
+fn is_on_target(assets: &[AssetResult]) -> bool {
+    assets
+        .iter()
+        .all(|a| (a.proposed_weight - a.target_weight).abs() <= ON_TARGET_TOLERANCE)
 }
 
 /// Portfolio-level totals of the solved allocation.

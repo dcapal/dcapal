@@ -567,7 +567,9 @@ fn sell_over_allocated_assets(
         }
         let fee = asset.compute_fee(&sell_amount, general_fees);
         let impact = (fee / sell_amount).round_dp(PERCENTAGE_DECIMALS);
-        if impact > asset.get_max_fee_impact(general_fees) {
+        // A sale that costs as much as it raises only loses money (and could
+        // leave the cash negative), whatever the maximum fee impact allows
+        if fee >= sell_amount || impact > asset.get_max_fee_impact(general_fees) {
             debug!("[Rebalance] Sell fee impact too high: {asset:?} (fee={fee}, impact={impact})");
             asset.reasons.push(ReasonCode::FeeImpactTooHigh);
             continue;

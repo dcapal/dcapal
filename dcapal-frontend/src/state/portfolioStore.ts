@@ -7,6 +7,7 @@ import {
 } from "zustand/middleware";
 import type { SyncPortfoliosResponse } from "@dcapal/api-client";
 import { syncPortfoliosAPI } from "@/api/portfolioSync";
+import { Provider } from "@/api/priceProviders";
 import { REFRESH_PRICE_INTERVAL_SEC } from "@app/config";
 import { roundAmount, roundPrice } from "@utils/index.js";
 import { roundWeight } from "@utils/precision";
@@ -106,7 +107,7 @@ export type PortfolioStoreActions = {
 export type PortfolioStore = PortfolioStoreState & PortfolioStoreActions;
 
 export const PORTFOLIO_STORE_PERSIST_KEY = "zustand:portfolioStore";
-export const PORTFOLIO_STORE_PERSIST_VERSION = 5;
+export const PORTFOLIO_STORE_PERSIST_VERSION = 7;
 
 const REDUX_PERSIST_ROOT_KEY = "persist:root";
 
@@ -201,6 +202,14 @@ const isPortfolioStoreState = (
   );
 };
 
+/**
+ * Provider of an asset coming from outside the app (imports, saved or synced
+ * data). Anything but a non-empty string falls back to Yahoo Finance, which is
+ * also the provider the price lookup uses for an unknown one.
+ */
+const toProvider = (provider: unknown): string =>
+  typeof provider === "string" && provider !== "" ? provider : Provider.YF;
+
 const normalizeAsset = (
   asset: Partial<PortfolioAsset>,
   fallbackSymbol: string
@@ -211,7 +220,7 @@ const normalizeAsset = (
     name: typeof asset.name === "string" ? asset.name : fallbackSymbol,
     aclass: toFiniteNumber(asset.aclass, ACLASS.UNDEFINED),
     baseCcy: typeof asset.baseCcy === "string" ? asset.baseCcy : "",
-    provider: typeof asset.provider === "string" ? asset.provider : "",
+    provider: toProvider(asset.provider),
     qty: toFiniteNumber(asset.qty),
     averageBuyPrice:
       asset.averageBuyPrice == null
@@ -397,6 +406,10 @@ const portfolioStoreMigrations: Record<number, (state: unknown) => unknown> = {
         : [],
     };
   },
+  // Saved portfolios are normalized on load, which only happens when the stored
+  // version differs from the current one: this bump applies the default
+  // provider (and the other normalizations) to portfolios saved before it.
+  7: (state) => state,
 };
 
 const runPortfolioStoreMigrations = (
@@ -486,8 +499,7 @@ export const applySyncPortfoliosResult = (
               name: typeof asset.name === "string" ? asset.name : symbol,
               aclass: parseAClass(asset.aclass),
               baseCcy: typeof asset.baseCcy === "string" ? asset.baseCcy : "",
-              provider:
-                typeof asset.provider === "string" ? asset.provider : "",
+              provider: toProvider(asset.provider),
               price: toFiniteNumber(asset.price),
               qty: toFiniteNumber(asset.qty),
               averageBuyPrice:
@@ -608,7 +620,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
                 aclass: payload.aclass,
                 baseCcy: payload.baseCcy,
                 price: roundPrice(payload.price) || 0,
-                provider: payload.provider,
+                provider: toProvider(payload.provider),
                 qty: 0,
                 averageBuyPrice: null,
                 amount: 0,

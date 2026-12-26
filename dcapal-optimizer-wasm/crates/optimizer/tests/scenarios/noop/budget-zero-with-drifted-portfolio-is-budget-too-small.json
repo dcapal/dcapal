@@ -1,0 +1,43 @@
+{
+  "description": "GIVEN a buy-only fractional portfolio that has drifted from its 50/50 targets (60 EUR and 40 EUR held) and no budget. WHEN the optimizer is asked to allocate. THEN nothing can be bought, nothing is blocked and the status is noOp, but the reason is budgetTooSmall and not onTarget because the weights are still away from their targets.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 60,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 40,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "noOpReason": "budgetTooSmall",
+    "errors": [],
+    "totals": {
+      "allocatedBudget": 0,
+      "unallocatedCash": 0
+    }
+  }
+}
