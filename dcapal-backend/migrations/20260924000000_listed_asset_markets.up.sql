@@ -49,14 +49,16 @@ BEGIN
       ON m.raw = BTRIM(b.currency)
     WHERE b.provider = yf_provider
       AND b.asset_class <> cash_class
-      AND BTRIM(b.currency) <> ''
+      AND BTRIM(b.currency) ~ '^[A-Za-z]{3}$'
+      AND LENGTH(b.symbol) <= 64
       AND POSITION('/' IN b.symbol) = 0
       AND POSITION('/' IN b.currency) = 0;
 
     SELECT COUNT(*) INTO listed_count FROM listed_asset;
 
-    -- Listed assets that cannot have a market: no currency, or a '/' (the separator of
-    -- market ids) in the symbol or currency.
+    -- Listed assets that cannot have a market: a currency that is not a three-letter code
+    -- (v1 accepts any text, and a long one exceeds the index limit), a symbol longer than
+    -- 64 characters, or a '/' (the separator of market ids) in the symbol or currency.
     SELECT COUNT(*)
     INTO skipped_count
     FROM assets_data AS b
@@ -92,7 +94,7 @@ BEGIN
     RAISE NOTICE 'markets whose provider was set to their base asset provider: %',
         normalized_count;
     RAISE NOTICE 'Yahoo listed assets found: %', listed_count;
-    RAISE NOTICE 'Yahoo listed assets skipped (no currency or a "/" in symbol or currency): %',
+    RAISE NOTICE 'Yahoo listed assets skipped (currency not a three-letter code, symbol over 64 characters, or a "/"): %',
         skipped_count;
     RAISE NOTICE 'Yahoo quote-currency cash assets created: %', quote_asset_count;
     RAISE NOTICE 'listed asset markets created (unpriced): %', market_count;

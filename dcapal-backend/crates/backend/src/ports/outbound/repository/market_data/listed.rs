@@ -63,8 +63,10 @@ pub struct ListedMarketChanges {
 ///
 /// Parameters: `$1` minor units, `$2` their major units, `$3` Yahoo provider, `$4` cash
 /// class, `$5` the upper-case symbols to consider (`NULL` for every listed asset).
-/// Assets without a currency, and symbols or currencies containing `/` (the separator of
-/// market ids), are skipped.
+/// Assets whose currency is not a three-letter code (including none), symbols longer than
+/// 64 characters, and symbols or currencies containing `/` (the
+/// separator of market ids), are skipped: v1 accepts any text as a currency, and an
+/// oversized value would exceed the index limit of the market tables.
 const LISTED_ASSETS_SQL: &str = "WITH listed AS (
         SELECT b.id AS base_id, b.symbol,
                UPPER(BTRIM(COALESCE(m.major, b.currency))) AS quote_symbol
@@ -73,7 +75,8 @@ const LISTED_ASSETS_SQL: &str = "WITH listed AS (
           ON m.raw = BTRIM(b.currency)
         WHERE b.provider = $3::smallint AND b.asset_class <> $4::smallint
           AND ($5::text[] IS NULL OR b.symbol = ANY($5))
-          AND BTRIM(b.currency) <> ''
+          AND BTRIM(b.currency) ~ '^[A-Za-z]{3}$'
+          AND LENGTH(b.symbol) <= 64
           AND POSITION('/' IN b.symbol) = 0 AND POSITION('/' IN b.currency) = 0
     )";
 

@@ -684,11 +684,12 @@ async fn existing_yahoo_listed_assets_get_quote_currencies_and_markets(
 ) -> sqlx::Result<()> {
     // GIVEN legacy Portfolios holding a Kraken ETH, a Yahoo "ETH" equity, London and
     // Johannesburg listings quoted in minor units, a Yahoo EUR cash asset, a symbol containing
-    // "/" and a listing without currency,
+    // "/", a listing without currency, listings whose currency is not a three-letter code
+    // (one of them thousands of characters long) and a symbol longer than 64 characters,
     // WHEN every migration runs,
     // THEN each valid Yahoo listed asset has one unpriced market with its natural id, quoted in
     // the major unit of its currency, the missing quote-currency cash rows exist (and are not
-    // duplicated), Yahoo ETH and Kraken ETH coexist, and the two invalid listings get none.
+    // duplicated), Yahoo ETH and Kraken ETH coexist, and the invalid listings get none while the migration still succeeds.
     MIGRATOR.run(&pool).await?;
 
     let markets: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
