@@ -11,7 +11,10 @@ use crate::{
             entity::Market,
             market_data_utils::{fetch_market_price, price_provider_for},
         },
-        infra::utils::{StopToken, should_stop},
+        infra::{
+            stats::{Worker, set_worker_last_success},
+            utils::{StopToken, should_stop},
+        },
         services::{fx_rates::seed_fx_catalog, market_data::MarketDataService},
     },
     config::PriceProvider,
@@ -57,6 +60,8 @@ impl MarketDiscoveryWorker {
     }
 
     pub async fn run(&self, mut stop_token: StopToken) -> Result<()> {
+        // A worker that never completes a discovery must still age in the metrics.
+        set_worker_last_success(Worker::Discovery, Timestamp::now());
         // FX never depends on Kraken: seed it before any Kraken call is made. The
         // startup gate has normally priced the FX markets already and the price
         // updater keeps them fresh, so seeding is idempotent and stores no prices.
@@ -121,6 +126,10 @@ impl MarketDiscoveryWorker {
                 continue;
             }
             if !recovery_pending && !is_outdated {
+                // The last completed discovery is the last success, whichever run it was.
+                if let Some(completed) = last_fetched_ts {
+                    set_worker_last_success(Worker::Discovery, completed);
+                }
                 debug!(
                     "Kraken assets already fetched today ({})",
                     last_fetched_ts.map(|t| t.to_string()).unwrap_or_default()
@@ -152,6 +161,7 @@ impl MarketDiscoveryWorker {
                     .await
                 {
                     Ok(()) => {
+                        set_worker_last_success(Worker::Discovery, Timestamp::now());
                         recovery_pending = false;
                         recovery_backoff = Duration::ZERO;
                         next_recovery_attempt = Instant::now();

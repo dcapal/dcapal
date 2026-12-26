@@ -39,6 +39,7 @@ use crate::{
         market_quote::{PriceFailure, StoredQuote, validate_price},
         portfolio::Provider as AppProvider,
     },
+    app::infra::stats::{PriceFeed, PriceState},
     error::{DcaError, ErrorChain, Result},
     ports::outbound::repository::postgres::types::{
         AssetClass as DbAssetClass, MetadataSource as DbMetadataSource, Provider as DbProvider,
@@ -523,6 +524,72 @@ impl MarketDataRepository {
         .await?;
 
         rows.into_iter().map(Market::try_from).collect()
+    }
+}
+
+/// How many stored markets of one feed are in one price state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredPriceCount {
+    /// The group of markets.
+    pub feed: PriceFeed,
+    /// The state of their stored price.
+    pub state: PriceState,
+    /// Number of markets.
+    pub count: u64,
+}
+
+impl MarketDataRepository {
+    /// Counts the stored markets by feed and price state with one grouped query.
+    ///
+    /// A market is `unpriced` without a positive price, else `failing` when its last
+    /// refresh failed, else `outdated` when its price was stored (`fetched_at`, not the
+    /// provider's observation time, which stands still while a stock market is closed)
+    /// more than `outdated_after` ago, else `ok`. Only combinations that occur are returned.
+    pub async fn count_stored_prices(
+        &self,
+        outdated_after: std::time::Duration,
+    ) -> Result<Vec<StoredPriceCount>> {
+        let rows: Vec<(bool, bool, String, i64)> = query_as(
+            "SELECT (b.provider = $1 AND b.asset_class <> $2) AS listed,
+                    (b.asset_class = $2 AND q.asset_class = $2) AS fx,
+                    CASE WHEN p.price IS NULL OR p.price <= 0 THEN $4::text
+                         WHEN p.last_error IS NOT NULL THEN $5::text
+                         WHEN p.fetched_at IS NULL
+                              OR p.fetched_at < NOW() - MAKE_INTERVAL(secs => $3) THEN $6::text
+                         ELSE $7::text END AS state,
+                    COUNT(*) AS count
+             FROM market_price AS p
+             JOIN assets_data AS b ON b.id = p.base_asset_id
+             JOIN assets_data AS q ON q.id = p.quote_asset_id
+             GROUP BY 1, 2, 3",
+        )
+        .bind(DbProvider::YF)
+        .bind(DbAssetClass::Cash)
+        .bind(outdated_after.as_secs_f64())
+        .bind(<&str>::from(PriceState::Unpriced))
+        .bind(<&str>::from(PriceState::Failing))
+        .bind(<&str>::from(PriceState::Outdated))
+        .bind(<&str>::from(PriceState::Ok))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|(listed, fx, state, count)| {
+                let feed = match (listed, fx) {
+                    (true, _) => PriceFeed::Listed,
+                    (false, true) => PriceFeed::Fx,
+                    (false, false) => PriceFeed::Crypto,
+                };
+                let state = state
+                    .parse::<PriceState>()
+                    .map_err(|_| DcaError::Generic(format!("unknown price state '{state}'")))?;
+                Ok(StoredPriceCount {
+                    feed,
+                    state,
+                    count: count.max(0) as u64,
+                })
+            })
+            .collect()
     }
 }
 

@@ -13,7 +13,7 @@ use axum::{
 use futures::future::BoxFuture;
 use hyper::header;
 use jiff::Timestamp;
-use metrics::{Unit, counter, describe_counter, describe_histogram};
+use metrics::{Unit, counter, describe_counter, describe_gauge, describe_histogram};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tower::ServiceBuilder;
@@ -369,6 +369,31 @@ impl DcaServer {
             infra::stats::SYNC_EVENTS_TOTAL,
             Unit::Count,
             "Notable v2 portfolio synchronization events"
+        );
+        describe_counter!(
+            infra::stats::PRICE_REFRESH_TOTAL,
+            Unit::Count,
+            "Refresh attempts of market prices by feed and result, one per market and pass"
+        );
+        describe_counter!(
+            infra::stats::PRICE_PASSES_TOTAL,
+            Unit::Count,
+            "Price worker passes by worker and outcome"
+        );
+        describe_gauge!(
+            infra::stats::WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS,
+            Unit::Seconds,
+            "Unix time of the last successful pass of a background worker (its start before the first)"
+        );
+        describe_gauge!(
+            infra::stats::STORED_PRICES,
+            Unit::Count,
+            "Stored market prices by feed and state (unpriced, failing, outdated, ok), after the last pass"
+        );
+        describe_counter!(
+            infra::stats::V1_UNPRICED_ASSETS_TOTAL,
+            Unit::Count,
+            "Assets a v1 response priced 0 for lack of a stored price or FX rate"
         );
         describe_histogram!(
             infra::stats::LATENCY_SUMMARY,

@@ -872,3 +872,65 @@ async fn lookups_and_reconciliation_are_scoped_to_the_provider(pool: PgPool) -> 
     assert_eq!(eth_usd_price(&pool, 2).await?, Some(30.0));
     Ok(())
 }
+
+/// GIVEN stored markets of every feed in every price state: a fresh crypto price, a crypto
+/// market without a price, a crypto price refreshed two hours ago, a crypto price whose last
+/// refresh failed and is also two hours old, a fresh FX rate, and a priced and an unpriced
+/// listed asset (whose observation time is a year old, as when its stock market is closed),
+/// WHEN the stored prices are counted with a one hour threshold,
+/// THEN each market is counted once, in its feed, under the first state that applies
+/// (unpriced, failing, outdated, ok), and the listed observation time does not make it outdated.
+#[sqlx::test(migrations = "../../migrations")]
+async fn stored_prices_are_counted_once_by_feed_and_state(pool: PgPool) -> TestResult {
+    use dcapal_backend::app::infra::stats::{PriceFeed, PriceState};
+    let repo = MarketDataRepository::new(pool.clone());
+    seed_catalog(&repo).await?;
+    repo.store_asset(&crypto("ltc")).await?;
+    repo.store_asset(&crypto("xrp")).await?;
+    let eur = fiat("eur", "Euro");
+    seed_market(&repo, &crypto("btc"), &eur, Some(price(1.0, 0))).await?;
+    seed_market(&repo, &crypto("eth"), &eur, None).await?;
+    seed_market(&repo, &crypto("ltc"), &eur, Some(price(1.0, 0))).await?;
+    seed_market(&repo, &crypto("xrp"), &eur, Some(price(1.0, 0))).await?;
+    seed_market(&repo, &fiat("usd", "US Dollar"), &eur, Some(price(1.0, 0))).await?;
+    common::store_listed_asset(&pool, "AAPL", "USD", Some((190.0, 1_700_000_000))).await;
+    common::store_listed_asset(&pool, "NEW", "USD", None).await;
+    sqlx::query(
+        "UPDATE market_price SET fetched_at = NOW() - INTERVAL '2 hours'
+         WHERE market_id IN ('ltc/eur', 'xrp/eur')",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE market_price SET last_error = 'providerError: HTTP 503', last_error_at = NOW()
+         WHERE market_id = 'xrp/eur'",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE market_price SET fetched_at = NOW() WHERE market_id IN ('btc/eur', 'usd/eur', 'aapl/usd')")
+        .execute(&pool)
+        .await?;
+
+    let counts = repo
+        .count_stored_prices(std::time::Duration::from_secs(3600))
+        .await?;
+
+    let mut counted = counts
+        .iter()
+        .map(|c| (c.feed, c.state, c.count))
+        .collect::<Vec<_>>();
+    counted.sort_by_key(|(feed, state, _)| (<&str>::from(*feed), <&str>::from(*state)));
+    assert_eq!(
+        counted,
+        vec![
+            (PriceFeed::Crypto, PriceState::Failing, 1),
+            (PriceFeed::Crypto, PriceState::Ok, 1),
+            (PriceFeed::Crypto, PriceState::Outdated, 1),
+            (PriceFeed::Crypto, PriceState::Unpriced, 1),
+            (PriceFeed::Fx, PriceState::Ok, 1),
+            (PriceFeed::Listed, PriceState::Ok, 1),
+            (PriceFeed::Listed, PriceState::Unpriced, 1),
+        ]
+    );
+    Ok(())
+}

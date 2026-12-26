@@ -1,6 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use jiff::Timestamp;
+use strum::IntoEnumIterator;
 use tracing::{error, info, warn};
 
 use crate::{
@@ -8,7 +9,7 @@ use crate::{
     app::{
         domain::{
             asset::AssetRef,
-            entity::{MarketKey, Price},
+            entity::{Market, MarketKey, Price},
             listed::{
                 ListedMarket, ListedMarketSeed, ListedQuote, listed_quote_cache_key, major_currency,
             },
@@ -16,7 +17,13 @@ use crate::{
             market_quote::{FailureKind, PriceFailure},
             portfolio::Provider,
         },
-        infra::utils::{StopToken, should_stop},
+        infra::{
+            stats::{
+                PassOutcome, PriceFeed, PriceState, RefreshResult, Worker, record_price_pass,
+                record_price_refresh, set_stored_prices, set_worker_last_success,
+            },
+            utils::{StopToken, should_stop},
+        },
         services::market_data::MarketDataService,
     },
     config::PriceProvider,
@@ -31,6 +38,9 @@ use crate::{
 
 /// Pause after each market of a pass (about two markets per second).
 const MARKET_PACING: Duration = Duration::from_millis(500);
+
+/// How long after its last refresh a stored price counts as `outdated` in the metrics.
+const STORED_PRICE_OUTDATED_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// Number of fetched prices written to the database by a single flush.
 const FLUSH_BATCH_SIZE: usize = 50;
@@ -137,6 +147,8 @@ impl PriceUpdaterWorker {
     /// Independent of [`Self::run_listed_price_updates`]: a pass here is paced and can last far longer
     /// than a period, and must not delay the listed refreshes.
     pub async fn run_market_price_updates(&self, mut stop_token: StopToken) -> Result<()> {
+        // A worker that never finishes a pass must still age in the metrics.
+        set_worker_last_success(Worker::Market, Timestamp::now());
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -144,9 +156,18 @@ impl PriceUpdaterWorker {
                 _ = should_stop(&mut stop_token) => break,
             }
 
-            if let Err(e) = self.update_prices().await {
-                error!("Error occurred while updating prices: {e:?}");
+            match self.update_prices().await {
+                Ok(()) => {
+                    record_price_pass(Worker::Market, PassOutcome::Completed);
+                    set_worker_last_success(Worker::Market, Timestamp::now());
+                }
+                Err(e) => {
+                    record_price_pass(Worker::Market, PassOutcome::Failed);
+                    error!("Error occurred while updating prices: {e:?}");
+                }
             }
+            publish_stored_prices(&self.market_data_repo, &[PriceFeed::Crypto, PriceFeed::Fx])
+                .await;
 
             sleep = tokio::time::sleep(self.period);
             let next = Timestamp::now() + jiff::Span::try_from(self.period).unwrap();
@@ -165,6 +186,7 @@ impl PriceUpdaterWorker {
             info!("Listed price refresh is turned off (listedRefreshPerSecond is 0)");
             return Ok(());
         };
+        set_worker_last_success(Worker::Listed, Timestamp::now());
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -180,14 +202,20 @@ impl PriceUpdaterWorker {
             )
             .await
             {
-                Ok(ListedPassOutcome::Completed) => self.period,
+                Ok(ListedPassOutcome::Completed) => {
+                    record_price_pass(Worker::Listed, PassOutcome::Completed);
+                    set_worker_last_success(Worker::Listed, Timestamp::now());
+                    self.period
+                }
                 Ok(ListedPassOutcome::GaveUp) => {
+                    record_price_pass(Worker::Listed, PassOutcome::GaveUp);
                     warn!(
                         "Listed pass gave up after {LISTED_PROVIDER_ERROR_LIMIT} consecutive provider errors"
                     );
                     LISTED_BACKOFF
                 }
                 Err(e) => {
+                    record_price_pass(Worker::Listed, PassOutcome::Failed);
                     error!(
                         "Error occurred while updating listed asset prices: {}",
                         ErrorChain(&e)
@@ -195,6 +223,9 @@ impl PriceUpdaterWorker {
                     self.period
                 }
             };
+
+            // Also after a pass that gave up, so the gauge shows what that pass left.
+            publish_stored_prices(&self.market_data_repo, &[PriceFeed::Listed]).await;
 
             sleep = tokio::time::sleep(wait);
             let next = Timestamp::now() + jiff::Span::try_from(wait).unwrap();
@@ -219,7 +250,7 @@ impl PriceUpdaterWorker {
         // Get all known markets
         let markets = self.market_data_repo.load_markets().await?;
 
-        let mut batch: Vec<(MarketKey, Price)> = Vec::with_capacity(FLUSH_BATCH_SIZE);
+        let mut batch: Vec<(MarketKey, Price, PriceFeed)> = Vec::with_capacity(FLUSH_BATCH_SIZE);
         let mut failures: Vec<(MarketKey, PriceFailure)> = Vec::new();
         for m in markets {
             let provider = price_provider_for(&m, self.price_provider);
@@ -230,6 +261,8 @@ impl PriceUpdaterWorker {
                 Ok(price) => price,
                 Err(failure) => {
                     warn!("Failed to fetch price update for market {}", m.id);
+                    // Counted here: the failure is a fact even if it cannot be recorded.
+                    record_price_refresh(market_feed(&m), failure.kind.into(), 1);
                     failures.push((m.key(), failure));
                     if failures.len() >= FLUSH_BATCH_SIZE {
                         self.flush_failures(&mut failures).await;
@@ -243,7 +276,7 @@ impl PriceUpdaterWorker {
                 }
             };
 
-            batch.push((m.key(), price));
+            batch.push((m.key(), price, market_feed(&m)));
 
             if batch.len() >= FLUSH_BATCH_SIZE {
                 self.flush(&mut batch).await;
@@ -293,27 +326,36 @@ impl PriceUpdaterWorker {
     /// is recomputed once its dependencies are dropped reads the new price from either
     /// place. They are replaced even when the write fails, keeping the in-memory prices
     /// current.
-    async fn flush(&self, batch: &mut Vec<(MarketKey, Price)>) {
+    async fn flush(&self, batch: &mut Vec<(MarketKey, Price, PriceFeed)>) {
         if batch.is_empty() {
             return;
         }
 
         let updates = batch
             .iter()
-            .map(|(key, price)| MarketPriceUpdate { key, price: *price })
+            .map(|(key, price, _)| MarketPriceUpdate { key, price: *price })
             .collect::<Vec<_>>();
 
-        if let Err(e) = self.market_data_repo.upsert_prices(&updates).await {
+        let result = if let Err(e) = self.market_data_repo.upsert_prices(&updates).await {
             error!(
                 "Failed to store {} market price updates: {}",
                 batch.len(),
                 ErrorChain(&e)
             );
+            RefreshResult::StoreFailed
+        } else {
+            RefreshResult::Priced
+        };
+        for (_, _, feed) in batch.iter() {
+            record_price_refresh(*feed, result, 1);
         }
-        for (key, price) in batch.iter() {
+        for (key, price, _) in batch.iter() {
             self.market_data_service.set_price(key, *price);
         }
-        let ids = batch.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
+        let ids = batch
+            .iter()
+            .map(|(key, _, _)| key.clone())
+            .collect::<Vec<_>>();
         self.market_data_service.invalidate_quotes(&ids);
         batch.clear();
     }
@@ -339,6 +381,7 @@ pub async fn update_listed_prices(
     policy: ListedPassPolicy,
 ) -> Result<ListedPassOutcome> {
     if let Err(e) = repo.ensure_listed_markets().await {
+        record_price_pass(Worker::Listed, PassOutcome::MarketsNotCreated);
         warn!(
             "Cannot create missing listed asset markets: {}",
             ErrorChain(&e)
@@ -361,8 +404,10 @@ pub async fn update_listed_prices(
             Ok(ListedFetchOutcome::OtherCurrency { quote, failure }) => {
                 consecutive_provider_errors = 0;
                 if correct_listed_currency(repo, service, &market, &quote).await {
+                    record_price_refresh(PriceFeed::Listed, RefreshResult::CurrencyCorrected, 1);
                     None
                 } else {
+                    record_price_refresh(PriceFeed::Listed, RefreshResult::CurrencyMismatch, 1);
                     Some((market, failure))
                 }
             }
@@ -374,6 +419,7 @@ pub async fn update_listed_prices(
                         consecutive_provider_errors = 0;
                     }
                 }
+                record_price_refresh(PriceFeed::Listed, failure.kind.into(), 1);
                 Some((market, failure))
             }
         };
@@ -399,6 +445,36 @@ pub async fn update_listed_prices(
     flush_listed_prices(repo, service, &mut prices).await;
     flush_listed_failures(repo, service, &mut failures).await;
     Ok(outcome)
+}
+
+/// The feed a catalog market (crypto or FX) belongs to.
+fn market_feed(market: &Market) -> PriceFeed {
+    if market.is_fiat() {
+        PriceFeed::Fx
+    } else {
+        PriceFeed::Crypto
+    }
+}
+
+/// Publishes the stored price states of `feeds`, every state of each (zero included, so a
+/// state that emptied does not keep its old count). Logs instead of failing the worker.
+async fn publish_stored_prices(repo: &MarketDataRepository, feeds: &[PriceFeed]) {
+    let counts = match repo.count_stored_prices(STORED_PRICE_OUTDATED_AFTER).await {
+        Ok(counts) => counts,
+        Err(e) => {
+            warn!("Cannot count the stored prices: {}", ErrorChain(&e));
+            return;
+        }
+    };
+    for feed in feeds {
+        for state in PriceState::iter() {
+            let count = counts
+                .iter()
+                .find(|c| c.feed == *feed && c.state == state)
+                .map_or(0, |c| c.count);
+            set_stored_prices(*feed, state, count);
+        }
+    }
 }
 
 /// What Yahoo answered for a listed market.
@@ -523,7 +599,14 @@ async fn flush_listed_prices(
             price: *price,
         })
         .collect::<Vec<_>>();
-    match repo.upsert_prices(&updates).await {
+    let stored = repo.upsert_prices(&updates).await;
+    let result = if stored.is_ok() {
+        RefreshResult::Priced
+    } else {
+        RefreshResult::StoreFailed
+    };
+    record_price_refresh(PriceFeed::Listed, result, prices.len() as u64);
+    match stored {
         Ok(_) => {
             let fetched_at = Timestamp::now();
             for (market, price) in prices.iter() {
@@ -610,20 +693,21 @@ mod tests {
         );
     }
 
-    /// GIVEN a stored listed asset and a worker whose listed refresh is turned off,
-    /// WHEN the listed loop is started,
-    /// THEN it returns at once without asking Yahoo about anything.
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn a_turned_off_listed_worker_sends_no_request(pool: PgPool) {
+    /// A worker whose Yahoo is `yahoo`, listing `listed_per_second` quotes per second.
+    fn test_worker(
+        pool: PgPool,
+        yahoo: &FakeProvider,
+        listed_per_second: u32,
+    ) -> PriceUpdaterWorker {
         install_crypto_provider();
-        let yahoo = FakeProvider::start(|_| Reply::status(500, "unexpected")).await;
         let config: crate::config::Providers = serde_json::from_value(serde_json::json!({
-            "priceProvider": "kraken", "ipApiKey": "", "listedRefreshPerSecond": 0,
+            "priceProvider": "kraken", "ipApiKey": "",
+            "listedRefreshPerSecond": listed_per_second,
         }))
         .unwrap();
         let http = reqwest::Client::new();
         let repo = Arc::new(MarketDataRepository::new(pool));
-        let worker = PriceUpdaterWorker {
+        PriceUpdaterWorker {
             period: Duration::from_millis(10),
             market_data_service: Arc::new(MarketDataService::new(repo.clone())),
             market_data_repo: repo,
@@ -636,8 +720,50 @@ mod tests {
                 ipapi: Arc::new(IpApi::new(http, &config)),
             }),
             listed_policy: ListedPassPolicy::for_rate(config.listed_refresh_per_second),
+        }
+    }
+
+    /// Stores a Yahoo listed asset quoted in USD, without a price.
+    async fn store_listed(pool: &PgPool, symbol: &str) {
+        use crate::{
+            app::domain::{asset::ResolvedAsset, listed::ListedMarketSeed, portfolio::AssetClass},
+            ports::outbound::repository::{asset::AssetDirectory, postgres::SqlxAssetDirectory},
         };
+        SqlxAssetDirectory::new(pool.clone())
+            .upsert_resolved(&[ResolvedAsset {
+                provider: Provider::YF,
+                symbol: symbol.into(),
+                name: symbol.into(),
+                currency: "USD".into(),
+                asset_class: AssetClass::Equity,
+            }])
+            .await
+            .unwrap();
+        MarketDataRepository::new(pool.clone())
+            .store_listed_markets(&[ListedMarketSeed {
+                asset: AssetRef::new(Provider::YF, symbol),
+                first_quote: None,
+            }])
+            .await
+            .unwrap();
+    }
+
+    /// A recorder that renders what the code under test emits on this thread.
+    fn recorder() -> metrics_exporter_prometheus::PrometheusRecorder {
+        metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder()
+    }
+
+    /// GIVEN a stored listed asset and a worker whose listed refresh is turned off,
+    /// WHEN the listed loop is started,
+    /// THEN it returns at once without asking Yahoo about anything, and it publishes no
+    /// listed metric, so the time since its last success does not grow forever.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_turned_off_listed_worker_sends_no_request(pool: PgPool) {
+        let yahoo = FakeProvider::start(|_| Reply::status(500, "unexpected")).await;
+        let worker = test_worker(pool, &yahoo, 0);
         let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let recorder = recorder();
+        let _guard = metrics::set_default_local_recorder(&recorder);
 
         let finished = tokio::time::timeout(
             Duration::from_secs(5),
@@ -647,6 +773,100 @@ mod tests {
 
         assert!(finished.is_ok_and(|result| result.is_ok()));
         assert!(yahoo.requests().is_empty());
+        let text = recorder.handle().render();
+        assert!(!text.contains("worker=\"listed\""), "{text}");
+        assert!(!text.contains("feed=\"listed\""), "{text}");
+    }
+
+    /// GIVEN twelve listed assets that Yahoo refuses with HTTP 503,
+    /// WHEN the listed loop runs one pass,
+    /// THEN the worker's start is its first success time, the pass counts as gave up (not
+    /// completed) and does not move that time, ten refreshes count as provider errors, and
+    /// the stored prices of the listed feed are still published, all twelve unpriced with
+    /// the other states at zero.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_listed_pass_that_gives_up_still_publishes_what_it_left(pool: PgPool) {
+        for i in 0..12 {
+            store_listed(&pool, &format!("S{i:02}")).await;
+        }
+        let yahoo = FakeProvider::start(|_| Reply::status(503, "down")).await;
+        let worker = test_worker(pool, &yahoo, 1000);
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let recorder = recorder();
+        let handle = recorder.handle();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+
+        let (finished, ()) = tokio::join!(worker.run_listed_price_updates(stop_rx), async {
+            for _ in 0..200 {
+                if handle
+                    .render()
+                    .contains("feed=\"listed\",state=\"unpriced\"")
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            stop_tx.send(true).unwrap();
+        });
+
+        finished.unwrap();
+        let text = handle.render();
+        for line in [
+            "dcapal_price_passes_total{worker=\"listed\",outcome=\"gave_up\"} 1",
+            "dcapal_price_refresh_total{feed=\"listed\",result=\"provider_error\"} 10",
+            "dcapal_stored_prices{feed=\"listed\",state=\"unpriced\"} 12",
+            "dcapal_stored_prices{feed=\"listed\",state=\"ok\"} 0",
+            "dcapal_stored_prices{feed=\"listed\",state=\"failing\"} 0",
+            "dcapal_stored_prices{feed=\"listed\",state=\"outdated\"} 0",
+            "dcapal_worker_last_success_timestamp_seconds{worker=\"listed\"}",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        assert!(!text.contains("outcome=\"completed\""), "{text}");
+        assert!(!text.contains("feed=\"crypto\""), "{text}");
+    }
+
+    /// GIVEN fetched market prices and listed prices, and a database that refuses every write,
+    /// WHEN they are flushed,
+    /// THEN each market counts once as `store_failed` under its feed and none as `priced`.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn prices_that_cannot_be_stored_count_as_store_failed(pool: PgPool) {
+        let yahoo = FakeProvider::start(|_| Reply::status(500, "unexpected")).await;
+        let worker = test_worker(pool.clone(), &yahoo, 5);
+        pool.close().await;
+        let price = Price::new(1.0, Timestamp::now());
+        let mut batch = vec![
+            (MarketKey::kraken("btc/eur"), price, PriceFeed::Crypto),
+            (MarketKey::yahoo("usd/eur"), price, PriceFeed::Fx),
+        ];
+        let mut listed = vec![(
+            ListedMarket {
+                key: MarketKey::yahoo("aapl/usd"),
+                symbol: "AAPL".into(),
+                quote_currency: "USD".into(),
+            },
+            price,
+        )];
+        let recorder = recorder();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+
+        worker.flush(&mut batch).await;
+        flush_listed_prices(
+            &worker.market_data_repo,
+            &worker.market_data_service,
+            &mut listed,
+        )
+        .await;
+
+        let text = recorder.handle().render();
+        for line in [
+            "dcapal_price_refresh_total{feed=\"crypto\",result=\"store_failed\"} 1",
+            "dcapal_price_refresh_total{feed=\"fx\",result=\"store_failed\"} 1",
+            "dcapal_price_refresh_total{feed=\"listed\",result=\"store_failed\"} 1",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        assert!(!text.contains("result=\"priced\""), "{text}");
     }
 
     /// GIVEN provider configuration without `listedRefreshPerSecond`, and one setting it to 0,

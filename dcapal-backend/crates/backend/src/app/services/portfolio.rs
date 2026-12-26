@@ -22,7 +22,7 @@ use crate::{
         },
         infra::{
             retry::retry_sync,
-            stats::{SyncEvent, SyncStage, record_sync_event},
+            stats::{SyncEvent, SyncStage, record_sync_event, record_v1_unpriced_assets},
         },
         services::{asset::AssetService, market_data::MarketDataService},
     },
@@ -292,6 +292,7 @@ impl PortfolioService {
             }
         }
 
+        let mut unpriced = 0;
         for (portfolio, assets) in portfolios.iter_mut() {
             let quote_ccy = portfolio.currency.to_uppercase();
             for asset in assets.iter_mut().filter(|a| is_unpriced(a)) {
@@ -309,13 +310,15 @@ impl PortfolioService {
                 };
                 let price = price
                     .and_then(Decimal::from_f64)
-                    .filter(|price| price.is_sign_positive())
-                    .unwrap_or(Decimal::ZERO);
+                    .filter(|price| price.is_sign_positive() && !price.is_zero());
+                unpriced += u64::from(price.is_none());
+                let price = price.unwrap_or(Decimal::ZERO);
                 asset.manual_price = Some(price);
                 // The market price is not a cost basis the user entered.
                 asset.average_buy_price.get_or_insert(Decimal::ZERO);
             }
         }
+        record_v1_unpriced_assets(unpriced);
         Ok(())
     }
 
@@ -450,6 +453,7 @@ fn is_unpriced(asset: &PortfolioAssetRow) -> bool {
 fn zero_missing_prices(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
     for (_, assets) in portfolios {
         for asset in assets.iter_mut().filter(|a| is_unpriced(a)) {
+            record_v1_unpriced_assets(1);
             asset.manual_price = Some(Decimal::ZERO);
             asset.average_buy_price.get_or_insert(Decimal::ZERO);
         }
