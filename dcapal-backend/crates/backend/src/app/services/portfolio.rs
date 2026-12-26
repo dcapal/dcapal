@@ -206,8 +206,8 @@ impl PortfolioService {
         })
     }
 
-    /// Gives every asset of `portfolios` that has no manual price a price for the v1
-    /// response, on the given copies of the rows.
+    /// Gives every asset of `portfolios` that has no manual price (or a 0 one, see
+    /// [`is_unpriced`]) a price for the v1 response, on the given copies of the rows.
     ///
     /// v1 requires a price per asset, while v2 stores none for provider-priced
     /// assets (such as imported ones). An existing average buy price is a cost basis
@@ -223,7 +223,6 @@ impl PortfolioService {
         &self,
         portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)],
     ) -> std::result::Result<(), PortfolioServiceError> {
-        let is_unpriced = |asset: &PortfolioAssetRow| asset.manual_price.is_none();
         let is_cash = |asset: &PortfolioAssetRow| {
             asset.provider == Provider::YF && is_fiat(asset.symbol.trim())
         };
@@ -441,10 +440,16 @@ impl PortfolioServiceError {
     }
 }
 
-/// Prices every asset without a manual price 0, when no market data is available.
+/// Whether a stored asset has no usable price: none was saved, or 0, which an older
+/// backend stored for assets it could not price (a price of 0 is never a real one).
+fn is_unpriced(asset: &PortfolioAssetRow) -> bool {
+    asset.manual_price.is_none_or(|price| price.is_zero())
+}
+
+/// Prices every unpriced asset 0, when no market data is available.
 fn zero_missing_prices(portfolios: &mut [(PortfolioRow, Vec<PortfolioAssetRow>)]) {
     for (_, assets) in portfolios {
-        for asset in assets.iter_mut().filter(|a| a.manual_price.is_none()) {
+        for asset in assets.iter_mut().filter(|a| is_unpriced(a)) {
             asset.manual_price = Some(Decimal::ZERO);
             asset.average_buy_price.get_or_insert(Decimal::ZERO);
         }

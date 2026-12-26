@@ -1065,3 +1065,40 @@ async fn a_cost_basis_alone_is_not_returned_as_the_price(pool: PgPool) {
     assert_eq!(v1_decimal(&asset["price"]), 120.5);
     assert_eq!(v1_decimal(&asset["averageBuyPrice"]), 50.0);
 }
+
+/// GIVEN a Portfolio holding a listed asset whose stored manual price is 0 (as left by rolling
+/// back to an older backend that stores 0 for assets it cannot price) and whose stored price
+/// is 120.5 EUR, in an EUR Portfolio,
+/// WHEN it is read through the v1 synchronization,
+/// THEN the asset is priced at the stored provider price: a manual price of 0 counts as no price.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_zero_manual_price_is_filled_like_a_missing_one(pool: PgPool) {
+    let fake = fake_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    common::store_listed_asset(&pool, "VWCE", "EUR", Some((120.5, 1_700_000_000))).await;
+    let portfolio = json!({
+        "id": Uuid::now_v7(), "name": "Mine", "quoteCcy": "EUR", "fees": null,
+        "assets": [{
+            "symbol": "VWCE", "name": "VWCE", "aclass": "EQUITY", "baseCcy": "EUR",
+            "provider": "YF", "qty": "2", "targetWeight": "100",
+            "price": "0", "averageBuyPrice": "0", "fees": null}],
+        "lastUpdatedAt": "2026-01-01T00:00:00Z"
+    });
+    let saved = post(
+        addr,
+        "/v1/sync/portfolios",
+        json!({"portfolios": [portfolio], "deletedPortfolios": []}),
+    )
+    .await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    sqlx::query("UPDATE portfolio_asset SET manual_price = 0, average_buy_price = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let read = v1_portfolios(addr).await;
+
+    assert_eq!(read.status, 200, "{}", read.body);
+    let asset = v1_asset(&read.body["updatedPortfolios"][0], "VWCE");
+    assert_eq!(v1_decimal(&asset["price"]), 120.5);
+}

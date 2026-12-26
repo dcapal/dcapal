@@ -819,3 +819,58 @@ async fn markets_are_keyed_by_provider_and_id_so_two_eth_markets_coexist(
     assert!(duplicate.is_err());
     Ok(())
 }
+
+/// GIVEN a Portfolio holding an asset saved without any price (as v2 stores provider-priced
+/// assets) and one with a manual price, on a fully migrated database,
+/// WHEN the listed-asset migration is rolled back,
+/// THEN the price-less row gets the price and average buy price 0 that the previous backend
+/// can read, and the row with a manual price is left alone.
+#[sqlx::test(migrations = false)]
+async fn rolling_back_the_listed_asset_migration_gives_price_less_assets_a_zero_price(
+    pool: PgPool,
+) -> sqlx::Result<()> {
+    MIGRATOR.run(&pool).await?;
+    let user_id = Uuid::parse_str("00000000-0000-0000-0000-000000000030").unwrap();
+    let portfolio_id = Uuid::parse_str("10000000-0000-0000-0000-000000000030").unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, email, role)
+         VALUES ($1, 'rollback-user', 'rollback@example.com', 'User')",
+    )
+    .bind(user_id)
+    .execute(&pool)
+    .await?;
+    sqlx::query("INSERT INTO portfolios (id, user_id, name, currency) VALUES ($1, $2, 'P', 'EUR')")
+        .bind(portfolio_id)
+        .bind(user_id)
+        .execute(&pool)
+        .await?;
+    let priceless = insert_shared_asset(&pool, 1, "BTC", 4).await?;
+    let priced = insert_shared_asset(&pool, 1, "ETH", 4).await?;
+    let priceless_row = hold(&pool, portfolio_id, priceless, None).await?;
+    let priced_row = hold(&pool, portfolio_id, priced, None).await?;
+    sqlx::query("UPDATE portfolio_asset SET manual_price = 7 WHERE id = $1")
+        .bind(priced_row)
+        .execute(&pool)
+        .await?;
+
+    MIGRATOR.undo(&pool, 20260923000000).await?;
+
+    let prices: Vec<(Uuid, Option<Decimal>, Option<Decimal>)> = sqlx::query_as(
+        "SELECT id, manual_price, average_buy_price FROM portfolio_asset WHERE id = ANY($1)",
+    )
+    .bind(vec![priceless_row, priced_row])
+    .fetch_all(&pool)
+    .await?;
+    let price_of = |id: Uuid| {
+        prices
+            .iter()
+            .find(|row| row.0 == id)
+            .map(|row| (row.1, row.2))
+    };
+    assert_eq!(
+        price_of(priceless_row),
+        Some((Some(Decimal::ZERO), Some(Decimal::ZERO)))
+    );
+    assert_eq!(price_of(priced_row), Some((Some(Decimal::from(7)), None)));
+    Ok(())
+}
