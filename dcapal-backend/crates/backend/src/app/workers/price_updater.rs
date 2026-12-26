@@ -218,9 +218,7 @@ impl PriceUpdaterWorker {
                 }
             };
 
-            let key = m.key();
-            self.market_data_service.set_price(&key, price);
-            batch.push((key, price));
+            batch.push((m.key(), price));
 
             if batch.len() >= FLUSH_BATCH_SIZE {
                 self.flush(&mut batch).await;
@@ -265,6 +263,11 @@ impl PriceUpdaterWorker {
     }
 
     /// Stores and clears the pending prices, logging instead of failing the pass.
+    ///
+    /// The cached prices are replaced after the database write, so a conversion rate that
+    /// is recomputed once its dependencies are dropped reads the new price from either
+    /// place. They are replaced even when the write fails, keeping the in-memory prices
+    /// current.
     async fn flush(&self, batch: &mut Vec<(MarketKey, Price)>) {
         if batch.is_empty() {
             return;
@@ -281,6 +284,9 @@ impl PriceUpdaterWorker {
                 batch.len(),
                 ErrorChain(&e)
             );
+        }
+        for (key, price) in batch.iter() {
+            self.market_data_service.set_price(key, *price);
         }
         let ids = batch.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
         self.market_data_service.invalidate_quotes(&ids);

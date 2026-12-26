@@ -602,6 +602,14 @@ impl MarketDataService {
         }
         self.invalidate_quotes(keys);
 
+        self.invalidate_dependent_rates(keys);
+    }
+
+    /// Drops the cached conversion rates derived from `keys` and their dependency lists.
+    ///
+    /// Rates never expire on their own, so they must be dropped whenever a market they
+    /// depend on is removed or repriced, whether or not the market is still cached.
+    fn invalidate_dependent_rates(&self, keys: &[MarketKey]) {
         let mut pricers = self.pricers.write();
         let mut price_deps = self.price_deps.write();
         for key in keys {
@@ -675,30 +683,22 @@ impl MarketDataService {
     }
 
     /// Replaces the price of a cached market in place; returns whether the market was cached.
+    ///
+    /// The conversion rates derived from the market are dropped even when it is no longer
+    /// cached (non-FX markets expire after [`MARKET_CACHE_TTL`]), as the rates never expire.
+    /// Callers store the price first, so a rate recomputed afterwards reads the new price.
     pub fn set_price(&self, key: &MarketKey, price: Price) -> bool {
-        let Some(market) = self.cached_market(key) else {
-            return false;
-        };
-
-        // Update Market price
-        let mut updated = market.as_ref().clone();
-        updated.set_price(price);
-        self.market_cache_for(&updated)
-            .insert(key.clone(), Arc::new(updated));
-
-        // Invalidate dependent syntetic rates
-        let mut pricers = self.pricers.write();
-        let mut price_deps = self.price_deps.write();
-        if let Some(deps) = price_deps.get(key) {
-            for pair in deps {
-                pricers.remove(pair);
-            }
+        let cached = self.cached_market(key);
+        if let Some(market) = &cached {
+            let mut updated = market.as_ref().clone();
+            updated.set_price(price);
+            self.market_cache_for(&updated)
+                .insert(key.clone(), Arc::new(updated));
         }
 
-        // Clear dependency list
-        price_deps.remove(key);
+        self.invalidate_dependent_rates(std::slice::from_ref(key));
 
-        true
+        cached.is_some()
     }
 
     pub async fn get_conversion_rate(&self, cmd: ConversionRateQuery) -> Result<Option<Price>> {
@@ -961,7 +961,8 @@ mod tests {
         },
         error::DcaError,
         ports::outbound::{
-            adapter::MockListedQuoteProvider, repository::market_data::MarketPriceFailure,
+            adapter::MockListedQuoteProvider,
+            repository::market_data::{MarketPriceFailure, MarketPriceUpdate},
         },
     };
 
@@ -1145,6 +1146,43 @@ mod tests {
         service.set_price(&key("gbp/usd"), Price::new(2., Timestamp::now()));
 
         assert!(!service.pricers.read().contains_key(&pair));
+    }
+
+    /// GIVEN a conversion rate cached from a crypto market that has since expired from the
+    /// bounded market cache (while the rate itself never expires),
+    /// WHEN the price worker stores a new price for that market and calls `set_price`,
+    /// THEN the stale rate is dropped and the next conversion reads the new price.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn set_price_drops_rates_of_a_market_that_expired_from_the_cache(pool: PgPool) {
+        let service = service_with(pool, 10, &[("btc", "eur")]).await;
+        let market = key("btc/eur");
+        let query = || ConversionRateQuery {
+            base: crypto("btc"),
+            quote: fiat("eur"),
+        };
+        let rate = |price: Option<Price>| price.map(|p| p.price);
+        assert_eq!(
+            rate(service.get_conversion_rate(query()).await.unwrap()),
+            Some(1.)
+        );
+
+        // Only the bounded market cache expires; invalidate_markets would drop the rates too.
+        service.markets.invalidate(&market);
+        let fresh = Price::new(5., Timestamp::now());
+        service
+            .repo
+            .upsert_prices(&[MarketPriceUpdate {
+                key: &market,
+                price: fresh,
+            }])
+            .await
+            .unwrap();
+        assert!(!service.set_price(&market, fresh));
+
+        assert_eq!(
+            rate(service.get_conversion_rate(query()).await.unwrap()),
+            Some(5.)
+        );
     }
 
     /// Stores the catalog assets `btc`, `eur` and `usd` and returns a service on `pool`.
