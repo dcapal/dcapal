@@ -35,11 +35,11 @@ const MARKET_PACING: Duration = Duration::from_millis(500);
 /// Number of fetched prices written to the database by a single flush.
 const FLUSH_BATCH_SIZE: usize = 50;
 
-/// Pause between two Yahoo listed-asset quote requests (five requests per second), which
-/// leaves most of the shared Yahoo limiter budget to user-facing lookups. A pass lasts
-/// about `listings * LISTED_PACING`: five minutes for 1,500 listings, about 33 minutes
-/// for 10,000.
-const LISTED_PACING: Duration = Duration::from_millis(200);
+/// Yahoo listed-asset quote requests per second when the configuration does not say
+/// (a pause of 200 ms between two requests), which leaves most of the shared Yahoo limiter
+/// budget to user-facing lookups. A pass lasts about `listings / rate`: five minutes for
+/// 1,500 listings, about 33 minutes for 10,000.
+pub const DEFAULT_LISTED_REFRESH_PER_SECOND: u32 = 5;
 
 /// Number of listed-asset results written to the database by a single flush. Smaller than
 /// [`FLUSH_BATCH_SIZE`] so a fetched price waits only about five seconds in memory.
@@ -69,12 +69,26 @@ pub struct ListedPassPolicy {
 }
 
 impl ListedPassPolicy {
-    /// The values used in production.
-    pub const PRODUCTION: Self = Self {
-        pacing: LISTED_PACING,
-        provider_error_limit: LISTED_PROVIDER_ERROR_LIMIT,
-        unavailable_retry: LISTED_UNAVAILABLE_RETRY,
-    };
+    /// The values used in production at the default request rate.
+    pub const PRODUCTION: Self = Self::at_rate(DEFAULT_LISTED_REFRESH_PER_SECOND);
+
+    /// The production values at `per_second` quote requests per second. `0` is no rate at
+    /// all: the pass would never run, so there is no policy.
+    pub const fn at_rate(per_second: u32) -> Self {
+        Self {
+            pacing: Duration::from_millis(
+                1000 / (if per_second == 0 { 1 } else { per_second }) as u64,
+            ),
+            provider_error_limit: LISTED_PROVIDER_ERROR_LIMIT,
+            unavailable_retry: LISTED_UNAVAILABLE_RETRY,
+        }
+    }
+
+    /// The policy for the configured request rate, or `None` when `per_second` is `0`
+    /// (the listed worker is switched off).
+    pub fn for_rate(per_second: u32) -> Option<Self> {
+        (per_second > 0).then(|| Self::at_rate(per_second))
+    }
 }
 
 /// How a listed pass ended.
@@ -95,6 +109,8 @@ pub struct PriceUpdaterWorker {
     market_data_repo: Arc<MarketDataRepository>,
     price_provider: PriceProvider,
     providers: Arc<PriceProviders>,
+    /// How listed passes are paced; `None` when the listed worker is switched off.
+    listed_policy: Option<ListedPassPolicy>,
 }
 
 impl PriceUpdaterWorker {
@@ -103,6 +119,8 @@ impl PriceUpdaterWorker {
         let market_data_repo = ctx.repos.mkt_data.clone();
         let price_provider = ctx.config.app.providers.price_provider;
         let providers = ctx.providers.clone();
+        let listed_policy =
+            ListedPassPolicy::for_rate(ctx.config.app.providers.listed_refresh_per_second);
 
         Self {
             period,
@@ -110,6 +128,7 @@ impl PriceUpdaterWorker {
             market_data_repo,
             price_provider,
             providers,
+            listed_policy,
         }
     }
 
@@ -139,7 +158,13 @@ impl PriceUpdaterWorker {
 
     /// Refreshes the Yahoo listed assets every period until `stop_token` fires, waiting
     /// [`LISTED_BACKOFF`] instead after a pass that gave up on provider errors.
+    ///
+    /// Returns at once, requesting nothing, when the configured request rate is `0`.
     pub async fn run_listed_price_updates(&self, mut stop_token: StopToken) -> Result<()> {
+        let Some(policy) = self.listed_policy else {
+            info!("Listed price refresh is turned off (listedRefreshPerSecond is 0)");
+            return Ok(());
+        };
         let mut sleep = tokio::time::sleep(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -151,7 +176,7 @@ impl PriceUpdaterWorker {
                 &self.market_data_repo,
                 &self.market_data_service,
                 &self.providers.yahoo,
-                ListedPassPolicy::PRODUCTION,
+                policy,
             )
             .await
             {
@@ -550,4 +575,100 @@ async fn flush_listed_failures(
         ),
     }
     failures.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::{
+        ports::outbound::adapter::{IpApi, KrakenProvider},
+        test_support::{FakeProvider, Reply, install_crypto_provider},
+    };
+
+    /// GIVEN the configured listed request rates 0, 5 and 10,
+    /// WHEN the pass policy is derived from each,
+    /// THEN 0 has no policy (the listed worker is off), 5 paces 200 ms apart like the
+    /// production default, and 10 paces 100 ms apart.
+    #[test]
+    fn the_listed_request_rate_sets_the_pacing_and_zero_disables_it() {
+        assert!(ListedPassPolicy::for_rate(0).is_none());
+        assert_eq!(
+            ListedPassPolicy::for_rate(5).unwrap().pacing,
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            ListedPassPolicy::for_rate(10).unwrap().pacing,
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            ListedPassPolicy::PRODUCTION.pacing,
+            ListedPassPolicy::for_rate(DEFAULT_LISTED_REFRESH_PER_SECOND)
+                .unwrap()
+                .pacing
+        );
+    }
+
+    /// GIVEN a stored listed asset and a worker whose listed refresh is turned off,
+    /// WHEN the listed loop is started,
+    /// THEN it returns at once without asking Yahoo about anything.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_turned_off_listed_worker_sends_no_request(pool: PgPool) {
+        install_crypto_provider();
+        let yahoo = FakeProvider::start(|_| Reply::status(500, "unexpected")).await;
+        let config: crate::config::Providers = serde_json::from_value(serde_json::json!({
+            "priceProvider": "kraken", "ipApiKey": "", "listedRefreshPerSecond": 0,
+        }))
+        .unwrap();
+        let http = reqwest::Client::new();
+        let repo = Arc::new(MarketDataRepository::new(pool));
+        let worker = PriceUpdaterWorker {
+            period: Duration::from_millis(10),
+            market_data_service: Arc::new(MarketDataService::new(repo.clone())),
+            market_data_repo: repo,
+            price_provider: config.price_provider,
+            providers: Arc::new(PriceProviders {
+                kraken: Arc::new(KrakenProvider::new(http.clone(), &config)),
+                yahoo: Arc::new(
+                    YahooProvider::new(rquest::Client::new()).with_base_url(&yahoo.base_url()),
+                ),
+                ipapi: Arc::new(IpApi::new(http, &config)),
+            }),
+            listed_policy: ListedPassPolicy::for_rate(config.listed_refresh_per_second),
+        };
+        let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+
+        let finished = tokio::time::timeout(
+            Duration::from_secs(5),
+            worker.run_listed_price_updates(stop_rx),
+        )
+        .await;
+
+        assert!(finished.is_ok_and(|result| result.is_ok()));
+        assert!(yahoo.requests().is_empty());
+    }
+
+    /// GIVEN provider configuration without `listedRefreshPerSecond`, and one setting it to 0,
+    /// WHEN each is read,
+    /// THEN the first runs at the default of 5 requests per second and the second at 0.
+    #[test]
+    fn the_listed_request_rate_defaults_to_five_per_second() {
+        let read = |extra: serde_json::Value| {
+            let mut value = serde_json::json!({"priceProvider": "kraken", "ipApiKey": ""});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<crate::config::Providers>(value)
+                .unwrap()
+                .listed_refresh_per_second
+        };
+
+        assert_eq!(
+            read(serde_json::json!({})),
+            DEFAULT_LISTED_REFRESH_PER_SECOND
+        );
+        assert_eq!(read(serde_json::json!({"listedRefreshPerSecond": 0})), 0);
+    }
 }

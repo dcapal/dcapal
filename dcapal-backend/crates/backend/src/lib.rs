@@ -286,7 +286,9 @@ impl DcaServer {
             });
             self.worker_handlers.push(handle);
         }
-        {
+        if self.ctx.config.app.providers.listed_refresh_per_second == 0 {
+            info!("Listed asset price refresh is turned off");
+        } else {
             let ctx = self.ctx.clone();
             let stop_rx = self.stop_tx.subscribe();
             let handle = spawn_supervised("ListedPriceUpdater", async move {
