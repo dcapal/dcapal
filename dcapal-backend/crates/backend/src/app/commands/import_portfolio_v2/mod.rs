@@ -6,7 +6,7 @@
 //! command, so validation, asset resolution and ownership checks are shared
 //! with synchronization.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use rust_decimal::Decimal;
@@ -174,7 +174,8 @@ fn asset_cap_violation(portfolio: &PortfolioV2) -> Option<ValidationError> {
 /// when the Portfolio is saved), so the first price its lookup carried stands in for it.
 ///
 /// - An asset with a usable stored (or just resolved) provider price loses its imported
-///   manual price.
+///   manual price, provided that price converts into the Portfolio currency (an FX rate
+///   exists); otherwise the imported price stays, as v1 would show 0 without any.
 /// - An asset without one keeps a positive imported price.
 /// - A catalog fiat cash asset always loses its imported manual price and never needs
 ///   one: clients value it through the FX rate, whatever class the document labelled it
@@ -203,13 +204,17 @@ async fn select_provider_priced_assets(
         .await
         .map_err(ImportPortfolioV2CommandError::MarketData)?;
 
-    // The assets whose first price, read from this request's resolution, is usable.
+    // The usable first prices read from this request's resolution, with their currency.
     let now = Timestamp::now();
     let first_priced = first_listed_quotes
         .iter()
-        .filter(|first| first.quote.normalized(now).is_ok())
-        .map(|first| &first.asset)
-        .collect::<HashSet<_>>();
+        .filter_map(|first| {
+            let quote = first.quote.normalized(now).ok()?;
+            Some((&first.asset, quote.currency))
+        })
+        .collect::<HashMap<_, _>>();
+    // Whether a price in a currency converts into the Portfolio currency, per currency.
+    let mut convertible: HashMap<String, bool> = HashMap::new();
 
     let mut issues = Vec::new();
     let mut priced_by_provider = HashSet::new();
@@ -217,14 +222,27 @@ async fn select_provider_priced_assets(
         let held = asset.quantity > Decimal::ZERO;
         // A zero imported price was already read as no price.
         let has_imported_price = asset.manual_price.is_some();
-        let just_resolved = first_priced.contains(&asset.asset);
+        let provider_currency = match first_priced.get(&asset.asset) {
+            Some(currency) => Some(currency.clone()),
+            None => (quote.status == QuoteStatus::Usable && quote.price.is_some_and(|p| p > 0.0))
+                .then(|| quote.currency.clone().unwrap_or_default()),
+        };
         if is_catalog_fiat_cash(&asset.asset) {
             // Cash is valued at the current FX rate, never at the rate of the export:
             // it loses any imported price and never needs one.
             priced_by_provider.insert(asset.asset.clone());
-        } else if just_resolved
-            || (quote.status == QuoteStatus::Usable && quote.price.is_some_and(|p| p > 0.0))
+        } else if let Some(currency) = provider_currency
+            && (!has_imported_price
+                || provider_price_converts(
+                    market_data,
+                    &mut convertible,
+                    &currency,
+                    &portfolio.quote_currency,
+                )
+                .await?)
         {
+            // The imported price is dropped only when the provider price can be shown in
+            // the Portfolio currency: without an FX rate it would read as no price at all.
             priced_by_provider.insert(asset.asset.clone());
         } else if !held || has_imported_price {
             // Nothing needs a price, or the imported one stands in.
@@ -249,6 +267,26 @@ async fn select_provider_priced_assets(
             issues,
         }))
     }
+}
+
+/// Tells whether a price quoted in `currency` can be converted into `portfolio_currency`
+/// from the stored FX rates; answers are kept in `known` per quote currency.
+async fn provider_price_converts(
+    market_data: &MarketDataService,
+    known: &mut HashMap<String, bool>,
+    currency: &str,
+    portfolio_currency: &str,
+) -> Result<bool, ImportPortfolioV2CommandError> {
+    if let Some(converts) = known.get(currency) {
+        return Ok(*converts);
+    }
+    let fx = market_data
+        .fx_rate(currency, portfolio_currency)
+        .await
+        .map_err(ImportPortfolioV2CommandError::MarketData)?;
+    let converts = fx.rate.is_some_and(|rate| rate > 0.0);
+    known.insert(currency.to_string(), converts);
+    Ok(converts)
 }
 
 /// Tells whether `asset` is a catalog fiat currency held as cash: a Yahoo asset whose

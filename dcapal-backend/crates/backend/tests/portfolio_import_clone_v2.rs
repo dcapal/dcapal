@@ -437,7 +437,7 @@ async fn a_stale_imported_price_is_dropped_only_when_the_provider_has_a_price(po
     assert_eq!(asset_of(&answer.body, "NOPRICE")["manualPrice"], "55");
 }
 
-/// GIVEN stored Yahoo listed assets (one priced, one priced in pence, one never priced, and
+/// GIVEN stored Yahoo listed assets (one priced, one priced in pence, with a stored GBP/EUR rate, one never priced, and
 /// one whose last refresh failed without any price) and a Yahoo that is down and fails the test
 /// on any request,
 /// WHEN documents holding them are imported,
@@ -455,6 +455,7 @@ async fn imports_are_priced_from_stored_prices_without_contacting_yahoo(pool: Pg
     common::store_listed_asset(&pool, "VOD.L", "GBp", Some((71.5, 1_700_000_000))).await;
     common::store_listed_asset(&pool, "PENDING", "EUR", None).await;
     common::store_listed_asset(&pool, "FLAKY", "EUR", None).await;
+    store_fx_rate(&pool, "GBP", "EUR", 1.2).await;
     let failed = dcapal_backend::app::domain::entity::MarketKey::yahoo("flaky/eur");
     let failure = PriceFailure::provider_error("Yahoo answered HTTP 503");
     MarketDataRepository::new(pool.clone())
@@ -525,6 +526,47 @@ async fn imports_are_priced_from_stored_prices_without_contacting_yahoo(pool: Pg
     assert_eq!(failed.status, 502, "{}", failed.body);
     assert_eq!(row_counts(&pool).await, (1, 4, 4));
     assert!(fake.requests().is_empty(), "{:?}", fake.requests());
+}
+
+/// GIVEN stored listed assets priced in USD (no USD/EUR rate stored) and in CHF (CHF/EUR rate
+/// stored), and EUR imports of both carrying imported prices, and one of the USD asset alone
+/// without an imported price,
+/// WHEN they are imported,
+/// THEN the imported price is kept for the USD asset, whose stored price cannot be converted
+/// (v1 would otherwise show 0), and dropped for the CHF one in favor of the provider price,
+/// and an asset without an imported price is still accepted.
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_imported_price_is_kept_while_the_provider_price_cannot_be_converted(pool: PgPool) {
+    let fake = down_yahoo().await;
+    let addr = serve_with_yahoo(&pool, &fake).await;
+    common::store_listed_asset(&pool, "AAPL", "USD", Some((190.0, 1_700_000_000))).await;
+    common::store_listed_asset(&pool, "NESN", "CHF", Some((95.0, 1_700_000_000))).await;
+    store_fx_rate(&pool, "CHF", "EUR", 1.05).await;
+    let both = store_import(
+        addr,
+        import_document(vec![
+            imported_asset("AAPL", "1", "77", "50"),
+            imported_asset("NESN", "1", "88", "50"),
+        ]),
+    )
+    .await;
+    let unpriced = store_import(
+        addr,
+        import_document(vec![imported_asset("AAPL", "1", "0", "100")]),
+    )
+    .await;
+
+    let imported = post(addr, "/v2/portfolios/import", import_request(&both)).await;
+    let accepted = post(addr, "/v2/portfolios/import", import_request(&unpriced)).await;
+
+    assert_eq!(imported.status, 201, "{}", imported.body);
+    assert_eq!(asset_of(&imported.body, "AAPL")["manualPrice"], "77");
+    assert!(
+        asset_of(&imported.body, "NESN")
+            .get("manualPrice")
+            .is_none()
+    );
+    assert_eq!(accepted.status, 201, "{}", accepted.body);
 }
 
 /// GIVEN a Yahoo that is down and an import of an asset no stored data knows,
