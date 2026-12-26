@@ -512,6 +512,62 @@ async fn listings_are_refreshed_stalest_first(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// GIVEN thirty listings whose last refresh failed with a provider error an hour ago, and
+/// three healthy listings refreshed ten minutes ago, with a Yahoo that refuses the failing ones,
+/// WHEN the listed pass runs,
+/// THEN the healthy listings are asked about and refreshed first, and only then does the pass
+/// give up on the failing ones, so listings that keep failing never delay healthy ones.
+#[sqlx::test(migrations = "../../migrations")]
+async fn failing_listings_do_not_delay_healthy_ones(pool: PgPool) -> TestResult {
+    for i in 0..30 {
+        store_listed_asset(&pool, &format!("BAD{i:02}"), "USD", None).await;
+    }
+    for symbol in ["GOOD0", "GOOD1", "GOOD2"] {
+        store_listed_asset(&pool, symbol, "USD", Some((1.0, OBSERVED_AT - 600))).await;
+    }
+    sqlx::query(
+        "UPDATE market_price
+         SET last_error = 'providerError: HTTP 503', last_error_at = NOW() - INTERVAL '1 hour'
+         WHERE provider = 2 AND market_id LIKE 'bad%'",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE market_price SET fetched_at = NOW() - INTERVAL '10 minutes'
+         WHERE provider = 2 AND market_id LIKE 'good%'",
+    )
+    .execute(&pool)
+    .await?;
+    let fake = FakeProvider::start(|target| {
+        if target.contains("/chart/BAD") {
+            Reply::status(503, "down")
+        } else {
+            chart_reply("USD", 2.0)
+        }
+    })
+    .await;
+    let repo = Arc::new(MarketDataRepository::new(pool.clone()));
+    let service = MarketDataService::new(repo.clone());
+
+    let outcome = update_listed_prices(
+        &repo,
+        &service,
+        &yahoo_provider(&fake),
+        policy(Duration::ZERO),
+    )
+    .await?;
+
+    assert_eq!(outcome, ListedPassOutcome::GaveUp);
+    let asked = requested_symbols(&fake);
+    assert_eq!(&asked[..3], ["GOOD0", "GOOD1", "GOOD2"]);
+    assert_eq!(asked.len(), 13);
+    for symbol in ["good0", "good1", "good2"] {
+        let (price, _, error) = stored_price_row(&pool, &format!("{symbol}/usd")).await;
+        assert_eq!((price, error), (Some(2.0), None), "{symbol}");
+    }
+    Ok(())
+}
+
 /// GIVEN listings whose last failure was `unavailable` an hour ago and 25 hours ago, one
 /// whose last failure was a provider error a minute ago, and one that never failed,
 /// WHEN the listed pass runs,

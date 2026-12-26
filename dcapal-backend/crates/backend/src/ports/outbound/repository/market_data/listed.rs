@@ -107,10 +107,11 @@ impl MarketDataRepository {
 
     /// Loads the markets of listed assets that are due a refresh, stalest first.
     ///
-    /// The order is by the later of the last stored price and the last recorded failure
-    /// (never refreshed first), so a pass that is cut short resumes with the listings it
-    /// has not reached, and a listing that keeps failing does not sit at the head
-    /// forever. A listing whose last failure was `unavailable` (Yahoo knows no usable
+    /// Listings whose last refresh failed come after the healthy ones, so listings that
+    /// keep failing cannot use up a pass before the healthy ones are reached. Within each
+    /// group the order is by the later of the last stored price and the last recorded
+    /// failure (never refreshed first), so a pass that is cut short resumes with the
+    /// listings it has not reached. A listing whose last failure was `unavailable` (Yahoo knows no usable
     /// price) is left out until `retry_unavailable_after` has passed since that failure.
     pub async fn load_listed_markets(
         &self,
@@ -127,7 +128,8 @@ impl MarketDataRepository {
                    COALESCE(STARTS_WITH(p.last_error, $3), FALSE)
                    AND p.last_error_at > NOW() - MAKE_INTERVAL(secs => $4)
                )
-             ORDER BY GREATEST(p.fetched_at, p.last_error_at) ASC NULLS FIRST, p.market_id",
+             ORDER BY (p.last_error IS NOT NULL),
+                      GREATEST(p.fetched_at, p.last_error_at) ASC NULLS FIRST, p.market_id",
         )
         .bind(DbProvider::YF)
         .bind(DbAssetClass::Cash)
