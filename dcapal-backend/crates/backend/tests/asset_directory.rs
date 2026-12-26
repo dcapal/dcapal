@@ -94,7 +94,8 @@ async fn stores_and_finds_assets_by_reference(
 }
 
 /// GIVEN a provider-confirmed asset, WHEN another resolution upserts the same provider and
-/// symbol with different metadata, THEN the upsert succeeds and the first confirmed metadata remains.
+/// symbol with different metadata, THEN the first confirmed metadata remains and only the new
+/// row is reported as changed.
 #[sqlx::test(migrations = "../../migrations")]
 async fn upsert_never_overwrites_provider_confirmed_rows(
     pool: PgPool,
@@ -107,8 +108,9 @@ async fn upsert_never_overwrites_provider_confirmed_rows(
     directory
         .upsert_resolved(std::slice::from_ref(&first))
         .await?;
-    directory.upsert_resolved(&[second, other.clone()]).await?;
-    directory.upsert_resolved(&[]).await?;
+    let changed = directory.upsert_resolved(&[second, other.clone()]).await?;
+    assert_eq!(changed, vec![AssetRef::from(&other)]);
+    assert!(directory.upsert_resolved(&[]).await?.is_empty());
 
     assert_eq!(
         find(&directory, &first).await?,
@@ -140,9 +142,10 @@ async fn upsert_overwrites_client_supplied_rows_and_confirms_them(
         ..asset(Provider::YF, "AAPL", "Apple Inc.")
     };
 
-    directory
+    let changed = directory
         .upsert_resolved(std::slice::from_ref(&official))
         .await?;
+    assert_eq!(changed, vec![AssetRef::from(&official)]);
 
     assert_eq!(
         find(&directory, &official).await?,

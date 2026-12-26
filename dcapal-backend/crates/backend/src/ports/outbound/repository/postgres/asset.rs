@@ -71,14 +71,17 @@ impl AssetDirectory for SqlxAssetDirectory {
         Ok(rows.into_iter().map(StoredAsset::from).collect())
     }
 
-    async fn upsert_resolved(&self, assets: &[ResolvedAsset]) -> Result<(), AssetDirectoryError> {
+    async fn upsert_resolved(
+        &self,
+        assets: &[ResolvedAsset],
+    ) -> Result<Vec<AssetRef>, AssetDirectoryError> {
         // One statement cannot touch the same row twice, so keep the first of any duplicates.
         let assets = assets
             .iter()
             .unique_by(|asset| AssetRef::from(*asset))
             .collect::<Vec<_>>();
         if assets.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
 
         let mut builder = QueryBuilder::new(
@@ -109,8 +112,15 @@ impl AssetDirectory for SqlxAssetDirectory {
         );
         builder.push_bind(DbMetadataSource::ClientSupplied);
 
-        builder.build().execute(&self.pool).await?;
-        Ok(())
+        builder.push(" RETURNING provider, symbol");
+        let rows = builder
+            .build_query_as::<(DbProvider, String)>()
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(provider, symbol)| AssetRef::new(provider.into(), &symbol))
+            .collect())
     }
 
     async fn confirm(&self, refs: &[AssetRef]) -> Result<(), AssetDirectoryError> {

@@ -14,6 +14,7 @@ use axum::{
 };
 use hyper::HeaderMap;
 use metrics::{counter, gauge, histogram};
+use strum::IntoEnumIterator;
 use strum_macros::{EnumIter, EnumString, IntoStaticStr};
 
 use crate::app::domain::market_quote::FailureKind;
@@ -55,10 +56,84 @@ pub const PRICE_PASSES_TOTAL: &str = concatcp!(BASE, '_', "price_passes_total");
 /// Unix time in seconds of the last successful pass of a worker, labelled by `worker`.
 pub const WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS: &str =
     concatcp!(BASE, '_', "worker_last_success_timestamp_seconds");
+/// Scheduled worker iterations, labelled by `worker`.
+pub const WORKER_TICKS_TOTAL: &str = concatcp!(BASE, '_', "worker_ticks_total");
+/// Unix time when a worker last began a scheduled iteration.
+pub const WORKER_LAST_TICK_TIMESTAMP_SECONDS: &str =
+    concatcp!(BASE, '_', "worker_last_tick_timestamp_seconds");
+/// Whether a worker task is currently running, labelled by `worker`.
+pub const WORKER_RUNNING: &str = concatcp!(BASE, '_', "worker_running");
+/// Whether a worker is enabled in the current configuration, labelled by `worker`.
+pub const WORKER_ENABLED: &str = concatcp!(BASE, '_', "worker_enabled");
+/// Results of discovery and reconciliation runs, labelled by operation and outcome.
+pub const DISCOVERY_RUNS_TOTAL: &str = concatcp!(BASE, '_', "discovery_runs_total");
+/// Results of request-driven asset metadata refresh lookups, labelled by result.
+pub const ASSET_METADATA_REFRESH_TOTAL: &str = concatcp!(BASE, '_', "asset_metadata_refresh_total");
+/// Existing asset metadata rows actually updated by a refresh.
+pub const ASSET_METADATA_STORED_TOTAL: &str = concatcp!(BASE, '_', "asset_metadata_stored_total");
 /// Stored market prices after the last pass, labelled by `feed` and `state`.
 pub const STORED_PRICES: &str = concatcp!(BASE, '_', "stored_prices");
 /// Assets a v1 response priced 0 because no stored price or FX rate was available.
 pub const V1_UNPRICED_ASSETS_TOTAL: &str = concatcp!(BASE, '_', "v1_unpriced_assets_total");
+/// Demand lookups in individual caches, labelled by `cache` and `outcome`.
+pub const CACHE_LOOKUPS_TOTAL: &str = concatcp!(BASE, '_', "cache_lookups_total");
+/// Demand lookups across both market caches, labelled by `outcome`.
+pub const MARKET_CACHE_LOOKUPS_TOTAL: &str = concatcp!(BASE, '_', "market_cache_lookups_total");
+
+/// Cache whose contents were consulted for a demand lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum CacheName {
+    AssetDirectory,
+    ListedSearch,
+    FxMarket,
+    Market,
+    StoredQuote,
+    UnstoredQuote,
+    CatalogCrypto,
+    CatalogFiat,
+    ConversionRate,
+}
+
+/// Result of a cache lookup, including cached absence as a hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum CacheOutcome {
+    Hit,
+    Miss,
+}
+
+impl From<bool> for CacheOutcome {
+    fn from(found: bool) -> Self {
+        if found { Self::Hit } else { Self::Miss }
+    }
+}
+
+/// Registers zero-valued cache counters so rates have a baseline before the first lookup.
+pub fn init_cache_counters() {
+    for outcome in CacheOutcome::iter() {
+        let outcome: &'static str = outcome.into();
+        counter!(MARKET_CACHE_LOOKUPS_TOTAL, "outcome" => outcome).increment(0);
+        for cache in CacheName::iter() {
+            let cache: &'static str = cache.into();
+            counter!(CACHE_LOOKUPS_TOTAL, "cache" => cache, "outcome" => outcome).increment(0);
+        }
+    }
+}
+
+/// Records a demand lookup and returns its result unchanged.
+pub fn observe_cache_lookup<T>(cache: CacheName, value: Option<T>) -> Option<T> {
+    let cache: &'static str = cache.into();
+    let outcome: &'static str = CacheOutcome::from(value.is_some()).into();
+    counter!(CACHE_LOOKUPS_TOTAL, "cache" => cache, "outcome" => outcome).increment(1);
+    value
+}
+
+/// Records a demand lookup across the FX and non-FX market caches.
+pub fn record_market_cache_lookup(found: bool) {
+    let outcome: &'static str = CacheOutcome::from(found).into();
+    counter!(MARKET_CACHE_LOOKUPS_TOTAL, "outcome" => outcome).increment(1);
+}
 
 /// External provider behind an outbound call (`provider` label).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
@@ -144,7 +219,7 @@ impl From<FailureKind> for RefreshResult {
 }
 
 /// Background worker (`worker` label).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
 pub enum Worker {
     /// Refreshes the crypto and FX markets.
@@ -153,6 +228,38 @@ pub enum Worker {
     Listed,
     /// Discovers new Kraken markets daily.
     Discovery,
+    /// Reconciles Kraken markets hourly.
+    Reconciliation,
+}
+
+/// A discovery worker operation (`operation` label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum DiscoveryOperation {
+    Discovery,
+    Reconciliation,
+}
+
+/// The result of a discovery worker operation (`outcome` label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum DiscoveryOutcome {
+    Completed,
+    Failed,
+}
+
+/// The result of a provider lookup for existing client-supplied metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum MetadataRefreshResult {
+    /// Provider metadata was returned and queued for storage.
+    Resolved,
+    /// The provider confirmed the existing metadata without replacing it.
+    Confirmed,
+    /// The provider did not recognize the asset.
+    NotFound,
+    /// The provider could not answer the lookup.
+    ProviderError,
 }
 
 /// How a price worker pass ended (`outcome` label).
@@ -216,6 +323,86 @@ pub fn set_worker_last_success(worker: Worker, at: jiff::Timestamp) {
     .set(at.as_second() as f64);
 }
 
+/// Registers worker and metadata counters before their first event occurs.
+pub fn init_worker_counters() {
+    for worker in Worker::iter() {
+        counter!(WORKER_TICKS_TOTAL, "worker" => <&'static str>::from(worker)).increment(0);
+    }
+    for operation in DiscoveryOperation::iter() {
+        for outcome in DiscoveryOutcome::iter() {
+            counter!(
+                DISCOVERY_RUNS_TOTAL,
+                "operation" => <&'static str>::from(operation),
+                "outcome" => <&'static str>::from(outcome)
+            )
+            .increment(0);
+        }
+    }
+    for result in MetadataRefreshResult::iter() {
+        counter!(ASSET_METADATA_REFRESH_TOTAL, "result" => <&'static str>::from(result))
+            .increment(0);
+    }
+    counter!(ASSET_METADATA_STORED_TOTAL).increment(0);
+}
+
+/// Records the start of a scheduled worker iteration.
+pub fn record_worker_tick(worker: Worker) {
+    let worker = <&'static str>::from(worker);
+    counter!(WORKER_TICKS_TOTAL, "worker" => worker).increment(1);
+    gauge!(WORKER_LAST_TICK_TIMESTAMP_SECONDS, "worker" => worker)
+        .set(jiff::Timestamp::now().as_second() as f64);
+}
+
+/// Publishes whether the configured worker is enabled.
+pub fn set_worker_enabled(worker: Worker, enabled: bool) {
+    let worker = <&'static str>::from(worker);
+    gauge!(WORKER_ENABLED, "worker" => worker).set(if enabled { 1.0 } else { 0.0 });
+    gauge!(WORKER_RUNNING, "worker" => worker).set(0.0);
+}
+
+/// Marks a worker as running until its task returns, panics or is cancelled.
+pub struct WorkerRunning(Worker);
+
+impl WorkerRunning {
+    /// Marks the start of the worker task.
+    pub fn start(worker: Worker) -> Self {
+        gauge!(WORKER_RUNNING, "worker" => <&'static str>::from(worker)).set(1.0);
+        Self(worker)
+    }
+}
+
+impl Drop for WorkerRunning {
+    fn drop(&mut self) {
+        gauge!(WORKER_RUNNING, "worker" => <&'static str>::from(self.0)).set(0.0);
+    }
+}
+
+/// Counts a completed or failed discovery operation.
+pub fn record_discovery_run(operation: DiscoveryOperation, outcome: DiscoveryOutcome) {
+    counter!(
+        DISCOVERY_RUNS_TOTAL,
+        "operation" => <&'static str>::from(operation),
+        "outcome" => <&'static str>::from(outcome)
+    )
+    .increment(1);
+}
+
+/// Counts the outcome of one metadata refresh lookup.
+pub fn record_metadata_refresh(result: MetadataRefreshResult) {
+    counter!(
+        ASSET_METADATA_REFRESH_TOTAL,
+        "result" => <&'static str>::from(result)
+    )
+    .increment(1);
+}
+
+/// Counts refreshed metadata rows actually written to the directory.
+pub fn record_metadata_stored(count: u64) {
+    if count > 0 {
+        counter!(ASSET_METADATA_STORED_TOTAL).increment(count);
+    }
+}
+
 /// Sets the number of stored prices of `feed` in `state`.
 pub fn set_stored_prices(feed: PriceFeed, state: PriceState, count: u64) {
     gauge!(
@@ -272,6 +459,7 @@ pub(crate) mod test_metrics {
     pub(crate) struct TestRecorder {
         counters: Mutex<HashMap<String, Arc<TestCounter>>>,
         histograms: Mutex<HashMap<String, Arc<TestHistogram>>>,
+        counter_keys: Mutex<Vec<Key>>,
     }
 
     #[derive(Default)]
@@ -286,6 +474,7 @@ pub(crate) mod test_metrics {
         fn describe_histogram(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
 
         fn register_counter(&self, key: &Key, _: &Metadata<'_>) -> Counter {
+            self.counter_keys.lock().unwrap().push(key.clone());
             let metric = self
                 .counters
                 .lock()
@@ -329,6 +518,11 @@ pub(crate) mod test_metrics {
     }
 
     impl TestRecorder {
+        /// Returns the keys registered for counter updates.
+        pub(crate) fn counter_registrations(&self) -> Vec<Key> {
+            self.counter_keys.lock().unwrap().clone()
+        }
+
         pub(crate) fn counter_value(&self, name: &str) -> u64 {
             self.counters
                 .lock()
@@ -344,6 +538,53 @@ pub(crate) mod test_metrics {
                 .get(name)
                 .map_or_else(Vec::new, |histogram| histogram.0.lock().unwrap().clone())
         }
+    }
+
+    #[test]
+    fn cache_lookups_count_cached_absence_as_a_hit() {
+        // GIVEN a cache with both a value and a cached absence,
+        // WHEN the value, absence and an uncached key are read,
+        // THEN the two present entries count as hits and the missing key as a miss.
+        let recorder = TestRecorder::default();
+        metrics::with_local_recorder(&recorder, || {
+            assert_eq!(
+                observe_cache_lookup(CacheName::StoredQuote, Some(Some(1))),
+                Some(Some(1))
+            );
+            assert_eq!(
+                observe_cache_lookup::<Option<i32>>(CacheName::StoredQuote, Some(None)),
+                Some(None)
+            );
+            assert_eq!(
+                observe_cache_lookup::<Option<i32>>(CacheName::StoredQuote, None),
+                None
+            );
+            record_market_cache_lookup(true);
+            record_market_cache_lookup(false);
+        });
+        let keys = recorder.counter_keys.lock().unwrap();
+        let labels = |key: &Key, label: &str| {
+            key.labels()
+                .find(|entry| entry.key() == label)
+                .map(|entry| entry.value().to_owned())
+        };
+        assert_eq!(
+            keys.iter()
+                .filter(|key| key.name() == CACHE_LOOKUPS_TOTAL
+                    && labels(key, "cache").as_deref() == Some("stored_quote")
+                    && labels(key, "outcome").as_deref() == Some("hit"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            keys.iter()
+                .filter(|key| key.name() == CACHE_LOOKUPS_TOTAL
+                    && labels(key, "outcome").as_deref() == Some("miss"))
+                .count(),
+            1
+        );
+        assert_eq!(recorder.counter_value(CACHE_LOOKUPS_TOTAL), 3);
+        assert_eq!(recorder.counter_value(MARKET_CACHE_LOOKUPS_TOTAL), 2);
     }
 
     #[test]
@@ -689,6 +930,148 @@ mod tests {
         let handle = recorder.handle();
         metrics::with_local_recorder(&recorder, emit);
         handle.render()
+    }
+
+    /// GIVEN enabled and disabled workers, WHEN a running task is dropped,
+    /// THEN its running gauge clears while the configuration and tick remain visible.
+    #[test]
+    fn worker_lifetime_and_ticks_are_distinct() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        metrics::with_local_recorder(&recorder, || {
+            set_worker_enabled(Worker::Market, true);
+            set_worker_enabled(Worker::Listed, false);
+            let running = WorkerRunning::start(Worker::Market);
+            record_worker_tick(Worker::Market);
+            assert!(
+                handle
+                    .render()
+                    .contains("dcapal_worker_running{worker=\"market\"} 1")
+            );
+            drop(running);
+        });
+        let text = handle.render();
+        for line in [
+            "dcapal_worker_enabled{worker=\"market\"} 1",
+            "dcapal_worker_enabled{worker=\"listed\"} 0",
+            "dcapal_worker_running{worker=\"market\"} 0",
+            "dcapal_worker_running{worker=\"listed\"} 0",
+            "dcapal_worker_ticks_total{worker=\"market\"} 1",
+            "dcapal_worker_last_tick_timestamp_seconds{worker=\"market\"}",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        assert!(!text.contains("dcapal_worker_last_success_timestamp_seconds"));
+        assert!(!text.contains("worker=\"listed\",outcome"));
+    }
+
+    /// GIVEN a fresh recorder, WHEN worker counters are initialized,
+    /// THEN every bounded series starts at zero and reinitialization preserves counts.
+    #[test]
+    fn initializes_worker_counters_without_resetting_them() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        metrics::with_local_recorder(&recorder, || {
+            init_worker_counters();
+            let initial = handle.render();
+            for worker in Worker::iter() {
+                let worker: &'static str = worker.into();
+                assert!(
+                    initial.contains(&format!(
+                        "dcapal_worker_ticks_total{{worker=\"{worker}\"}} 0"
+                    )),
+                    "{initial}"
+                );
+            }
+            for operation in DiscoveryOperation::iter() {
+                for outcome in DiscoveryOutcome::iter() {
+                    let operation: &'static str = operation.into();
+                    let outcome: &'static str = outcome.into();
+                    assert!(initial.contains(&format!("dcapal_discovery_runs_total{{operation=\"{operation}\",outcome=\"{outcome}\"}} 0")), "{initial}");
+                }
+            }
+            for result in MetadataRefreshResult::iter() {
+                let result: &'static str = result.into();
+                assert!(
+                    initial.contains(&format!(
+                        "dcapal_asset_metadata_refresh_total{{result=\"{result}\"}} 0"
+                    )),
+                    "{initial}"
+                );
+            }
+            assert!(
+                initial.contains("dcapal_asset_metadata_stored_total 0"),
+                "{initial}"
+            );
+            record_metadata_stored(2);
+            record_metadata_refresh(MetadataRefreshResult::Resolved);
+            record_discovery_run(DiscoveryOperation::Discovery, DiscoveryOutcome::Completed);
+            record_worker_tick(Worker::Market);
+            init_worker_counters();
+        });
+        let text = handle.render();
+        for line in [
+            "dcapal_asset_metadata_stored_total 2",
+            "dcapal_asset_metadata_refresh_total{result=\"resolved\"} 1",
+            "dcapal_discovery_runs_total{operation=\"discovery\",outcome=\"completed\"} 1",
+            "dcapal_worker_ticks_total{worker=\"market\"} 1",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+    }
+
+    /// GIVEN a worker unwinding after a panic, WHEN its guard is dropped,
+    /// THEN the running gauge clears and failed discovery remains visible.
+    #[test]
+    fn worker_panic_clears_running_state() {
+        let text = render(|| {
+            let _ = std::panic::catch_unwind(|| {
+                let _running = WorkerRunning::start(Worker::Discovery);
+                panic!("simulated worker failure");
+            });
+            record_discovery_run(DiscoveryOperation::Discovery, DiscoveryOutcome::Failed);
+        });
+        assert!(
+            text.contains("dcapal_worker_running{worker=\"discovery\"} 0"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "dcapal_discovery_runs_total{operation=\"discovery\",outcome=\"failed\"} 1"
+            ),
+            "{text}"
+        );
+    }
+
+    /// GIVEN a worker future that has started, WHEN it is cancelled before finishing,
+    /// THEN its running gauge is cleared without reporting a successful pass.
+    #[tokio::test]
+    async fn cancelling_a_worker_clears_running_state() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        tokio::select! {
+            biased;
+            _ = async {
+                let _running = WorkerRunning::start(Worker::Listed);
+                record_worker_tick(Worker::Listed);
+                std::future::pending::<()>().await;
+            } => unreachable!(),
+            _ = std::future::ready(()) => {}
+        }
+        let text = handle.render();
+        assert!(
+            text.contains("dcapal_worker_running{worker=\"listed\"} 0"),
+            "{text}"
+        );
+        assert!(
+            text.contains("dcapal_worker_ticks_total{worker=\"listed\"} 1"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("dcapal_worker_last_success_timestamp_seconds"),
+            "{text}"
+        );
     }
 
     #[test]

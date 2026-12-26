@@ -127,6 +127,11 @@ impl SyncPortfoliosV2Command {
         &self.assets.to_upsert
     }
 
+    /// Returns the references of existing metadata rows queued for replacement.
+    pub fn asset_refreshes_to_store(&self) -> &[AssetRef] {
+        &self.assets.refreshes_to_store
+    }
+
     /// Borrows the references of client-supplied directory rows that the
     /// provider confirmed and that must be marked so before the write.
     pub fn assets_to_confirm(&self) -> &[AssetRef] {

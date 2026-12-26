@@ -92,7 +92,7 @@ pub enum Asset {
     Fiat(Fiat),
 }
 
-#[derive(Debug, Clone, Copy, strum_macros::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum_macros::Display)]
 /// The broad asset category used when selecting market-data catalogs.
 pub enum AssetKind {
     Crypto,

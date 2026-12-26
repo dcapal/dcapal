@@ -265,6 +265,13 @@ impl DcaServer {
             Err(e) => warn!("Cannot warm the market cache: {}", ErrorChain(&e)),
         }
 
+        infra::stats::set_worker_enabled(infra::stats::Worker::Discovery, true);
+        infra::stats::set_worker_enabled(infra::stats::Worker::Reconciliation, true);
+        infra::stats::set_worker_enabled(infra::stats::Worker::Market, true);
+        infra::stats::set_worker_enabled(
+            infra::stats::Worker::Listed,
+            self.ctx.config.app.providers.listed_refresh_per_second != 0,
+        );
         info!("Starting MarketDiscovery worker");
         {
             let ctx = self.ctx.clone();
@@ -320,6 +327,18 @@ impl DcaServer {
 
     /// Registers backend metrics and refreshes counters stored in PostgreSQL.
     pub async fn init_metrics(&self) {
+        describe_counter!(
+            infra::stats::CACHE_LOOKUPS_TOTAL,
+            Unit::Count,
+            "Demand lookups by individual cache and outcome (hit or miss)"
+        );
+        describe_counter!(
+            infra::stats::MARKET_CACHE_LOOKUPS_TOTAL,
+            Unit::Count,
+            "Demand lookups across both market caches by outcome (hit or miss)"
+        );
+        infra::stats::init_cache_counters();
+        infra::stats::init_worker_counters();
         describe_counter!(
             infra::stats::VISITORS_TOTAL,
             Unit::Count,
@@ -383,7 +402,42 @@ impl DcaServer {
         describe_gauge!(
             infra::stats::WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS,
             Unit::Seconds,
-            "Unix time of the last successful pass of a background worker (its start before the first)"
+            "Unix time of the last successful pass of a background worker"
+        );
+        describe_counter!(
+            infra::stats::WORKER_TICKS_TOTAL,
+            Unit::Count,
+            "Scheduled worker iterations by worker"
+        );
+        describe_gauge!(
+            infra::stats::WORKER_LAST_TICK_TIMESTAMP_SECONDS,
+            Unit::Seconds,
+            "Unix time when each worker last began a scheduled iteration"
+        );
+        describe_gauge!(
+            infra::stats::WORKER_RUNNING,
+            Unit::Count,
+            "Whether a worker task is running"
+        );
+        describe_gauge!(
+            infra::stats::WORKER_ENABLED,
+            Unit::Count,
+            "Whether a worker is enabled in the current configuration"
+        );
+        describe_counter!(
+            infra::stats::DISCOVERY_RUNS_TOTAL,
+            Unit::Count,
+            "Discovery and reconciliation attempts by operation and outcome"
+        );
+        describe_counter!(
+            infra::stats::ASSET_METADATA_REFRESH_TOTAL,
+            Unit::Count,
+            "Request-driven metadata refresh lookup outcomes; resolved metadata is queued for storage"
+        );
+        describe_counter!(
+            infra::stats::ASSET_METADATA_STORED_TOTAL,
+            Unit::Count,
+            "Existing asset metadata rows written by a refresh"
         );
         describe_gauge!(
             infra::stats::STORED_PRICES,

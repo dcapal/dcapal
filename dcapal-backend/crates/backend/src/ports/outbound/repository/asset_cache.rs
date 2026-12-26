@@ -8,6 +8,7 @@ use moka::sync::Cache;
 use crate::{
     DateTime,
     app::domain::asset::{AssetRef, ResolvedAsset, StoredAsset},
+    app::infra::stats::{CacheName, observe_cache_lookup},
     ports::outbound::repository::asset::{AssetDirectory, AssetDirectoryError},
 };
 
@@ -77,7 +78,7 @@ impl AssetDirectory for CachedAssetDirectory {
         let mut found = Vec::with_capacity(refs.len());
         let mut missing = Vec::new();
         for reference in refs {
-            match self.cache.get(reference) {
+            match observe_cache_lookup(CacheName::AssetDirectory, self.cache.get(reference)) {
                 Some(stored) => found.push(stored),
                 None => missing.push(reference.clone()),
             }
@@ -94,10 +95,14 @@ impl AssetDirectory for CachedAssetDirectory {
         Ok(found)
     }
 
-    async fn upsert_resolved(&self, assets: &[ResolvedAsset]) -> Result<(), AssetDirectoryError> {
-        self.inner.upsert_resolved(assets).await?;
+    async fn upsert_resolved(
+        &self,
+        assets: &[ResolvedAsset],
+    ) -> Result<Vec<AssetRef>, AssetDirectoryError> {
+        let changed = self.inner.upsert_resolved(assets).await?;
         let refs = assets.iter().map(AssetRef::from).collect::<Vec<_>>();
-        self.reload_entries(&refs).await
+        self.reload_entries(&refs).await?;
+        Ok(changed)
     }
 
     async fn confirm(&self, refs: &[AssetRef]) -> Result<(), AssetDirectoryError> {
@@ -239,7 +244,7 @@ mod tests {
             let current = current.clone();
             inner.expect_upsert_resolved().returning(move |_| {
                 *current.lock() = stored("AAPL", "Apple Inc.", MetadataSource::ProviderConfirmed);
-                Ok(())
+                Ok(vec![AssetRef::new(Provider::YF, "AAPL")])
             });
         }
         {
