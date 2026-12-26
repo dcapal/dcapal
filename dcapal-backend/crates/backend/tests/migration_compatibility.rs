@@ -824,7 +824,9 @@ async fn markets_are_keyed_by_provider_and_id_so_two_eth_markets_coexist(
 /// assets) and one with a manual price, on a fully migrated database,
 /// WHEN the listed-asset migration is rolled back,
 /// THEN the price-less row gets the price and average buy price 0 that the previous backend
-/// can read, and the row with a manual price is left alone.
+/// can read, and the row with a manual price is left alone; and WHEN the migration is applied
+/// again (a redeploy), THEN the zeros become no value again, which v2 validation accepts, and
+/// the row with a manual price still keeps it.
 #[sqlx::test(migrations = false)]
 async fn rolling_back_the_listed_asset_migration_gives_price_less_assets_a_zero_price(
     pool: PgPool,
@@ -872,5 +874,22 @@ async fn rolling_back_the_listed_asset_migration_gives_price_less_assets_a_zero_
         Some((Some(Decimal::ZERO), Some(Decimal::ZERO)))
     );
     assert_eq!(price_of(priced_row), Some((Some(Decimal::from(7)), None)));
+
+    MIGRATOR.run(&pool).await?;
+
+    let again: Vec<(Uuid, Option<Decimal>, Option<Decimal>)> = sqlx::query_as(
+        "SELECT id, manual_price, average_buy_price FROM portfolio_asset WHERE id = ANY($1)",
+    )
+    .bind(vec![priceless_row, priced_row])
+    .fetch_all(&pool)
+    .await?;
+    let after = |id: Uuid| {
+        again
+            .iter()
+            .find(|row| row.0 == id)
+            .map(|row| (row.1, row.2))
+    };
+    assert_eq!(after(priceless_row), Some((None, None)));
+    assert_eq!(after(priced_row), Some((Some(Decimal::from(7)), None)));
     Ok(())
 }

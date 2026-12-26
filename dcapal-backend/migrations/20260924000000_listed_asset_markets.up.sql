@@ -24,6 +24,7 @@ DECLARE
     minor_units CONSTANT TEXT[] := ARRAY['GBp', 'GBX', 'ZAc', 'ILA', 'ILa'];
     major_units CONSTANT TEXT[] := ARRAY['GBP', 'GBP', 'ZAR', 'ILS', 'ILS'];
     normalized_count BIGINT;
+    zeroed_count BIGINT;
     listed_count BIGINT;
     skipped_count BIGINT;
     quote_asset_count BIGINT;
@@ -35,6 +36,16 @@ BEGIN
     FROM assets_data AS b
     WHERE b.id = p.base_asset_id AND p.provider <> b.provider;
     GET DIAGNOSTICS normalized_count = ROW_COUNT;
+
+    -- A price or average buy price of 0 is stored as no value, as the v1 synchronization
+    -- does since this version (v2 validation rejects a 0). Rows still holding 0, such as
+    -- those written by the previous backend or by the rollback of this migration, are
+    -- converted so they read as unpriced again.
+    UPDATE portfolio_asset
+    SET manual_price = NULLIF(manual_price, 0),
+        average_buy_price = NULLIF(average_buy_price, 0)
+    WHERE manual_price = 0 OR average_buy_price = 0;
+    GET DIAGNOSTICS zeroed_count = ROW_COUNT;
 
     ALTER TABLE market_price DROP CONSTRAINT market_price_market_id_key;
     ALTER TABLE market_price
@@ -93,6 +104,8 @@ BEGIN
 
     RAISE NOTICE 'markets whose provider was set to their base asset provider: %',
         normalized_count;
+    RAISE NOTICE 'portfolio assets whose price or average buy price of 0 was cleared: %',
+        zeroed_count;
     RAISE NOTICE 'Yahoo listed assets found: %', listed_count;
     RAISE NOTICE 'Yahoo listed assets skipped (currency not a three-letter code, symbol over 64 characters, or a "/"): %',
         skipped_count;
