@@ -32,8 +32,12 @@ pub struct AdvancedInput {
     /// How the target weights of `assets` are specified.
     pub targets: TargetMode,
     pub assets: Vec<AssetInput>,
-    /// Reserved for drift bands (not implemented yet). Any value is rejected
-    /// with the `driftBandUnsupported` error code.
+    /// Portfolio-wide drift band, in percentage points of the projected
+    /// portfolio value, in `[0, 100]`. With `buyOnly: false`, only assets above
+    /// their target by more than the band are sold; `0` sells every eligible
+    /// over-allocated asset. Absent (or null) disables selling, so the result is
+    /// the same as the buy-only one. Out-of-range values are rejected with
+    /// `invalidDriftBand`, even in buy-only.
     #[serde(default)]
     pub drift_band: Option<f64>,
 }
@@ -156,4 +160,13 @@ pub struct AssetInput {
     /// Weight inside the Asset Class in percent. Required with strategic targets.
     #[serde(default)]
     pub relative_target: Option<f64>,
+    /// Whether the asset may be sold. Defaults to true when omitted. Only
+    /// matters when selling is on (`buyOnly: false` with a `driftBand`).
+    #[serde(default = "default_sell_eligible")]
+    pub sell_eligible: bool,
+}
+
+/// Default of [`AssetInput::sell_eligible`].
+fn default_sell_eligible() -> bool {
+    true
 }

@@ -35,13 +35,16 @@ export const EndStep = ({ useTaxEfficient, useAllBudget, useWholeShares }) => {
 
   useEffect(() => {
     const loadSolution = async () => {
-      // The "tax efficient" toggle means buy-only: never sell.
+      // The "tax efficient" toggle means buy-only: never sell. Otherwise
+      // every over-allocated asset is sold (a drift band of 0) until the user
+      // can choose a band.
       const input = buildAdvancedInput({
         budget,
         currency: quoteCcy,
         assets,
         fees,
         buyOnly: useTaxEfficient,
+        driftBand: useTaxEfficient ? undefined : 0,
         useAllBudget,
         useWholeShares,
       });

@@ -197,12 +197,16 @@ fn assert_subset(name: &str, path: &str, expected: &Value, actual: &Value) {
 /// - Values: each value is its quantity times the input price, fees are not
 ///   negative and a traded row respects the maximum fee impact that applies to
 ///   it (asset override, else portfolio policy, else unlimited).
-/// - Cash: totals are the sums of the rows, and the budget plus the sale
-///   proceeds, minus sell fees, minus the buys is exactly the unallocated cash.
-///   Equivalently, proposed holdings + unallocated cash + sell fees equal the
-///   projected portfolio value.
-/// - Weights: echoed target weights sum to 100, and a sell never takes an
-///   asset below its own target value.
+/// - Cash: totals are the sums of the rows, and the purchase budget (budget
+///   plus gross sale proceeds) is exactly the buys plus the unallocated cash.
+///   Equivalently, proposed holdings + unallocated cash equal the projected
+///   portfolio value.
+/// - Selling: sells carry no fee, and happen only when buy-and-sell has a
+///   drift band, the asset is sellable and it is above its target by more
+///   than the band.
+/// - Weights: echoed target weights sum to 100, the residual drift is the
+///   proposed weight minus the target weight, and a sell never takes an asset
+///   below its own target value.
 fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) {
     if result.status == ResultStatus::InvalidInput {
         assert!(
@@ -226,7 +230,7 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
     let money_tol = 1e-4 * n.max(1.) + EPSILON;
     let t = &result.totals;
 
-    let (mut buys, mut sells, mut sell_fees, mut fees) = (0., 0., 0., 0.);
+    let (mut buys, mut sells, mut fees) = (0., 0., 0.);
     let (mut current_value, mut proposed_value) = (0., 0.);
     let (mut target_sum, mut current_weight_sum) = (0., 0.);
     for row in &result.assets {
@@ -258,14 +262,15 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
         if row.action == AssetAction::Blocked {
             assert_eq!(row.trade_quantity, 0., "{name}: {id:?} blocked but trades");
         }
-        if input.buy_only {
+        let selling_on = !input.buy_only && input.drift_band.is_some();
+        if !selling_on {
             assert!(
                 row.trade_quantity >= 0.,
-                "{name}: {id:?} buy-only decreased the quantity"
+                "{name}: {id:?} sold while selling is off"
             );
             assert!(
                 row.proposed_quantity >= row.current_quantity,
-                "{name}: {id:?} buy-only decreased the quantity"
+                "{name}: {id:?} sold while selling is off"
             );
         }
         if matches!(asset.unit, UnitRule::WholeOnly) {
@@ -315,6 +320,19 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
         // the rounding of weights to 6 decimals, of amounts to 4 and of
         // quantities to 8.
         if row.action == AssetAction::Sell {
+            // Only sellable assets beyond the drift band are sold, and sells
+            // carry no fee
+            assert!(asset.sell_eligible, "{name}: {id:?} sold but not eligible");
+            assert_eq!(row.fee, 0., "{name}: {id:?} sell with a fee");
+            assert_eq!(row.fee_impact, 0., "{name}: {id:?} sell with a fee impact");
+            let band_value = input.drift_band.unwrap_or(f64::INFINITY) / 100. * t.projected_value;
+            let band_slack = 0.01 + t.projected_value * 5e-7;
+            let excess = row.current_value - row.target_weight / 100. * t.projected_value;
+            assert!(
+                excess > band_value - band_slack,
+                "{name}: {id:?} sold with an excess of {excess} within the band {band_value}"
+            );
+
             let target_value = row.target_weight / 100. * t.projected_value;
             let slack = 0.01 + asset.price * 1e-8 + t.projected_value * 5e-7;
             assert!(
@@ -328,11 +346,17 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
             buys += row.trade_value;
         } else {
             sells -= row.trade_value;
-            sell_fees += row.fee;
         }
         fees += row.fee;
         current_value += row.current_value;
         proposed_value += row.proposed_value;
+        assert!(
+            (row.residual_drift - (row.proposed_weight - row.target_weight)).abs() < EPSILON,
+            "{name}: {id:?} residual drift {} != {} - {}",
+            row.residual_drift,
+            row.proposed_weight,
+            row.target_weight
+        );
         target_sum += row.target_weight;
         current_weight_sum += row.current_weight;
     }
@@ -381,23 +405,28 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
     // Rounding a quantity up to 8 decimals can overspend by one unit of the last
     // money decimal (0.0001) per trade, never more
     assert!(t.unallocated_cash >= -money_tol, "{name}: negative cash");
-    let expected_cash = input.budget + t.sale_proceeds - sell_fees - t.allocated_budget;
     assert!(
-        (t.unallocated_cash - expected_cash).abs() < money_tol,
-        "{name}: unallocatedCash {} != budget {} + sales {} - sell fees {sell_fees} - buys {}",
-        t.unallocated_cash,
+        (t.purchase_budget - (input.budget + t.sale_proceeds)).abs() < money_tol,
+        "{name}: purchaseBudget {} != budget {} + sales {}",
+        t.purchase_budget,
         input.budget,
-        t.sale_proceeds,
-        t.allocated_budget
+        t.sale_proceeds
     );
     assert!(
-        (proposed_value + t.unallocated_cash + sell_fees - t.projected_value).abs() < money_tol,
-        "{name}: holdings {proposed_value} + cash {} + sell fees {sell_fees} != projected {}",
+        (t.purchase_budget - (t.allocated_budget + t.unallocated_cash)).abs() < money_tol,
+        "{name}: purchaseBudget {} != buys {} + unallocatedCash {}",
+        t.purchase_budget,
+        t.allocated_budget,
+        t.unallocated_cash
+    );
+    assert!(
+        (proposed_value + t.unallocated_cash - t.projected_value).abs() < money_tol,
+        "{name}: holdings {proposed_value} + cash {} != projected {}",
         t.unallocated_cash,
         t.projected_value
     );
-    if input.buy_only {
-        assert_eq!(t.sale_proceeds, 0., "{name}: sales in buy-only");
+    if input.buy_only || input.drift_band.is_none() {
+        assert_eq!(t.sale_proceeds, 0., "{name}: sales while selling is off");
     }
 
     // Weights

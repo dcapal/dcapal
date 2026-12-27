@@ -1,0 +1,99 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with a 100 EUR budget, a 5 point drift band and a 1 EUR fixed fee per trade, where SELL is 70 EUR above its post-budget target (more than the 55 EUR band) and two fractional assets are below theirs. WHEN the portfolio is rebalanced. THEN SELL is sold down to its target with no fee, the purchase budget is the 100 EUR budget plus the 70 EUR gross proceeds, both under-allocated assets reach their targets paying 1 EUR each, nothing is left unallocated and the projected value stays 1100 EUR.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 5,
+    "fees": {
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 1
+      }
+    },
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "quantity": 400,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "MID"
+        },
+        "quantity": 300,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "LOW"
+        },
+        "quantity": 300,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 40
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SELL"
+        },
+        "action": "sell",
+        "tradeValue": -70,
+        "proposedValue": 330,
+        "fee": 0,
+        "feeImpact": 0,
+        "residualDrift": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "MID"
+        },
+        "action": "buy",
+        "tradeValue": 30,
+        "proposedValue": 330,
+        "fee": 1,
+        "residualDrift": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "LOW"
+        },
+        "action": "buy",
+        "tradeValue": 140,
+        "proposedValue": 440,
+        "fee": 1,
+        "residualDrift": 0
+      }
+    ],
+    "totals": {
+      "projectedValue": 1100,
+      "saleProceeds": 70,
+      "purchaseBudget": 170,
+      "allocatedBudget": 170,
+      "unallocatedCash": 0,
+      "totalFees": 2
+    },
+    "errors": []
+  }
+}

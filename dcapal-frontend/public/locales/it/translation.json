@@ -80,14 +80,16 @@
         "relativeTargetSumInvalid": "I pesi degli asset di questa classe devono sommare a 100%.",
         "classWithoutAssets": "Questa classe di asset ha un target ma nessun asset.",
         "nonPositiveProjectedValue": "Il valore del portafoglio dopo l'allocazione deve essere maggiore di zero.",
-        "driftBandUnsupported": "Le fasce di tolleranza non sono ancora supportate.",
+        "invalidDriftBand": "La fascia di tolleranza deve essere tra 0% e 100%.",
         "generic": "Non è stato possibile calcolare l'allocazione per questo asset."
       },
       "reason": {
         "priceTooHigh": "Una singola unità costa più del budget disponibile per questo asset.",
         "feeImpactTooHigh": "Le commissioni su questa operazione supererebbero l'impatto massimo impostato.",
         "sellUnitTooLarge": "Vendere un'unità intera supererebbe il peso target.",
-        "aboveTarget": "Sopra il peso target: lasciato invariato perché sono consentiti solo acquisti."
+        "aboveTarget": "Sopra il peso target: lasciato invariato perché le vendite sono disattivate.",
+        "withinDriftBand": "Sopra il peso target, ma entro la fascia di tolleranza: lasciato invariato.",
+        "sellNotEligible": "Sopra il peso target oltre la fascia di tolleranza, ma non può essere venduto: lasciato invariato."
       }
     },
     "assetCard": {

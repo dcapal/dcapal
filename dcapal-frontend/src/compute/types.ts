@@ -73,6 +73,8 @@ export interface AssetInput {
   targetWeight?: number;
   /** Weight within the asset class, percent. Used with strategic targets. */
   relativeTarget?: number;
+  /** Whether the asset may be sold. Defaults to true when omitted. */
+  sellEligible?: boolean;
 }
 
 /** Input of the advanced (buy-only / buy-and-sell) allocation problem. */
@@ -82,6 +84,13 @@ export interface AdvancedInput {
   currency: string;
   buyOnly: boolean;
   useAllBudget?: boolean;
+  /**
+   * Portfolio-wide drift band, in percentage points of the projected portfolio
+   * value (`[0, 100]`). With `buyOnly: false`, only assets above their target
+   * by more than the band are sold; `0` sells every eligible over-allocated
+   * asset. Absent disables selling.
+   */
+  driftBand?: number;
   fees?: FeePolicy;
   targets: TargetMode;
   assets: AssetInput[];
@@ -93,7 +102,12 @@ export type AssetStatus = "ok" | "blocked";
 
 /** Why a recommendation differs from what the target weight alone asks for. */
 export type ReasonCode =
-  "priceTooHigh" | "feeImpactTooHigh" | "sellUnitTooLarge" | "aboveTarget";
+  | "priceTooHigh"
+  | "feeImpactTooHigh"
+  | "sellUnitTooLarge"
+  | "aboveTarget"
+  | "withinDriftBand"
+  | "sellNotEligible";
 
 /** A buy dropped because of its fee impact, relative to the current holding. */
 export interface FeeRejectedAllocation {
@@ -121,6 +135,8 @@ export interface AssetResult {
   fee: number;
   /** Fraction of the traded value. */
   feeImpact: number;
+  /** Signed percentage points left from the target: `proposedWeight - targetWeight`. */
+  residualDrift: number;
   action: AssetAction;
   status: AssetStatus;
   reasonCodes: ReasonCode[];
@@ -148,6 +164,8 @@ export interface AllocationTotals {
   unallocatedCash: number;
   totalFees: number;
   saleProceeds: number;
+  /** Cash available to buy: the budget plus the gross sale proceeds. */
+  purchaseBudget: number;
 }
 
 /** Typed allocation recommendation. Rows are ordered by (provider, symbol). */

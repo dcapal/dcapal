@@ -212,6 +212,39 @@ describe("buildAdvancedInput", () => {
     expect(input.assets[0]).not.toHaveProperty("targetWeight");
   });
 
+  it("emits the drift band only when one is given", () => {
+    /*
+     * GIVEN a buy-and-sell request with a drift band of 0, one with a band of
+     * 2.5 and one with no band (null)
+     * WHEN the adapter builds the inputs
+     * THEN the bands are passed through as percentage points (0 included) and
+     * a missing band leaves the field out, which disables selling
+     */
+    const assets = { VWCE: asset({}) };
+    const zero = buildAdvancedInput({
+      ...base,
+      buyOnly: false,
+      driftBand: 0,
+      assets,
+    });
+    const some = buildAdvancedInput({
+      ...base,
+      buyOnly: false,
+      driftBand: 2.5,
+      assets,
+    });
+    const none = buildAdvancedInput({
+      ...base,
+      buyOnly: false,
+      driftBand: null,
+      assets,
+    });
+
+    expect(zero.driftBand).toBe(0);
+    expect(some.driftBand).toBe(2.5);
+    expect(none).not.toHaveProperty("driftBand");
+  });
+
   it("keeps same-symbol assets of different providers apart in strategic mode", () => {
     /*
      * GIVEN two assets with the same symbol from different providers, each with

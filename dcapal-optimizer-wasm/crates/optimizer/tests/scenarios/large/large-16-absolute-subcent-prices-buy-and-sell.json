@@ -5,6 +5,7 @@
     "budget": 1873.41,
     "currency": "eur",
     "buyOnly": false,
+    "driftBand": 0,
     "useAllBudget": true,
     "targets": {
       "type": "absolute"

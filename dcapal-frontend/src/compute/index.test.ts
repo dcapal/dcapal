@@ -49,6 +49,7 @@ const result = (unallocatedCash: number): AdvancedResult => ({
     unallocatedCash,
     totalFees: 0,
     saleProceeds: 0,
+    purchaseBudget: 1000,
   },
 });
 

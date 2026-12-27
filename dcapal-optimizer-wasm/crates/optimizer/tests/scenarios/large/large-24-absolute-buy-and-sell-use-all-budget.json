@@ -1,10 +1,11 @@
 {
-  "description": "GIVEN 24 assets in 4 Asset Classes with absolute target weights summing to exactly 100, awkward prices and holdings with several assets far above target, an 8741.26 EUR budget, buy-and-sell, use-all-budget on, a 2.37 EUR fixed portfolio fee with no cap, two free assets, one with a 0.27% variable fee capped at 1.49% and one with a 0.19% variable fee. WHEN the portfolio is rebalanced and the leftover cash is pushed into the assets. THEN over-allocated assets are sold down to their targets, the sale proceeds and budget are reinvested, whole-unit assets only trade whole units, no holding goes negative, and the cash books balance.",
+  "description": "GIVEN 24 assets in 4 Asset Classes with absolute target weights summing to exactly 100, awkward prices and holdings with several assets far above target, an 8741.26 EUR budget, buy-and-sell with a drift band of 0, use-all-budget on, a 2.37 EUR fixed portfolio fee with no cap, two free assets, one with a 0.27% variable fee capped at 1.49% and one with a 0.19% variable fee. WHEN the portfolio is rebalanced and the leftover cash is pushed into the assets. THEN over-allocated assets are sold down to their targets without any sell fee, the gross sale proceeds and budget are reinvested, whole-unit assets only trade whole units, no holding goes negative, and the cash books balance.",
   "input": {
     "version": 1,
     "budget": 8741.26,
     "currency": "eur",
     "buyOnly": false,
+    "driftBand": 0,
     "useAllBudget": true,
     "targets": {
       "type": "absolute"
@@ -340,7 +341,7 @@
         "tradeValue": -2467.3443,
         "proposedQuantity": 26.3069,
         "proposedValue": 1272.7094,
-        "fee": 2.37,
+        "fee": 0,
         "reasonCodes": []
       },
       {
@@ -355,7 +356,7 @@
         "tradeValue": -4536.9055,
         "proposedQuantity": 23.70790249,
         "proposedValue": 3445.9318,
-        "fee": 2.37,
+        "fee": 0,
         "reasonCodes": []
       },
       {
@@ -370,7 +371,7 @@
         "tradeValue": -8101.968,
         "proposedQuantity": 58,
         "proposedValue": 4195.662,
-        "fee": 2.37,
+        "fee": 0,
         "reasonCodes": []
       },
       {
@@ -385,7 +386,7 @@
         "tradeValue": -6675.2366,
         "proposedQuantity": 13.58539721,
         "proposedValue": 5516.2826,
-        "fee": 2.37,
+        "fee": 0,
         "reasonCodes": []
       }
     ]

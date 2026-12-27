@@ -1,0 +1,69 @@
+{
+  "description": "GIVEN a portfolio worth 1000 EUR where A is 60% against a 50% target, a 5 point drift band and a 100 EUR budget. WHEN the portfolio is rebalanced. THEN A is measured against its target on the projected 1100 EUR (550 EUR), so it is only 50 EUR above it, within the 55 EUR band even though its current weight is 10 points above target; it is held with withinDriftBand and the budget buys B.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 5,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 600,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 400,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": [
+          "withinDriftBand"
+        ],
+        "residualDrift": 4.5455
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "action": "buy",
+        "tradeValue": 100,
+        "residualDrift": -4.5455
+      }
+    ],
+    "totals": {
+      "projectedValue": 1100,
+      "saleProceeds": 0,
+      "purchaseBudget": 100,
+      "allocatedBudget": 100,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}

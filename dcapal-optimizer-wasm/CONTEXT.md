@@ -26,10 +26,10 @@ _Avoid_: Solution, plan
 `solved` (trades recommended, nothing blocked), `partial` (at least one asset is blocked, the other rows are still valid), `noOp` (valid input, nothing to trade, nothing blocked) or `invalidInput` (a blocking input error, no rows computed).
 
 **No-op reason**:
-Why a `noOp` recommendation trades nothing. `noOpReason` is `onTarget` only when every row's proposed weight is within 0.01 percentage points of its target; otherwise it is `budgetTooSmall`: the budget and the settings (unit rules, fees, buy-only) leave the portfolio off target, whether or not cash is left.
+Why a `noOp` recommendation trades nothing. `noOpReason` is `onTarget` only when every row's proposed weight is within 0.01 percentage points of its target; otherwise it is `budgetTooSmall`: the budget and the settings (unit rules, fees, buy-only, the drift band, sell eligibility) leave the portfolio off target, whether or not cash is left. The rows' reason codes say which setting held an asset back.
 
 **Blocked asset**:
-An asset that needs a trade the unit rule or fee policy prevents: a whole-unit asset priced above the cash available to it, a sale smaller than one whole unit, or a trade whose fee impact is too high. It is reported with a reason code, never silently dropped.
+An asset that needs a trade the unit rule or fee policy prevents: a whole-unit asset priced above the cash available to it, or a purchase whose fee impact is too high. An over-allocated asset left as it is (above target with selling off, within the drift band, not sellable, or a sale smaller than one whole unit) is not blocked: it is a hold with an informational reason code. Every reason is reported, never silently dropped.
 _Avoid_: Skipped asset
 
 **Absolute targets**:
@@ -42,7 +42,22 @@ Asset Classes carry a target weight and every asset carries a weight inside its 
 Target weights are exact to 4 decimals of a percent (6 decimals as a fraction). A positive weight that would round to zero is rejected with `targetWeightTooSmall`, never rounded to zero, because a zero target liquidates the asset in buy-and-sell. Prices keep 10 decimals (smallest supported price 1e-10; one that rounds to zero is `invalidPrice`), amounts (budget, values, fees) 4 decimals, and share quantities 8. Weight totals are accepted within 0.005 percentage points of 100 and rescaled to exactly 100. The allocation loop stops at 10,000 rounds as a safety net, closing the assets still open.
 
 **Buy-only** and **buy-and-sell**:
-Settings of one optimizer, not separate modes. Buy-only never decreases a quantity. Buy-and-sell may sell over-allocated assets (under the same unit rules and fee policy as buys), and the net sale proceeds fund buys. Product names for these choices live in the frontend, not here.
+Settings of one optimizer, not separate modes. Buy-only never decreases a quantity. Buy-and-sell may sell over-allocated assets beyond the drift band (under the same unit rules as buys, with no sell fee), and the gross sale proceeds fund buys. Without a drift band nothing is sold, as in buy-only. Product names for these choices live in the frontend, not here.
+
+**Drift band**:
+The nullable Portfolio-wide tolerance, in percentage points of the projected portfolio value, an asset may be above its target before it is sold. `0` sells every eligible over-allocated asset; null disables selling.
+_Avoid_: Threshold, tolerance
+
+**Seller**:
+An asset that is sellable, above its target by more than the drift band, and therefore sold down to its target (a zero-target seller is sold whole). Sellers are ranked by value drift, then by (provider, symbol), and are never purchase candidates.
+_Avoid_: Overweight asset (an overweight asset within the band is not a seller)
+
+**Purchase budget**:
+The cash available to buy: the investment budget plus the gross sale proceeds. It is spent on buys or left as unallocated cash, and never changes the projected portfolio value.
+_Avoid_: Net proceeds
+
+**Residual drift**:
+How far an asset ends from its target weight after the recommendation: proposed weight minus target weight, signed, in percentage points.
 
 **Unit rule**:
 `wholeOnly` (trades are whole units; existing fractional holdings are preserved), `fractional`, or `forceFractional` (the investor overrides a whole-unit class default; behaves as `fractional`). Resolving an unknown rule from the Asset Class is the caller's job.
@@ -53,7 +68,7 @@ Assets are ordered by (provider, symbol) everywhere. Ties are broken by that ord
 ## Fee language
 
 **Fee impact**:
-The estimated transaction fee divided by the amount allocated to an asset. The optimizer compares it with the maximum fee impact in the applicable transaction fee policy before accepting an allocation.
+The estimated transaction fee divided by the amount allocated to an asset (buys only: sales carry no fee). The optimizer compares it with the maximum fee impact in the applicable transaction fee policy before accepting an allocation.
 _Avoid_: Fee rate, fee amount
 
 **Asset fee override**:

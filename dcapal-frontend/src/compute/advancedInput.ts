@@ -39,6 +39,11 @@ export interface BuildAdvancedInputParams {
   /** Never sell: the "tax efficient" / add-money operation. */
   buyOnly: boolean;
   useAllBudget: boolean;
+  /**
+   * Drift band in percentage points. Only used when not buy-only; absent or
+   * null disables selling.
+   */
+  driftBand?: number | null;
   /** Whether whole-unit asset classes must be traded in whole units. */
   useWholeShares: boolean;
   /** Absent means plain absolute targets, as stored on each asset. */
@@ -126,6 +131,7 @@ export const buildAdvancedInput = ({
   fees,
   buyOnly,
   useAllBudget,
+  driftBand,
   useWholeShares,
   strategic,
 }: BuildAdvancedInputParams): AdvancedInput => {
@@ -164,6 +170,7 @@ export const buildAdvancedInput = ({
     currency,
     buyOnly,
     useAllBudget,
+    driftBand: driftBand ?? undefined,
     fees: feePolicy,
     targets: strategic
       ? { type: "strategic" as const, classTargets: strategic.classTargets }

@@ -1,0 +1,93 @@
+{
+  "description": "GIVEN the 1000 EUR portfolio with a 5 point drift band where OVER (60 EUR above target) and EDGE (exactly 50 EUR above) are both marked as not sellable. WHEN the portfolio is rebalanced. THEN nothing is sold or bought: OVER is held with sellNotEligible, EDGE is held with withinDriftBand because the band is checked before the eligibility, the result is noOp and neither seller-to-be is a purchase candidate.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 5,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "quantity": 360,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30,
+        "sellEligible": false
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "quantity": 250,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 20,
+        "sellEligible": false
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "quantity": 390,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "noOpReason": "budgetTooSmall",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": [
+          "sellNotEligible"
+        ],
+        "residualDrift": 6
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": [
+          "withinDriftBand"
+        ],
+        "residualDrift": 5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0,
+      "purchaseBudget": 0,
+      "allocatedBudget": 0,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}

@@ -34,6 +34,7 @@ const row = (symbol: string, over: Partial<AssetResult> = {}): AssetResult => ({
   tradeValue: 0,
   fee: 0,
   feeImpact: 0,
+  residualDrift: 0,
   action: "hold",
   status: "ok",
   reasonCodes: [],
@@ -56,6 +57,7 @@ const result = (
     unallocatedCash,
     totalFees: 0,
     saleProceeds: 0,
+    purchaseBudget: 0,
   },
 });
 

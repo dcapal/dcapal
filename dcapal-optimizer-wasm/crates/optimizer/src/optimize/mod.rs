@@ -26,8 +26,26 @@ pub enum ReasonCode {
     FeeImpactTooHigh,
     /// The asset is over-allocated but a single whole unit is more than the excess.
     SellUnitTooLarge,
-    /// Buy-only: the asset is above its target weight and is left untouched.
+    /// Selling is off (buy-only or no drift band): the asset is above its
+    /// target weight and is left untouched.
     AboveTarget,
+    /// Selling is on, but the asset is above target by no more than the drift
+    /// band, so it is left untouched.
+    WithinDriftBand,
+    /// Selling is on and the asset is beyond the drift band, but the caller
+    /// marked it as not sellable, so it is left untouched.
+    SellNotEligible,
+}
+
+impl ReasonCode {
+    /// Whether the reason blocks the asset, as opposed to explaining why an
+    /// over-allocated asset was left slightly or fully overweight.
+    pub fn is_blocking(self) -> bool {
+        matches!(
+            self,
+            ReasonCode::PriceTooHigh | ReasonCode::FeeImpactTooHigh
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -22,6 +22,7 @@ const validResult = {
     unallocatedCash: 0,
     totalFees: 0,
     saleProceeds: 0,
+    purchaseBudget: 100,
   },
 };
 

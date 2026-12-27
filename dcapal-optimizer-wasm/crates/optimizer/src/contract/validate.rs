@@ -46,12 +46,22 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
         ));
     }
 
-    if input.drift_band.is_some() {
-        errors.push(ContractError::new(
-            ErrorCode::DriftBandUnsupported,
-            "Drift bands are not supported yet",
-        ));
-    }
+    // Checked even in buy-only, so a bad band never goes unnoticed
+    let drift_band = match input.drift_band {
+        None => None,
+        Some(band) => {
+            match parse_finite(band).filter(|b| (Decimal::ZERO..=dec!(100)).contains(b)) {
+                Some(b) => Some(b / dec!(100)),
+                None => {
+                    errors.push(ContractError::new(
+                        ErrorCode::InvalidDriftBand,
+                        format!("Invalid drift band ({band}). Must be between 0 and 100"),
+                    ));
+                    None
+                }
+            }
+        }
+    };
 
     let budget = match parse_finite(input.budget).filter(|b| *b >= Decimal::ZERO) {
         Some(b) => b.round_dp(AMOUNT_DECIMALS),
@@ -163,6 +173,7 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
             fees: pfolio_fees,
             is_buy_only: input.buy_only,
             use_all_budget: input.use_all_budget,
+            drift_band,
         },
         target_percent,
     })
@@ -278,6 +289,7 @@ fn parse_asset(
                 target_weight: Decimal::ZERO,
                 is_whole_shares: a.unit.is_whole_only(),
                 fees,
+                sell_eligible: a.sell_eligible,
             },
         );
     }
@@ -685,5 +697,37 @@ mod tests {
         };
         assert_eq!(w("A"), Decimal::ZERO);
         assert_eq!(w("B"), dec!(0.000001));
+    }
+
+    /// GIVEN drift bands of 0 and 100 (the limits), and of -0.1, 100.1 and
+    /// infinity (outside the range or not finite)
+    /// WHEN the input is validated, buy-only or not
+    /// THEN the limits are accepted and become fractions of the portfolio, and
+    /// the others are reported as invalidDriftBand.
+    #[test]
+    fn it_validates_the_drift_band_range() {
+        for buy_only in [true, false] {
+            for (band, accepted) in [
+                (0., Some(dec!(0))),
+                (100., Some(dec!(1))),
+                (2.5, Some(dec!(0.025))),
+                (-0.1, None),
+                (100.1, None),
+                (f64::INFINITY, None),
+                (f64::NAN, None),
+            ] {
+                let mut i = input(&[("A", 1.0, 50.0), ("B", 10.0, 50.0)]);
+                i.buy_only = buy_only;
+                i.drift_band = Some(band);
+                match (validate(&i), accepted) {
+                    (Ok(v), Some(fraction)) => assert_eq!(v.options.drift_band, Some(fraction)),
+                    (Err(errors), None) => {
+                        assert_eq!(errors.len(), 1);
+                        assert_eq!(errors[0].code, ErrorCode::InvalidDriftBand);
+                    }
+                    (result, _) => panic!("band {band}: unexpected {:?}", result.err()),
+                }
+            }
+        }
     }
 }

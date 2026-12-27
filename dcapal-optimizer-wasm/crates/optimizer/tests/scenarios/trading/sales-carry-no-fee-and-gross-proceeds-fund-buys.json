@@ -1,10 +1,11 @@
 {
-  "description": "GIVEN a buy-and-sell portfolio with a 1 EUR fixed fee per trade, where selling 15 units (150 EUR) of an over-allocated asset funds buying a fractional asset. WHEN the portfolio is rebalanced. THEN the sale pays a 1 EUR fee out of the proceeds, so only 149 EUR are bought (also paying 1 EUR), saleProceeds stay gross at 150 and total fees are 2 EUR.",
+  "description": "GIVEN a buy-and-sell portfolio with a 1 EUR fixed fee per trade and a drift band of 0, where selling 15 units (150 EUR) of an over-allocated asset funds buying a fractional asset. WHEN the portfolio is rebalanced. THEN the sale carries no fee, so the whole 150 EUR of gross proceeds (the purchase budget) buy the other asset, which pays its own 1 EUR fee; saleProceeds are 150, the unallocated cash is 0 and the total fees are 1 EUR.",
   "input": {
     "version": 1,
     "budget": 0,
     "currency": "eur",
     "buyOnly": false,
+    "driftBand": 0,
     "fees": {
       "feeStructure": {
         "type": "fixed",
@@ -47,22 +48,24 @@
           "symbol": "SELL"
         },
         "tradeValue": -150,
-        "fee": 1
+        "fee": 0,
+        "feeImpact": 0
       },
       {
         "id": {
           "provider": "test",
           "symbol": "BUY"
         },
-        "tradeValue": 149,
+        "tradeValue": 150,
         "fee": 1
       }
     ],
     "totals": {
       "saleProceeds": 150,
-      "allocatedBudget": 149,
+      "purchaseBudget": 150,
+      "allocatedBudget": 150,
       "unallocatedCash": 0,
-      "totalFees": 2
+      "totalFees": 1
     }
   }
 }

@@ -1,0 +1,51 @@
+{
+  "description": "GIVEN a buy-and-sell input with a drift band of 100.5 percentage points. WHEN the optimizer is asked to allocate. THEN the band is rejected with invalidDriftBand, the status is invalidInput and no rows are computed.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 100.5,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "quantity": 360,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "quantity": 250,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 20
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "quantity": 390,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "invalidInput",
+    "errors": [
+      "invalidDriftBand"
+    ]
+  }
+}

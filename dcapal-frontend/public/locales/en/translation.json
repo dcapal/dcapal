@@ -80,14 +80,16 @@
         "relativeTargetSumInvalid": "The weights of the assets in this class must add up to 100%.",
         "classWithoutAssets": "This asset class has a target but no assets.",
         "nonPositiveProjectedValue": "The portfolio value after the allocation must be greater than zero.",
-        "driftBandUnsupported": "Drift bands are not supported yet.",
+        "invalidDriftBand": "The drift band must be between 0% and 100%.",
         "generic": "The allocation could not be computed for this asset."
       },
       "reason": {
         "priceTooHigh": "One unit costs more than the budget available for this asset.",
         "feeImpactTooHigh": "The fees on this trade would exceed your maximum fee impact.",
         "sellUnitTooLarge": "Selling one whole unit would overshoot the target weight.",
-        "aboveTarget": "Above its target weight: left untouched because only buying is allowed."
+        "aboveTarget": "Above its target weight: left untouched because selling is off.",
+        "withinDriftBand": "Above its target weight, but within the drift band: left untouched.",
+        "sellNotEligible": "Above its target weight beyond the drift band, but it cannot be sold: left untouched."
       }
     },
     "assetCard": {
