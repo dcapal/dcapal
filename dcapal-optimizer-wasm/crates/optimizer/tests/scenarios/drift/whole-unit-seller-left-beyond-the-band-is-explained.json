@@ -1,0 +1,130 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with no budget and a drift band of 0, holding: TRUNC, a whole-unit asset at 10 EUR with 52.5 units (25 EUR above its target); ZEROA, a whole-unit asset at 100 EUR with 3.5 units and a zero target; ZEROB, a whole-unit asset at 10 EUR with 0.5 unit and a zero target; OVER, a fractional asset 50 EUR above its target; and FRAC, a fractional asset below its target. WHEN the portfolio is rebalanced. THEN TRUNC sells 2 units and stays 5 EUR above target with sellUnitTooLarge, ZEROA sells 3 units and keeps the remaining half unit with remainderBelowOneUnit, ZEROB cannot sell its half unit and is held with remainderBelowOneUnit, OVER is sold down to its target with no reason (fractional assets get neither code), and the 370 EUR of proceeds buy FRAC. The result stays solved because both codes are informational.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 0,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "TRUNC"
+        },
+        "quantity": 52.5,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZEROA"
+        },
+        "quantity": 3.5,
+        "price": 100,
+        "unit": "wholeOnly",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZEROB"
+        },
+        "quantity": 0.5,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "quantity": 100,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FRAC"
+        },
+        "quantity": 20,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 45
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "TRUNC"
+        },
+        "action": "sell",
+        "tradeQuantity": -2,
+        "proposedValue": 505,
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZEROA"
+        },
+        "action": "sell",
+        "tradeQuantity": -3,
+        "proposedQuantity": 0.5,
+        "reasonCodes": [
+          "remainderBelowOneUnit"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZEROB"
+        },
+        "action": "hold",
+        "tradeQuantity": 0,
+        "status": "ok",
+        "reasonCodes": [
+          "remainderBelowOneUnit"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "action": "sell",
+        "proposedValue": 50,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FRAC"
+        },
+        "action": "buy",
+        "tradeValue": 370,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 370,
+      "purchaseBudget": 370,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}

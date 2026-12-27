@@ -105,6 +105,7 @@ export type ReasonCode =
   | "priceTooHigh"
   | "feeImpactTooHigh"
   | "sellUnitTooLarge"
+  | "remainderBelowOneUnit"
   | "aboveTarget"
   | "withinDriftBand"
   | "sellNotEligible";

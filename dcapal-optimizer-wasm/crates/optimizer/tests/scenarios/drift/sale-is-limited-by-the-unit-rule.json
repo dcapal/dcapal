@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with a 0.2 point drift band (2 EUR) and no budget, where a whole-unit asset priced at 10 EUR is 25 EUR above its target and another whole-unit asset priced at 10 EUR is 5 EUR above its target. WHEN the portfolio is rebalanced. THEN the first asset sells only 2 whole units (20 EUR), staying 5 EUR overweight, the second is beyond the band but a single unit exceeds its excess, so it is held with the informational sellUnitTooLarge (the result stays solved), and the 20 EUR of proceeds buy the fractional asset.",
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with a 0.2 point drift band (2 EUR) and no budget, where a whole-unit asset priced at 10 EUR is 25 EUR above its target and another whole-unit asset priced at 10 EUR is 5 EUR above its target. WHEN the portfolio is rebalanced. THEN the first asset sells only 2 whole units (20 EUR), staying 5 EUR overweight and still beyond the band, which is reported with the informational sellUnitTooLarge, the second is beyond the band but a single unit exceeds its excess, so it is held with the informational sellUnitTooLarge (the result stays solved), and the 20 EUR of proceeds buy the fractional asset.",
   "input": {
     "version": 1,
     "budget": 0,
@@ -55,7 +55,9 @@
         "tradeValue": -20,
         "proposedValue": 530,
         "residualDrift": 0.5,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {

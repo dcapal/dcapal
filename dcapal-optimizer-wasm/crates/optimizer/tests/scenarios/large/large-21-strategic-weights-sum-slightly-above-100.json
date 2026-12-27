@@ -308,7 +308,9 @@
         "proposedQuantity": 121,
         "proposedValue": 6422.2565,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {
@@ -323,7 +325,9 @@
         "proposedQuantity": 53,
         "proposedValue": 5397.9069,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {

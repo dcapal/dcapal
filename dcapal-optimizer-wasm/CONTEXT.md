@@ -29,7 +29,7 @@ _Avoid_: Solution, plan
 Why a `noOp` recommendation trades nothing. `noOpReason` is `onTarget` only when every row's proposed weight is within 0.01 percentage points of its target; otherwise it is `budgetTooSmall`: the budget and the settings (unit rules, fees, buy-only, the drift band, sell eligibility) leave the portfolio off target, whether or not cash is left. The rows' reason codes say which setting held an asset back.
 
 **Blocked asset**:
-An asset that needs a trade the unit rule or fee policy prevents: a whole-unit asset priced above the cash available to it, or a purchase whose fee impact is too high. An over-allocated asset left as it is (above target with selling off, within the drift band, not sellable, or a sale smaller than one whole unit) is not blocked: it is a hold with an informational reason code. Every reason is reported, never silently dropped.
+An asset that needs a trade the unit rule or fee policy prevents: a whole-unit asset priced above the cash available to it, or a purchase whose fee impact is too high. An over-allocated asset left as it is (above target with selling off, within the drift band, not sellable, or a whole-unit asset whose excess is smaller than one unit) is not blocked: it is a hold with an informational reason code. Every reason is reported, never silently dropped.
 _Avoid_: Skipped asset
 
 **Absolute targets**:
@@ -49,7 +49,7 @@ The nullable Portfolio-wide tolerance, in percentage points of the projected por
 _Avoid_: Threshold, tolerance
 
 **Seller**:
-An asset that is sellable, above its target by more than the drift band, and therefore sold down to its target (a zero-target seller is sold whole). Sellers are ranked by value drift, then by (provider, symbol), and are never purchase candidates.
+An asset that is sellable, above its target by more than the drift band, and therefore sold down to its target (a zero-target seller is sold whole). Sellers are ranked by value drift, then by (provider, symbol), and are never purchase candidates. A whole-unit seller still beyond the band after its sale (only whole units can be sold) is reported with `sellUnitTooLarge`, or with `remainderBelowOneUnit` when its target is zero and less than one unit is left; fractional assets get neither.
 _Avoid_: Overweight asset (an overweight asset within the band is not a seller)
 
 **Purchase budget**:

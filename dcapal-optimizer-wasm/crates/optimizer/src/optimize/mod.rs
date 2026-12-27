@@ -24,8 +24,13 @@ pub enum ReasonCode {
     PriceTooHigh,
     /// The fee impact of the candidate trade exceeds the accepted maximum.
     FeeImpactTooHigh,
-    /// The asset is over-allocated but a single whole unit is more than the excess.
+    /// A whole-unit asset with a positive target is still above target by more
+    /// than the drift band after the sale, because only whole units can be
+    /// sold: what is left above target is less than one unit.
     SellUnitTooLarge,
+    /// A whole-unit asset with a zero target is left holding less than one
+    /// unit that cannot be sold, while still being beyond the drift band.
+    RemainderBelowOneUnit,
     /// Selling is off (buy-only or no drift band): the asset is above its
     /// target weight and is left untouched.
     AboveTarget,

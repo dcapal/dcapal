@@ -86,7 +86,8 @@
       "reason": {
         "priceTooHigh": "Una singola unità costa più del budget disponibile per questo asset.",
         "feeImpactTooHigh": "Le commissioni su questa operazione supererebbero l'impatto massimo impostato.",
-        "sellUnitTooLarge": "Vendere un'unità intera supererebbe il peso target.",
+        "sellUnitTooLarge": "Si possono vendere solo unità intere: quanto resta sopra il target è meno di una unità.",
+        "remainderBelowOneUnit": "Si possono vendere solo unità intere: la frazione di unità rimasta non può essere venduta.",
         "aboveTarget": "Sopra il peso target: lasciato invariato perché le vendite sono disattivate.",
         "withinDriftBand": "Sopra il peso target, ma entro la fascia di tolleranza: lasciato invariato.",
         "sellNotEligible": "Sopra il peso target oltre la fascia di tolleranza, ma non può essere venduto: lasciato invariato."
@@ -181,7 +182,7 @@
       "youShouldAllocateAmount": "Dovresti investire almeno <0>{{solution}}</0> <1>{{quoteCcy}}</1> per raggiungere la tua allocazione target. ",
       "youAlreadyReachedTargetAllocation": "Hai già raggiunto la tua allocazione target.",
       "zeroTargetHeld": "Aggiungere denaro non basta per raggiungere i target: possiedi un asset con target 0%. Disattiva \"fiscalmente efficiente\" per consentire all'allocazione di venderlo.",
-      "zeroTargetHeldWillSell": "Possiedi un asset con target 0%: l'allocazione lo venderà, quindi non serve alcun importo aggiuntivo per raggiungere i target.",
+      "zeroTargetHeldWillSell": "Possiedi un asset con target 0%: l'allocazione lo venderà (solo unità intere per gli asset a unità intere), quindi non serve alcun importo aggiuntivo per raggiungere i target.",
       "clickHere": "Clicca qui",
       "toInsertAmount": "per accettare l'ammontare suggerito.",
       "loading": "Calcolando l'importo da investire per raggiungere l'allocazione target..."

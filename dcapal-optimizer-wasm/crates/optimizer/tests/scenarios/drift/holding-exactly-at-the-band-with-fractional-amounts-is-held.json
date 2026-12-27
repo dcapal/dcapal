@@ -1,0 +1,65 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000.01 EUR with no budget, a 1.6667 point drift band and 33.3333 / 66.6667 targets, where asset A holds 350.0035 EUR. Its exact target is 333.336333 EUR (not the rounded 333.3363), so its excess of 16.667167 EUR is exactly the band (16.667167 EUR). WHEN the portfolio is rebalanced. THEN A is exactly at the band, not beyond it, so it is held with withinDriftBand, and nothing is traded, even though measuring the excess from the rounded target amount would have called it beyond the band.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 1.6667,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 350.0035,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 33.3333
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 650.0065,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 66.6667
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "action": "hold",
+        "tradeQuantity": 0,
+        "reasonCodes": [
+          "withinDriftBand"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "action": "hold",
+        "tradeQuantity": 0,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0,
+      "allocatedBudget": 0
+    },
+    "errors": []
+  }
+}

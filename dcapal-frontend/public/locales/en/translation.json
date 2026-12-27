@@ -86,7 +86,8 @@
       "reason": {
         "priceTooHigh": "One unit costs more than the budget available for this asset.",
         "feeImpactTooHigh": "The fees on this trade would exceed your maximum fee impact.",
-        "sellUnitTooLarge": "Selling one whole unit would overshoot the target weight.",
+        "sellUnitTooLarge": "Only whole units can be sold: what is left above target is less than one unit.",
+        "remainderBelowOneUnit": "Only whole units can be sold: the less than one unit that is left cannot be sold.",
         "aboveTarget": "Above its target weight: left untouched because selling is off.",
         "withinDriftBand": "Above its target weight, but within the drift band: left untouched.",
         "sellNotEligible": "Above its target weight beyond the drift band, but it cannot be sold: left untouched."
@@ -182,7 +183,7 @@
       "youShouldAllocateAmount": "You should allocate at least <0>{{solution}}</0> <1>{{quoteCcy}}</1> to reach your target allocation. ",
       "youAlreadyReachedTargetAllocation": "You have already reached your target allocation.",
       "zeroTargetHeld": "Adding money alone cannot reach your targets: you hold an asset with a 0% target. Turn off \"tax efficient\" to let the allocation sell it.",
-      "zeroTargetHeldWillSell": "You hold an asset with a 0% target: the allocation will sell it, so no extra amount is needed to reach your targets.",
+      "zeroTargetHeldWillSell": "You hold an asset with a 0% target: the allocation will sell it (whole units only for whole-unit assets), so no extra amount is needed to reach your targets.",
       "clickHere": "Click here",
       "toInsertAmount": "to accept the suggested amount.",
       "loading": "Computing the amount to invest to reach the target allocation..."

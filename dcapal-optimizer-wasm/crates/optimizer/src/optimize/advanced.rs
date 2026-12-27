@@ -558,19 +558,27 @@ fn value_drift(asset: &Asset) -> Decimal {
     asset.current_amount - asset.target_amount
 }
 
-/// Whether the asset is above its target by strictly more than `threshold`
-/// (the drift band as a value). Compared as is, never through a rounded ratio.
-fn is_beyond_band(asset: &Asset, threshold: Decimal) -> bool {
-    value_drift(asset) > threshold
+/// Whether an asset holding `amount` is beyond the drift band `band` (a
+/// fraction of the projected portfolio value `pfolio_amount`): above its
+/// rounded target amount, and above its exact target value by strictly more
+/// than the band. Taking the amount as an argument lets it judge both the
+/// holding before a sale and what is left after it.
+fn is_beyond_band(asset: &Asset, amount: Decimal, pfolio_amount: Decimal, band: Decimal) -> bool {
+    amount > asset.target_amount
+        && amount - asset.target_weight * pfolio_amount > band * pfolio_amount
 }
 
-/// Assets to sell, most drifted first: those beyond the drift band `threshold`
-/// that may be sold, ordered by positive value drift descending and then by
+/// Assets to sell, most drifted first: those beyond the drift band that may be
+/// sold, ordered by positive value drift descending and then by
 /// (provider, symbol).
-fn rank_sellers(assets: &BTreeMap<AssetId, Asset>, threshold: Decimal) -> Vec<AssetId> {
+fn rank_sellers(
+    assets: &BTreeMap<AssetId, Asset>,
+    pfolio_amount: Decimal,
+    band: Decimal,
+) -> Vec<AssetId> {
     let mut sellers = assets
         .values()
-        .filter(|a| a.sell_eligible && is_beyond_band(a, threshold))
+        .filter(|a| a.sell_eligible && is_beyond_band(a, a.current_amount, pfolio_amount, band))
         .collect::<Vec<_>>();
     sellers.sort_by(|a, b| {
         value_drift(b)
@@ -583,15 +591,15 @@ fn rank_sellers(assets: &BTreeMap<AssetId, Asset>, threshold: Decimal) -> Vec<As
 /// Sell the over-allocated assets beyond the drift band `band` (a fraction of
 /// the projected portfolio value) down to their target, under the unit rule.
 /// An asset with a zero target is sold whole. Over-allocated assets are never
-/// purchase candidates, sold or not. Sales carry no fee. Returns the gross
-/// amount sold.
+/// purchase candidates, sold or not. Sales carry no fee. A whole-unit seller
+/// that is still beyond the band afterwards is explained by
+/// [`ReasonCode::SellUnitTooLarge`] or [`ReasonCode::RemainderBelowOneUnit`].
+/// Returns the gross amount sold.
 fn sell_over_allocated_assets(
     solution: &mut Solution,
     pfolio_amount: Decimal,
     band: Decimal,
 ) -> Decimal {
-    let threshold = band * pfolio_amount;
-
     // Explain every over-allocated asset that stays as it is: the band comes
     // before the eligibility
     for asset in solution.assets.values_mut() {
@@ -599,7 +607,7 @@ fn sell_over_allocated_assets(
             continue;
         }
         asset.state = SolutionState::DoNotAllocate;
-        if !is_beyond_band(asset, threshold) {
+        if !is_beyond_band(asset, asset.current_amount, pfolio_amount, band) {
             asset.reasons.push(ReasonCode::WithinDriftBand);
         } else if !asset.sell_eligible {
             asset.reasons.push(ReasonCode::SellNotEligible);
@@ -607,7 +615,7 @@ fn sell_over_allocated_assets(
     }
 
     let mut sold_amount = Decimal::ZERO;
-    for id in rank_sellers(&solution.assets, threshold) {
+    for id in rank_sellers(&solution.assets, pfolio_amount, band) {
         let asset = solution
             .assets
             .get_mut(&id)
@@ -624,25 +632,31 @@ fn sell_over_allocated_assets(
             // Never sell more than what is held
             shares_to_allocate(asset, value_drift(asset)).min(asset.current_shares)
         };
+        let sell_amount = (sell_shares * asset.price).round_dp(AMOUNT_DECIMALS);
+
         if sell_shares.is_zero() {
             debug!("[Rebalance] Cannot sell over allocated asset: {asset:?}");
-            // If cannot sell a single unit, do nothing -- Better slightly overbalanced
-            asset.reasons.push(ReasonCode::SellUnitTooLarge);
-            continue;
-        }
-
-        let sell_amount = (sell_shares * asset.price).round_dp(AMOUNT_DECIMALS);
-        if sell_amount.is_zero() {
+        } else if sell_amount.is_zero() {
             // Negligible excess: rounds to no amount, so there is nothing to sell
             debug!("[Rebalance] Negligible over allocation, not selling: {asset:?}");
-            continue;
+        } else {
+            // Update solution values
+            asset.amount -= sell_amount;
+            asset.shares -= sell_shares;
+            asset.weight = (asset.amount / pfolio_amount).round_dp(PERCENTAGE_DECIMALS);
+            sold_amount += sell_amount;
         }
 
-        // Update solution values
-        asset.amount -= sell_amount;
-        asset.shares -= sell_shares;
-        asset.weight = (asset.amount / pfolio_amount).round_dp(PERCENTAGE_DECIMALS);
-        sold_amount += sell_amount;
+        // Only whole units can be sold: what is left above the band is a
+        // fraction of a unit that cannot be sold. If cannot sell (all of) it,
+        // do nothing -- Better slightly overbalanced
+        if asset.is_whole_shares && is_beyond_band(asset, asset.amount, pfolio_amount, band) {
+            asset.reasons.push(if asset.target_weight.is_zero() {
+                ReasonCode::RemainderBelowOneUnit
+            } else {
+                ReasonCode::SellUnitTooLarge
+            });
+        }
     }
 
     sold_amount.round_dp(AMOUNT_DECIMALS)
@@ -1155,9 +1169,9 @@ mod tests {
     }
 
     /// Build a held asset worth `value` EUR (price 1) against a 1000 EUR
-    /// portfolio, with `target` EUR of target value.
+    /// portfolio, with `target` EUR of target value (a `target / 1000` weight).
     fn held_asset(provider: &str, symbol: &str, value: Decimal, target: Decimal) -> Asset {
-        let mut asset = Asset::new(
+        Asset::new(
             ProblemAsset {
                 id: AssetId {
                     provider: provider.into(),
@@ -1165,16 +1179,14 @@ mod tests {
                 },
                 shares: value,
                 price: dec!(1),
-                target_weight: Decimal::ZERO,
+                target_weight: target / dec!(1000),
                 is_whole_shares: false,
                 fees: None,
                 sell_eligible: true,
             },
             dec!(1000),
             Decimal::ZERO,
-        );
-        asset.target_amount = target;
-        asset
+        )
     }
 
     /// GIVEN assets with excesses over target of 50 (not sellable), 30, 10 and
@@ -1200,7 +1212,7 @@ mod tests {
         .map(|a| (a.id.clone(), a))
         .collect::<BTreeMap<_, _>>();
 
-        let ranked = rank_sellers(&assets, dec!(5));
+        let ranked = rank_sellers(&assets, dec!(1000), dec!(0.005));
 
         assert_eq!(
             ranked,

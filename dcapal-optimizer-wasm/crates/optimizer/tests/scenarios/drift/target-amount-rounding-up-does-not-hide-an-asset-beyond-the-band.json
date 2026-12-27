@@ -1,0 +1,65 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000.01 EUR with no budget and a 1 point drift band (10.0001 EUR), where asset A targets 25.6789% (256.791568 EUR, which rounds up to 256.7916) and holds 266.7917 EUR. WHEN the portfolio is rebalanced. THEN A is beyond the band (its excess over the exact target is 10.000132 EUR, more than the band) even though its excess over the rounded target amount is exactly 10.0001 EUR, so it is sold down to its rounded target amount and the proceeds buy B.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 1,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 266.7917,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 25.6789
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 733.2183,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 74.3211
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "action": "sell",
+        "tradeQuantity": -10.0001,
+        "tradeValue": -10.0001,
+        "proposedValue": 256.7916,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "action": "buy",
+        "tradeValue": 10.0001,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 10.0001,
+      "purchaseBudget": 10.0001
+    },
+    "errors": []
+  }
+}
