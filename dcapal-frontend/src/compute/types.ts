@@ -176,7 +176,7 @@ export interface AdvancedResult {
   currency: string;
   errors: ContractError[];
   /** Why nothing is traded; present only when `status` is `noOp`. */
-  noOpReason?: "onTarget" | "budgetTooSmall";
+  noOpReason?: "onTarget" | "salesHeld" | "budgetTooSmall";
   assets: AssetResult[];
   totals: AllocationTotals;
 }

@@ -1,0 +1,60 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with no budget and a 1 point drift band, whose weights are within 0.01 percentage points of their 50/50 targets: A holds 500.05 EUR, so it is a hair above its target and within the band. WHEN the optimizer is asked to rebalance. THEN nothing is traded and A is held with withinDriftBand, but the portfolio is on target, so the reason is onTarget and not salesHeld.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 1,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 500.05,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "quantity": 499.95,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "noOpReason": "onTarget",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "action": "hold",
+        "reasonCodes": [
+          "withinDriftBand"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "B"
+        },
+        "action": "hold",
+        "reasonCodes": []
+      }
+    ],
+    "errors": []
+  }
+}

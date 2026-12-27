@@ -13,7 +13,10 @@ use rust_decimal::{Decimal, prelude::ToPrimitive};
 
 use crate::{
     PERCENTAGE_DECIMALS,
-    optimize::advanced::{Asset, Problem, Solution},
+    optimize::{
+        ReasonCode,
+        advanced::{Asset, Problem, Solution},
+    },
 };
 
 /// Validate `input`, solve it and build the recommendation.
@@ -58,6 +61,8 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
     let totals = build_totals(&solution, budget, current_total);
     let no_op_reason = (status == ResultStatus::NoOp).then_some(if is_on_target(&assets) {
         NoOpReason::OnTarget
+    } else if has_sales_held(&assets) {
+        NoOpReason::SalesHeld
     } else {
         NoOpReason::BudgetTooSmall
     });
@@ -84,6 +89,16 @@ fn is_on_target(assets: &[AssetResult]) -> bool {
     assets
         .iter()
         .all(|a| (a.proposed_weight - a.target_weight).abs() <= ON_TARGET_TOLERANCE)
+}
+
+/// Whether a row is an over-allocated asset that selling would have trimmed
+/// but for the drift band or its sell eligibility.
+fn has_sales_held(assets: &[AssetResult]) -> bool {
+    assets.iter().any(|a| {
+        a.reason_codes
+            .iter()
+            .any(|r| matches!(r, ReasonCode::WithinDriftBand | ReasonCode::SellNotEligible))
+    })
 }
 
 /// Portfolio-level totals of the solved allocation.

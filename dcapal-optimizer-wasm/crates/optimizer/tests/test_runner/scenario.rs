@@ -24,7 +24,7 @@ pub struct Scenario {
 pub struct Expect {
     /// `solved` | `partial` | `noOp` | `invalidInput`.
     pub status: Option<String>,
-    /// `onTarget` | `budgetTooSmall`. Absent from the result unless `noOp`.
+    /// `onTarget` | `salesHeld` | `budgetTooSmall`. Absent from the result unless `noOp`.
     pub no_op_reason: Option<String>,
     /// The exact set of error codes. `[]` asserts there are none.
     pub errors: Option<Vec<String>>,

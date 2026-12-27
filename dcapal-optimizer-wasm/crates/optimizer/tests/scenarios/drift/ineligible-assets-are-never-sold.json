@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN the 1000 EUR portfolio with a 5 point drift band where OVER (60 EUR above target) and EDGE (exactly 50 EUR above) are both marked as not sellable. WHEN the portfolio is rebalanced. THEN nothing is sold or bought: OVER is held with sellNotEligible, EDGE is held with withinDriftBand because the band is checked before the eligibility, the result is noOp and neither seller-to-be is a purchase candidate.",
+  "description": "GIVEN the 1000 EUR portfolio with a 5 point drift band where OVER (60 EUR above target) and EDGE (exactly 50 EUR above) are both marked as not sellable. WHEN the portfolio is rebalanced. THEN nothing is sold or bought: OVER is held with sellNotEligible, EDGE is held with withinDriftBand because the band is checked before the eligibility, the result is noOp with the reason salesHeld, and neither seller-to-be is a purchase candidate.",
   "input": {
     "version": 1,
     "budget": 0,
@@ -46,7 +46,7 @@
   },
   "expect": {
     "status": "noOp",
-    "noOpReason": "budgetTooSmall",
+    "noOpReason": "salesHeld",
     "assets": [
       {
         "id": {

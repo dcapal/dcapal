@@ -26,7 +26,7 @@ _Avoid_: Solution, plan
 `solved` (trades recommended, nothing blocked), `partial` (at least one asset is blocked, the other rows are still valid), `noOp` (valid input, nothing to trade, nothing blocked) or `invalidInput` (a blocking input error, no rows computed).
 
 **No-op reason**:
-Why a `noOp` recommendation trades nothing. `noOpReason` is `onTarget` only when every row's proposed weight is within 0.01 percentage points of its target; otherwise it is `budgetTooSmall`: the budget and the settings (unit rules, fees, buy-only, the drift band, sell eligibility) leave the portfolio off target, whether or not cash is left. The rows' reason codes say which setting held an asset back.
+Why a `noOp` recommendation trades nothing. `noOpReason` is `onTarget` only when every row's proposed weight is within 0.01 percentage points of its target; otherwise it is `salesHeld` when a row is held back by the drift band or by its sell eligibility (`withinDriftBand` or `sellNotEligible`), and `budgetTooSmall` for the rest: the budget and the other settings (unit rules, fees, buy-only) leave the portfolio off target, whether or not cash is left. The rows' reason codes say which setting held an asset back.
 
 **Blocked asset**:
 An asset that needs a trade the unit rule or fee policy prevents: a whole-unit asset priced above the cash available to it, or a purchase whose fee impact is too high. An over-allocated asset left as it is (above target with selling off, within the drift band, not sellable, or a whole-unit asset whose excess is smaller than one unit) is not blocked: it is a hold with an informational reason code. Every reason is reported, never silently dropped.

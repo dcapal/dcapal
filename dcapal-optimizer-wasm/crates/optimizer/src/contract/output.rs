@@ -28,8 +28,12 @@ pub struct AdvancedResult {
 pub enum NoOpReason {
     /// The portfolio is already on target and there is no cash left to place.
     OnTarget,
-    /// The portfolio is off target, but the budget and the settings (unit rules,
-    /// fees, buy-only, drift band, sell eligibility) allow no trade.
+    /// The portfolio is off target and nothing is traded because over-allocated
+    /// assets are held back by the drift band or by their sell eligibility
+    /// (a row has `withinDriftBand` or `sellNotEligible`).
+    SalesHeld,
+    /// The portfolio is off target, but the budget and the other settings (unit
+    /// rules, fees, buy-only) allow no trade.
     BudgetTooSmall,
 }
 
