@@ -51,66 +51,96 @@ const persistedQuantities = (page: Page, portfolioId: string) =>
     );
   }, portfolioId);
 
-test("an investor sells an over-allocated asset when tax-efficient mode is off", async ({
-  page,
-}) => {
-  /*
-   * GIVEN a whole-unit portfolio where AAA is over its 50% target and BBB is under it
-   * AND the investor turns the "Tax Efficient" (buy-only) option off with no new budget
-   * WHEN they run the allocation and press Update Portfolio
-   * THEN the End step proposes selling AAA and buying BBB with no partial notice
-   * AND the portfolio stores the proposed quantities, including the sell
-   */
-  const portfolio = makePortfolio({
-    id: "buy-and-sell",
-    name: "Buy and sell",
-    assets: {
-      AAA: makeAsset({
-        idx: 0,
-        symbol: "AAA",
-        name: "Over allocated fund",
-        price: 100,
-        qty: 6,
-        amount: 600,
-        weight: 75,
-        targetWeight: 50,
-        averageBuyPrice: 100,
-      }),
-      BBB: makeAsset({
-        idx: 1,
-        symbol: "BBB",
-        name: "Under allocated fund",
-        price: 100,
-        qty: 2,
-        amount: 200,
-        weight: 25,
-        targetWeight: 50,
-        averageBuyPrice: 100,
-      }),
-    },
+/** Viewports the sell journey runs at: the card layout differs across them. */
+const SELL_VIEWPORTS = {
+  mobile: { width: 390, height: 844 },
+  desktop: { width: 1280, height: 800 },
+};
+
+/** The card of the asset with the given name on the End step. */
+const assetCard = (page: Page, name: string) =>
+  page.locator("div.ring-1", { has: page.getByTitle(name, { exact: true }) });
+
+for (const [label, viewport] of Object.entries(SELL_VIEWPORTS)) {
+  test(`an investor sells an over-allocated asset when tax-efficient mode is off (${label})`, async ({
+    page,
+  }) => {
+    /*
+     * GIVEN a whole-unit portfolio with a fixed fee of 2 per trade where AAA is over its 50% target and BBB is under it
+     * AND the investor turns the "Tax Efficient" (buy-only) option off with no new budget
+     * WHEN they run the allocation and press Update Portfolio
+     * THEN the End step proposes selling AAA and buying BBB with no partial notice
+     * AND the sell card shows its fees and fee impact as "Not estimated" instead of a zero
+     * AND the buy card shows the 2 fee and its 1% impact
+     * AND the portfolio stores the proposed quantities, including the sell
+     */
+    await page.setViewportSize(viewport);
+    const portfolio = makePortfolio({
+      id: "buy-and-sell",
+      name: "Buy and sell",
+      fees: {
+        maxFeeImpact: null,
+        feeStructure: { type: 20, feeAmount: 2 },
+      },
+      assets: {
+        AAA: makeAsset({
+          idx: 0,
+          symbol: "AAA",
+          name: "Over allocated fund",
+          price: 100,
+          qty: 6,
+          amount: 600,
+          weight: 75,
+          targetWeight: 50,
+          averageBuyPrice: 100,
+        }),
+        BBB: makeAsset({
+          idx: 1,
+          symbol: "BBB",
+          name: "Under allocated fund",
+          price: 100,
+          qty: 2,
+          amount: 200,
+          weight: 25,
+          targetWeight: 50,
+          averageBuyPrice: 100,
+        }),
+      },
+    });
+    await openInvestStep(page, portfolio);
+
+    await page.getByText("Tax Efficient").first().click();
+    await expect(page.getByRole("checkbox").first()).not.toBeChecked();
+    await page.getByRole("button", { name: "Run Allocation" }).click();
+
+    await expect(page.getByText(/Your allocation is ready/)).toBeVisible();
+    await expect(page.getByText("Sell 2 AAA")).toBeVisible();
+    await expect(page.getByText("Buy 2 BBB")).toBeVisible();
+    await expect(
+      page.getByText("Some assets could not be allocated", { exact: false })
+    ).toHaveCount(0);
+
+    // Fees and fee impact of the sale are unknown, not zero
+    const sellCard = assetCard(page, "Over allocated fund");
+    await expect(sellCard.getByText("Not estimated")).toHaveCount(2);
+    await expect(sellCard.getByText(/^0\.00 usd$/i)).toHaveCount(0);
+    await expect(sellCard.getByText(/^0\.0 %$/)).toHaveCount(0);
+    // The purchase pays the fixed fee
+    const buyCard = assetCard(page, "Under allocated fund");
+    await expect(buyCard.getByText("Not estimated")).toHaveCount(0);
+    await expect(buyCard).toContainText("2.00");
+    await expect(buyCard).toContainText("1.0 %");
+
+    await page.getByRole("button", { name: "Update Portfolio" }).click();
+
+    await expect(
+      page.getByText("Portfolio updated: 2 assets updated")
+    ).toBeVisible();
+    await expect
+      .poll(() => persistedQuantities(page, portfolio.id))
+      .toEqual({ AAA: 4, BBB: 4 });
   });
-  await openInvestStep(page, portfolio);
-
-  await page.getByText("Tax Efficient").first().click();
-  await expect(page.getByRole("checkbox").first()).not.toBeChecked();
-  await page.getByRole("button", { name: "Run Allocation" }).click();
-
-  await expect(page.getByText(/Your allocation is ready/)).toBeVisible();
-  await expect(page.getByText("Sell 2 AAA")).toBeVisible();
-  await expect(page.getByText("Buy 2 BBB")).toBeVisible();
-  await expect(
-    page.getByText("Some assets could not be allocated", { exact: false })
-  ).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Update Portfolio" }).click();
-
-  await expect(
-    page.getByText("Portfolio updated: 2 assets updated")
-  ).toBeVisible();
-  await expect
-    .poll(() => persistedQuantities(page, portfolio.id))
-    .toEqual({ AAA: 4, BBB: 4 });
-});
+}
 
 test("an investor sees a partial result with the blocked asset's reason", async ({
   page,

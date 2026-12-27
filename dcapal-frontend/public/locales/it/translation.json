@@ -39,6 +39,7 @@
       "targetWeight": "Allocazione target",
       "fees": "Commissioni",
       "feeImpact": "Impatto delle commissioni",
+      "notEstimated": "Non stimato",
       "spacer": "Spaziatore",
       "shouldHave": "Avresti dovuto",
       "butWouldHavePaid": "ma avresti pagato",

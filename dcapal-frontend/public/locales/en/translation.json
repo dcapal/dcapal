@@ -39,6 +39,7 @@
       "targetWeight": "Target weight",
       "fees": "Fees",
       "feeImpact": "Fee impact",
+      "notEstimated": "Not estimated",
       "spacer": "Spacer",
       "shouldHave": "Should have",
       "butWouldHavePaid": "but would have paid",

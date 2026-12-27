@@ -68,6 +68,11 @@ export const AllocateCard = ({
 
   const amountFees = fee || 0;
 
+  // Sales carry no optimizer fee, so the broker's fee on a sale is unknown:
+  // show that it is not estimated instead of a misleading zero
+  const isSell = tradeQty < 0;
+  const notEstimated = t("endStep.notEstimated");
+
   const bgColor =
     diffAmount > 0
       ? "bg-green-800"
@@ -216,15 +221,21 @@ export const AllocateCard = ({
                 <div className="min-w-[5.5rem] mr-2 font-light text-xs">
                   {t("endStep.fees")}
                 </div>
-                <p className="uppercase">
-                  {amountFees.toLocaleString(i18n.language, amtFmt)} {quoteCcy}
+                <p className={isSell ? "" : "uppercase"}>
+                  {isSell
+                    ? notEstimated
+                    : `${amountFees.toLocaleString(i18n.language, amtFmt)} ${quoteCcy}`}
                 </p>
               </div>
               <div className="w-full flex items-center justify-between">
                 <div className="min-w-[5.5rem] mr-2 font-light text-xs">
                   {t("endStep.feeImpact")}
                 </div>
-                <p>{feeImpact.toLocaleString(i18n.language, feeImpactFmt)} %</p>
+                <p>
+                  {isSell
+                    ? notEstimated
+                    : `${feeImpact.toLocaleString(i18n.language, feeImpactFmt)} %`}
+                </p>
               </div>
             </div>
           )}
@@ -259,10 +270,11 @@ export const AllocateCard = ({
                   <div className="min-w-[5.75rem] mr-2 font-light text-xs">
                     {t("endStep.fees")}
                   </div>
-                  <span className="uppercase">
+                  <span className={isSell ? "" : "uppercase"}>
                     <div>
-                      {amountFees.toLocaleString(i18n.language, amtFmt)}{" "}
-                      {quoteCcy}
+                      {isSell
+                        ? notEstimated
+                        : `${amountFees.toLocaleString(i18n.language, amtFmt)} ${quoteCcy}`}
                     </div>
                   </span>
                 </div>
@@ -297,7 +309,9 @@ export const AllocateCard = ({
                     {t("endStep.feeImpact")}
                   </div>
                   <span className="grow text-right">
-                    {feeImpact.toLocaleString(i18n.language, feeImpactFmt)} %
+                    {isSell
+                      ? notEstimated
+                      : `${feeImpact.toLocaleString(i18n.language, feeImpactFmt)} %`}
                   </span>
                 </div>
               </div>
