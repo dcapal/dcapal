@@ -6,13 +6,13 @@ use std::{
 };
 
 use crate::{AppContext, error::Result, ports::outbound::repository::StatsRepository};
+use axum::http::HeaderMap;
 use axum::{
     extract::{ConnectInfo, MatchedPath, Request, State},
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use hyper::HeaderMap;
 use metrics::{counter, gauge, histogram};
 use strum::IntoEnumIterator;
 use strum_macros::{EnumIter, EnumString, IntoStaticStr};

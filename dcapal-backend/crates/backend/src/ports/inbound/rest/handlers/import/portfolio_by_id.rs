@@ -1,11 +1,11 @@
 //! `GET /import/portfolio/{id}`: reads a stored shared portfolio.
 
+use axum::http::StatusCode;
 use axum::{
     Json,
     extract::{Path, State},
     response::{IntoResponse, Response},
 };
-use hyper::StatusCode;
 
 use crate::{
     AppContext, error::Result,

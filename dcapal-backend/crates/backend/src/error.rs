@@ -1,8 +1,8 @@
 use std::fmt::Debug;
 
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use config::ConfigError;
-use hyper::StatusCode;
 use tracing::error;
 
 use crate::app::domain::entity::{AssetId, MarketId};

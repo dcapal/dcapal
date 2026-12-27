@@ -12,4 +12,4 @@ path = "src/lib.rs"
 [dependencies]
 anyhow = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

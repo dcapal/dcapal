@@ -54,7 +54,7 @@ import { apiFetch } from '../mutator/api-fetch';
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
-const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | undefined>)[]) => {
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
   const seen = new Set<string>();
   const layers: [string, string | readonly string[]][][] = [];
   for (const source of sources.reverse()) {
@@ -63,10 +63,10 @@ const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string 
       ? source.entries()
       : Symbol.iterator in source
         ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
-        : Object.entries<string | readonly string[] | undefined>(source);
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
     const layer: [string, string | readonly string[]][] = [];
     for (const [name, value] of entries) {
-      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, value]);
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
     }
     for (const [name] of layer) seen.add(name.toLowerCase());
     layers.push(layer);
@@ -127,9 +127,10 @@ export const root = async ( options?: Parameters<typeof apiFetch>[1]): Promise<r
 
 
 export const getRootQueryKey = () => {
-    return [
+    const queryKey = [
     `/`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof root>>, unknown>;
     }
 
 
@@ -148,7 +149,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof root>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof root>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof root>>, TError> }
 }
 
 export type RootQueryResult = NonNullable<Awaited<ReturnType<typeof root>>>
@@ -165,7 +166,7 @@ export function useRoot<TData = Awaited<ReturnType<typeof root>>, TError = unkno
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof root>>, TError> }
 /** @summary Returns the service greeting used by the root health-style endpoint. */
 export function useRoot<TData = Awaited<ReturnType<typeof root>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof root>>, TError, TData>> & Pick<
@@ -176,21 +177,21 @@ export function useRoot<TData = Awaited<ReturnType<typeof root>>, TError = unkno
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof root>>, TError> }
 /** @summary Returns the service greeting used by the root health-style endpoint. */
 export function useRoot<TData = Awaited<ReturnType<typeof root>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof root>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof root>>, TError> }
 /** @summary Returns the service greeting used by the root health-style endpoint. */
 export function useRoot<TData = Awaited<ReturnType<typeof root>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof root>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof root>>, TError> } {
 
   const queryOptions = getRootQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof root>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -229,6 +230,7 @@ export const getGetAssetsChartUrl = (symbol: string,
 
 /**
  * @summary Proxies a historical chart request to the configured market-data provider.
+ * @param symbol Asset symbol.
  */
 export const getAssetsChart = async (symbol: string,
     params: GetAssetsChartParams, options?: Parameters<typeof apiFetch>[1]): Promise<getAssetsChartResponseSuccess> => {
@@ -248,9 +250,10 @@ export const getAssetsChart = async (symbol: string,
 
 export const getGetAssetsChartQueryKey = (symbol: string,
     params?: GetAssetsChartParams,) => {
-    return [
+    const queryKey = [
     `/assets/chart/${symbol}`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAssetsChart>>, unknown>;
     }
 
 
@@ -270,14 +273,17 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: symbol !== null && symbol !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsChart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: symbol !== null && symbol !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsChart>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsChart>>, TError> }
 }
 
 export type GetAssetsChartQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetsChart>>>
 export type GetAssetsChartQueryError = unknown
 
 
-/** @summary Proxies a historical chart request to the configured market-data provider. */
+/**
+ * @summary Proxies a historical chart request to the configured market-data provider.
+ * @param symbol Asset symbol.
+ */
 export function useGetAssetsChart<TData = Awaited<ReturnType<typeof getAssetsChart>>, TError = unknown>(
  symbol: string,
     params: GetAssetsChartParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsChart>>, TError, TData>> & Pick<
@@ -288,8 +294,11 @@ export function useGetAssetsChart<TData = Awaited<ReturnType<typeof getAssetsCha
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Proxies a historical chart request to the configured market-data provider. */
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsChart>>, TError> }
+/**
+ * @summary Proxies a historical chart request to the configured market-data provider.
+ * @param symbol Asset symbol.
+ */
 export function useGetAssetsChart<TData = Awaited<ReturnType<typeof getAssetsChart>>, TError = unknown>(
  symbol: string,
     params: GetAssetsChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsChart>>, TError, TData>> & Pick<
@@ -300,23 +309,29 @@ export function useGetAssetsChart<TData = Awaited<ReturnType<typeof getAssetsCha
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Proxies a historical chart request to the configured market-data provider. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsChart>>, TError> }
+/**
+ * @summary Proxies a historical chart request to the configured market-data provider.
+ * @param symbol Asset symbol.
+ */
 export function useGetAssetsChart<TData = Awaited<ReturnType<typeof getAssetsChart>>, TError = unknown>(
  symbol: string,
     params: GetAssetsChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsChart>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Proxies a historical chart request to the configured market-data provider. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsChart>>, TError> }
+/**
+ * @summary Proxies a historical chart request to the configured market-data provider.
+ * @param symbol Asset symbol.
+ */
 export function useGetAssetsChart<TData = Awaited<ReturnType<typeof getAssetsChart>>, TError = unknown>(
  symbol: string,
     params: GetAssetsChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsChart>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsChart>>, TError> } {
 
   const queryOptions = getGetAssetsChartQueryOptions(symbol,params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsChart>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -364,9 +379,10 @@ export const getAssetsCrypto = async ( options?: Parameters<typeof apiFetch>[1])
 
 
 export const getGetAssetsCryptoQueryKey = () => {
-    return [
+    const queryKey = [
     `/assets/crypto`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, unknown>;
     }
 
 
@@ -385,7 +401,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsCrypto>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsCrypto>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, TError> }
 }
 
 export type GetAssetsCryptoQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetsCrypto>>>
@@ -402,7 +418,7 @@ export function useGetAssetsCrypto<TData = Awaited<ReturnType<typeof getAssetsCr
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, TError> }
 /** @summary Returns the cached cryptocurrency asset catalog. */
 export function useGetAssetsCrypto<TData = Awaited<ReturnType<typeof getAssetsCrypto>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsCrypto>>, TError, TData>> & Pick<
@@ -413,21 +429,21 @@ export function useGetAssetsCrypto<TData = Awaited<ReturnType<typeof getAssetsCr
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, TError> }
 /** @summary Returns the cached cryptocurrency asset catalog. */
 export function useGetAssetsCrypto<TData = Awaited<ReturnType<typeof getAssetsCrypto>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsCrypto>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, TError> }
 /** @summary Returns the cached cryptocurrency asset catalog. */
 export function useGetAssetsCrypto<TData = Awaited<ReturnType<typeof getAssetsCrypto>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsCrypto>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, TError> } {
 
   const queryOptions = getGetAssetsCryptoQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsCrypto>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -475,9 +491,10 @@ export const getAssetsFiat = async ( options?: Parameters<typeof apiFetch>[1]): 
 
 
 export const getGetAssetsFiatQueryKey = () => {
-    return [
+    const queryKey = [
     `/assets/fiat`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAssetsFiat>>, unknown>;
     }
 
 
@@ -496,7 +513,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsFiat>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsFiat>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsFiat>>, TError> }
 }
 
 export type GetAssetsFiatQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetsFiat>>>
@@ -513,7 +530,7 @@ export function useGetAssetsFiat<TData = Awaited<ReturnType<typeof getAssetsFiat
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsFiat>>, TError> }
 /** @summary Returns the cached fiat asset catalog. */
 export function useGetAssetsFiat<TData = Awaited<ReturnType<typeof getAssetsFiat>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsFiat>>, TError, TData>> & Pick<
@@ -524,21 +541,21 @@ export function useGetAssetsFiat<TData = Awaited<ReturnType<typeof getAssetsFiat
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsFiat>>, TError> }
 /** @summary Returns the cached fiat asset catalog. */
 export function useGetAssetsFiat<TData = Awaited<ReturnType<typeof getAssetsFiat>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsFiat>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsFiat>>, TError> }
 /** @summary Returns the cached fiat asset catalog. */
 export function useGetAssetsFiat<TData = Awaited<ReturnType<typeof getAssetsFiat>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsFiat>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsFiat>>, TError> } {
 
   const queryOptions = getGetAssetsFiatQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsFiat>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -593,9 +610,10 @@ export const getAssetsData = async (params: GetAssetsDataParams, options?: Param
 
 
 export const getGetAssetsDataQueryKey = (params?: GetAssetsDataParams,) => {
-    return [
+    const queryKey = [
     `/assets/search`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAssetsData>>, unknown>;
     }
 
 
@@ -614,7 +632,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsData>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssetsData>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsData>>, TError> }
 }
 
 export type GetAssetsDataQueryResult = NonNullable<Awaited<ReturnType<typeof getAssetsData>>>
@@ -631,7 +649,7 @@ export function useGetAssetsData<TData = Awaited<ReturnType<typeof getAssetsData
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsData>>, TError> }
 /** @summary Proxies an asset-name search to the configured market-data provider. */
 export function useGetAssetsData<TData = Awaited<ReturnType<typeof getAssetsData>>, TError = unknown>(
  params: GetAssetsDataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsData>>, TError, TData>> & Pick<
@@ -642,21 +660,21 @@ export function useGetAssetsData<TData = Awaited<ReturnType<typeof getAssetsData
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsData>>, TError> }
 /** @summary Proxies an asset-name search to the configured market-data provider. */
 export function useGetAssetsData<TData = Awaited<ReturnType<typeof getAssetsData>>, TError = unknown>(
  params: GetAssetsDataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsData>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsData>>, TError> }
 /** @summary Proxies an asset-name search to the configured market-data provider. */
 export function useGetAssetsData<TData = Awaited<ReturnType<typeof getAssetsData>>, TError = unknown>(
  params: GetAssetsDataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssetsData>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsData>>, TError> } {
 
   const queryOptions = getGetAssetsDataQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAssetsData>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -783,6 +801,7 @@ export const getGetImportedPortfolioUrl = (id: string,) => {
 
 /**
  * @summary Returns a stored shared portfolio or a not-found response when it expired.
+ * @param id Imported portfolio id.
  */
 export const getImportedPortfolio = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<getImportedPortfolioResponseSuccess> => {
 
@@ -800,9 +819,10 @@ export const getImportedPortfolio = async (id: string, options?: Parameters<type
 
 
 export const getGetImportedPortfolioQueryKey = (id: string,) => {
-    return [
+    const queryKey = [
     `/import/portfolio/${id}`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, void>;
     }
 
 
@@ -821,14 +841,17 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getImportedPortfolio>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getImportedPortfolio>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, TError> }
 }
 
 export type GetImportedPortfolioQueryResult = NonNullable<Awaited<ReturnType<typeof getImportedPortfolio>>>
 export type GetImportedPortfolioQueryError = void
 
 
-/** @summary Returns a stored shared portfolio or a not-found response when it expired. */
+/**
+ * @summary Returns a stored shared portfolio or a not-found response when it expired.
+ * @param id Imported portfolio id.
+ */
 export function useGetImportedPortfolio<TData = Awaited<ReturnType<typeof getImportedPortfolio>>, TError = void>(
  id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getImportedPortfolio>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -838,8 +861,11 @@ export function useGetImportedPortfolio<TData = Awaited<ReturnType<typeof getImp
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Returns a stored shared portfolio or a not-found response when it expired. */
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, TError> }
+/**
+ * @summary Returns a stored shared portfolio or a not-found response when it expired.
+ * @param id Imported portfolio id.
+ */
 export function useGetImportedPortfolio<TData = Awaited<ReturnType<typeof getImportedPortfolio>>, TError = void>(
  id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getImportedPortfolio>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -849,21 +875,27 @@ export function useGetImportedPortfolio<TData = Awaited<ReturnType<typeof getImp
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Returns a stored shared portfolio or a not-found response when it expired. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, TError> }
+/**
+ * @summary Returns a stored shared portfolio or a not-found response when it expired.
+ * @param id Imported portfolio id.
+ */
 export function useGetImportedPortfolio<TData = Awaited<ReturnType<typeof getImportedPortfolio>>, TError = void>(
  id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getImportedPortfolio>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Returns a stored shared portfolio or a not-found response when it expired. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, TError> }
+/**
+ * @summary Returns a stored shared portfolio or a not-found response when it expired.
+ * @param id Imported portfolio id.
+ */
 export function useGetImportedPortfolio<TData = Awaited<ReturnType<typeof getImportedPortfolio>>, TError = void>(
  id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getImportedPortfolio>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, TError> } {
 
   const queryOptions = getGetImportedPortfolioQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getImportedPortfolio>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -936,9 +968,10 @@ export const lookupAssetsV2 = async (params: LookupAssetsV2Params, options?: Par
 
 
 export const getLookupAssetsV2QueryKey = (params?: LookupAssetsV2Params,) => {
-    return [
+    const queryKey = [
     `/markets/v2/assets/lookup`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, V2ErrorResponse>;
     }
 
 
@@ -957,7 +990,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupAssetsV2>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupAssetsV2>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, TError> }
 }
 
 export type LookupAssetsV2QueryResult = NonNullable<Awaited<ReturnType<typeof lookupAssetsV2>>>
@@ -974,7 +1007,7 @@ export function useLookupAssetsV2<TData = Awaited<ReturnType<typeof lookupAssets
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, TError> }
 /** @summary Reads the cached metadata of up to 20 assets without contacting providers. */
 export function useLookupAssetsV2<TData = Awaited<ReturnType<typeof lookupAssetsV2>>, TError = V2ErrorResponse>(
  params: LookupAssetsV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupAssetsV2>>, TError, TData>> & Pick<
@@ -985,21 +1018,21 @@ export function useLookupAssetsV2<TData = Awaited<ReturnType<typeof lookupAssets
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, TError> }
 /** @summary Reads the cached metadata of up to 20 assets without contacting providers. */
 export function useLookupAssetsV2<TData = Awaited<ReturnType<typeof lookupAssetsV2>>, TError = V2ErrorResponse>(
  params: LookupAssetsV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupAssetsV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, TError> }
 /** @summary Reads the cached metadata of up to 20 assets without contacting providers. */
 export function useLookupAssetsV2<TData = Awaited<ReturnType<typeof lookupAssetsV2>>, TError = V2ErrorResponse>(
  params: LookupAssetsV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupAssetsV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, TError> } {
 
   const queryOptions = getLookupAssetsV2QueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof lookupAssetsV2>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1055,6 +1088,7 @@ export const getSearchAssetsV2Url = (provider: string,
 
 /**
  * @summary Searches the assets listed by one provider, reporting failures in the outcome.
+ * @param provider Provider whose listings are searched: `yf` or `kraken`.
  */
 export const searchAssetsV2 = async (provider: string,
     params?: SearchAssetsV2Params, options?: Parameters<typeof apiFetch>[1]): Promise<searchAssetsV2ResponseSuccess> => {
@@ -1074,9 +1108,10 @@ export const searchAssetsV2 = async (provider: string,
 
 export const getSearchAssetsV2QueryKey = (provider: string,
     params?: SearchAssetsV2Params,) => {
-    return [
+    const queryKey = [
     `/markets/v2/assets/${provider}/search`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof searchAssetsV2>>, V2ErrorResponse>;
     }
 
 
@@ -1096,14 +1131,17 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: provider !== null && provider !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof searchAssetsV2>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: provider !== null && provider !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof searchAssetsV2>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof searchAssetsV2>>, TError> }
 }
 
 export type SearchAssetsV2QueryResult = NonNullable<Awaited<ReturnType<typeof searchAssetsV2>>>
 export type SearchAssetsV2QueryError = V2ErrorResponse
 
 
-/** @summary Searches the assets listed by one provider, reporting failures in the outcome. */
+/**
+ * @summary Searches the assets listed by one provider, reporting failures in the outcome.
+ * @param provider Provider whose listings are searched: `yf` or `kraken`.
+ */
 export function useSearchAssetsV2<TData = Awaited<ReturnType<typeof searchAssetsV2>>, TError = V2ErrorResponse>(
  provider: string,
     params: undefined |  SearchAssetsV2Params, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchAssetsV2>>, TError, TData>> & Pick<
@@ -1114,8 +1152,11 @@ export function useSearchAssetsV2<TData = Awaited<ReturnType<typeof searchAssets
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Searches the assets listed by one provider, reporting failures in the outcome. */
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof searchAssetsV2>>, TError> }
+/**
+ * @summary Searches the assets listed by one provider, reporting failures in the outcome.
+ * @param provider Provider whose listings are searched: `yf` or `kraken`.
+ */
 export function useSearchAssetsV2<TData = Awaited<ReturnType<typeof searchAssetsV2>>, TError = V2ErrorResponse>(
  provider: string,
     params?: SearchAssetsV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchAssetsV2>>, TError, TData>> & Pick<
@@ -1126,23 +1167,29 @@ export function useSearchAssetsV2<TData = Awaited<ReturnType<typeof searchAssets
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Searches the assets listed by one provider, reporting failures in the outcome. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof searchAssetsV2>>, TError> }
+/**
+ * @summary Searches the assets listed by one provider, reporting failures in the outcome.
+ * @param provider Provider whose listings are searched: `yf` or `kraken`.
+ */
 export function useSearchAssetsV2<TData = Awaited<ReturnType<typeof searchAssetsV2>>, TError = V2ErrorResponse>(
  provider: string,
     params?: SearchAssetsV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchAssetsV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Searches the assets listed by one provider, reporting failures in the outcome. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof searchAssetsV2>>, TError> }
+/**
+ * @summary Searches the assets listed by one provider, reporting failures in the outcome.
+ * @param provider Provider whose listings are searched: `yf` or `kraken`.
+ */
 export function useSearchAssetsV2<TData = Awaited<ReturnType<typeof searchAssetsV2>>, TError = V2ErrorResponse>(
  provider: string,
     params?: SearchAssetsV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchAssetsV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof searchAssetsV2>>, TError> } {
 
   const queryOptions = getSearchAssetsV2QueryOptions(provider,params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof searchAssetsV2>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1211,9 +1258,10 @@ export const getFxRateV2 = async (params?: GetFxRateV2Params, options?: Paramete
 
 
 export const getGetFxRateV2QueryKey = (params?: GetFxRateV2Params,) => {
-    return [
+    const queryKey = [
     `/markets/v2/fx`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getFxRateV2>>, V2ErrorResponse>;
     }
 
 
@@ -1232,7 +1280,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFxRateV2>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFxRateV2>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getFxRateV2>>, TError> }
 }
 
 export type GetFxRateV2QueryResult = NonNullable<Awaited<ReturnType<typeof getFxRateV2>>>
@@ -1253,7 +1301,7 @@ export function useGetFxRateV2<TData = Awaited<ReturnType<typeof getFxRateV2>>, 
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getFxRateV2>>, TError> }
 /**
  * Clients convert values themselves (price times rate) and should cache each pair
  * for the `Cache-Control` max-age, which matches the price validity window.
@@ -1268,7 +1316,7 @@ export function useGetFxRateV2<TData = Awaited<ReturnType<typeof getFxRateV2>>, 
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getFxRateV2>>, TError> }
 /**
  * Clients convert values themselves (price times rate) and should cache each pair
  * for the `Cache-Control` max-age, which matches the price validity window.
@@ -1277,7 +1325,7 @@ export function useGetFxRateV2<TData = Awaited<ReturnType<typeof getFxRateV2>>, 
 export function useGetFxRateV2<TData = Awaited<ReturnType<typeof getFxRateV2>>, TError = V2ErrorResponse>(
  params?: GetFxRateV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFxRateV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getFxRateV2>>, TError> }
 /**
  * Clients convert values themselves (price times rate) and should cache each pair
  * for the `Cache-Control` max-age, which matches the price validity window.
@@ -1286,11 +1334,11 @@ export function useGetFxRateV2<TData = Awaited<ReturnType<typeof getFxRateV2>>, 
 export function useGetFxRateV2<TData = Awaited<ReturnType<typeof getFxRateV2>>, TError = V2ErrorResponse>(
  params?: GetFxRateV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFxRateV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getFxRateV2>>, TError> } {
 
   const queryOptions = getGetFxRateV2QueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getFxRateV2>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1366,9 +1414,10 @@ export const getPricesV2 = async (params: GetPricesV2Params, options?: Parameter
 
 
 export const getGetPricesV2QueryKey = (params?: GetPricesV2Params,) => {
-    return [
+    const queryKey = [
     `/markets/v2/prices`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPricesV2>>, V2ErrorResponse>;
     }
 
 
@@ -1387,7 +1436,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPricesV2>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPricesV2>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPricesV2>>, TError> }
 }
 
 export type GetPricesV2QueryResult = NonNullable<Awaited<ReturnType<typeof getPricesV2>>>
@@ -1409,7 +1458,7 @@ export function useGetPricesV2<TData = Awaited<ReturnType<typeof getPricesV2>>, 
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPricesV2>>, TError> }
 /**
  * Each asset is priced by its own provider; nothing is converted or substituted.
  * `Cache-Control` allows caching until the stalest usable price crosses its
@@ -1425,7 +1474,7 @@ export function useGetPricesV2<TData = Awaited<ReturnType<typeof getPricesV2>>, 
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPricesV2>>, TError> }
 /**
  * Each asset is priced by its own provider; nothing is converted or substituted.
  * `Cache-Control` allows caching until the stalest usable price crosses its
@@ -1435,7 +1484,7 @@ export function useGetPricesV2<TData = Awaited<ReturnType<typeof getPricesV2>>, 
 export function useGetPricesV2<TData = Awaited<ReturnType<typeof getPricesV2>>, TError = V2ErrorResponse>(
  params: GetPricesV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPricesV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPricesV2>>, TError> }
 /**
  * Each asset is priced by its own provider; nothing is converted or substituted.
  * `Cache-Control` allows caching until the stalest usable price crosses its
@@ -1445,11 +1494,11 @@ export function useGetPricesV2<TData = Awaited<ReturnType<typeof getPricesV2>>, 
 export function useGetPricesV2<TData = Awaited<ReturnType<typeof getPricesV2>>, TError = V2ErrorResponse>(
  params: GetPricesV2Params, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPricesV2>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPricesV2>>, TError> } {
 
   const queryOptions = getGetPricesV2QueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPricesV2>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1495,6 +1544,7 @@ export const getGetPriceUrl = (asset: string,
 
 /**
  * @summary Returns the current conversion price for a base asset and quote currency.
+ * @param asset Base asset symbol.
  */
 export const getPrice = async (asset: string,
     params: GetPriceParams, options?: Parameters<typeof apiFetch>[1]): Promise<getPriceResponseSuccess> => {
@@ -1514,9 +1564,10 @@ export const getPrice = async (asset: string,
 
 export const getGetPriceQueryKey = (asset: string,
     params?: GetPriceParams,) => {
-    return [
+    const queryKey = [
     `/price/${asset}`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPrice>>, void>;
     }
 
 
@@ -1536,14 +1587,17 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: asset !== null && asset !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPrice>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: asset !== null && asset !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPrice>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPrice>>, TError> }
 }
 
 export type GetPriceQueryResult = NonNullable<Awaited<ReturnType<typeof getPrice>>>
 export type GetPriceQueryError = void
 
 
-/** @summary Returns the current conversion price for a base asset and quote currency. */
+/**
+ * @summary Returns the current conversion price for a base asset and quote currency.
+ * @param asset Base asset symbol.
+ */
 export function useGetPrice<TData = Awaited<ReturnType<typeof getPrice>>, TError = void>(
  asset: string,
     params: GetPriceParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPrice>>, TError, TData>> & Pick<
@@ -1554,8 +1608,11 @@ export function useGetPrice<TData = Awaited<ReturnType<typeof getPrice>>, TError
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Returns the current conversion price for a base asset and quote currency. */
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPrice>>, TError> }
+/**
+ * @summary Returns the current conversion price for a base asset and quote currency.
+ * @param asset Base asset symbol.
+ */
 export function useGetPrice<TData = Awaited<ReturnType<typeof getPrice>>, TError = void>(
  asset: string,
     params: GetPriceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPrice>>, TError, TData>> & Pick<
@@ -1566,23 +1623,29 @@ export function useGetPrice<TData = Awaited<ReturnType<typeof getPrice>>, TError
         > , 'initialData'
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Returns the current conversion price for a base asset and quote currency. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPrice>>, TError> }
+/**
+ * @summary Returns the current conversion price for a base asset and quote currency.
+ * @param asset Base asset symbol.
+ */
 export function useGetPrice<TData = Awaited<ReturnType<typeof getPrice>>, TError = void>(
  asset: string,
     params: GetPriceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPrice>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Returns the current conversion price for a base asset and quote currency. */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPrice>>, TError> }
+/**
+ * @summary Returns the current conversion price for a base asset and quote currency.
+ * @param asset Base asset symbol.
+ */
 export function useGetPrice<TData = Awaited<ReturnType<typeof getPrice>>, TError = void>(
  asset: string,
     params: GetPriceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPrice>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPrice>>, TError> } {
 
   const queryOptions = getGetPriceQueryOptions(asset,params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPrice>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1843,6 +1906,7 @@ export const getClonePortfolioV2Url = (id: string,) => {
 
 /**
  * @summary Saves a copy of one of the authenticated user's Portfolios under a new identity.
+ * @param id The Portfolio to copy; it must belong to the authenticated user.
  */
 export const clonePortfolioV2 = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<clonePortfolioV2ResponseSuccess> => {
 
@@ -1891,7 +1955,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ClonePortfolioV2MutationResult = NonNullable<Awaited<ReturnType<typeof clonePortfolioV2>>>
 
     export type ClonePortfolioV2MutationError = V2ErrorResponse
-    export type ClonePortfolioV2MutationVariables = {id: string}
+    export type ClonePortfolioV2MutationVariables = {
+/** The Portfolio to copy; it must belong to the authenticated user. */
+id: string}
 
     /** @summary Saves a copy of one of the authenticated user's Portfolios under a new identity. */
 export const useClonePortfolioV2 = <TError = V2ErrorResponse,

@@ -7,12 +7,6 @@ rust-version.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
-# `derive_more` is the project's standard for small mechanical trait derives
-# (see dcapal-backend/AGENTS.md) and is kept for upcoming types even while no
-# module uses it, so Cargo's unused-dependency manifest lint is allowed.
-[lints.cargo]
-unused_dependencies = "allow"
-
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -22,11 +16,9 @@ config = { workspace = true }
 const_format = { workspace = true }
 jiff = { workspace = true }
 jiff-sqlx = { workspace = true }
-derive_more = { workspace = true }
 failsafe = { workspace = true }
 futures = { workspace = true }
 governor = { workspace = true }
-hyper = { workspace = true }
 ip2location = { workspace = true }
 itertools = { workspace = true }
 jsonschema = { workspace = true }
@@ -45,7 +37,7 @@ sqlx = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tower = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
@@ -61,4 +53,4 @@ rquest = { workspace = true }
 [dev-dependencies]
 migration = { path = "../migration" }
 mockall = { workspace = true }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util", "io-util"] }
