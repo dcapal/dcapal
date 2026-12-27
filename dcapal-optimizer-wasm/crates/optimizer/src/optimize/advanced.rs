@@ -320,8 +320,12 @@ impl Problem {
                 // Allocate budget depending on target weight
                 for (i, asset) in open_assets.iter_mut().enumerate() {
                     let w_i = adjusted_weights[i];
-                    let allocated = amount_to_allocate(asset, *budget_left, w_i);
-                    let allocated_shares = shares_to_allocate(asset, allocated);
+                    // Never spend more than what the previous assets left
+                    let allocated = Decimal::min(
+                        amount_to_allocate(asset, *budget_left, w_i),
+                        budget_left_next,
+                    );
+                    let allocated_shares = shares_to_buy(asset, allocated);
 
                     if allocated_shares > Decimal::ZERO {
                         is_all_unallocated = false;
@@ -429,7 +433,7 @@ impl Problem {
         for asset in &mut candidates {
             let distance = Decimal::min(asset.target_amount - asset.amount, *budget_left);
 
-            let allocated_shares = shares_to_allocate(asset, distance);
+            let allocated_shares = shares_to_buy(asset, distance);
             if allocated_shares == Decimal::ZERO {
                 continue;
             }
@@ -463,7 +467,7 @@ impl Problem {
         for (i, asset) in candidates.iter_mut().enumerate() {
             let w_i = adjusted_weights[i];
             let allocated_shares =
-                shares_to_allocate(asset, Decimal::min(w_i * budget_snapshot, *budget_left));
+                shares_to_buy(asset, Decimal::min(w_i * budget_snapshot, *budget_left));
             if allocated_shares == Decimal::ZERO {
                 continue;
             }
@@ -489,7 +493,7 @@ impl Problem {
 
         debug!("[Exhaust/3] Before: budget_left={budget_left} candidates={candidates:?}");
         for asset in &mut candidates {
-            let allocated_shares = shares_to_allocate(asset, *budget_left);
+            let allocated_shares = shares_to_buy(asset, *budget_left);
             if allocated_shares == Decimal::ZERO {
                 continue;
             }
@@ -635,7 +639,7 @@ fn sell_over_allocated_assets(
             }
         } else {
             // Never sell more than what is held
-            shares_to_allocate(asset, value_drift(asset)).min(asset.current_shares)
+            shares_to_sell(asset, value_drift(asset)).min(asset.current_shares)
         };
         let sell_amount = (sell_shares * asset.price).round_dp(AMOUNT_DECIMALS);
 
@@ -681,9 +685,22 @@ fn amount_to_allocate(asset: &Asset, budget: Decimal, w_i: Decimal) -> Decimal {
     Decimal::min(w_i * budget, asset.target_amount - asset.amount)
 }
 
-/// Get number of shares to allocate
-fn shares_to_allocate(asset: &Asset, allocated_amount: Decimal) -> Decimal {
-    let shares = allocated_amount / asset.price;
+/// Number of shares an `amount` buys, rounded down so a purchase never costs
+/// more than the amount (whole units for whole-unit assets).
+fn shares_to_buy(asset: &Asset, amount: Decimal) -> Decimal {
+    let shares = amount / asset.price;
+
+    if asset.is_whole_shares {
+        shares.trunc()
+    } else {
+        shares.round_dp_with_strategy(SHARES_DECIMALS, RoundingStrategy::ToZero)
+    }
+}
+
+/// Number of shares to sell to take `amount` off the holding: whole units for
+/// whole-unit assets, otherwise the nearest 8-decimal quantity.
+fn shares_to_sell(asset: &Asset, amount: Decimal) -> Decimal {
+    let shares = amount / asset.price;
 
     if asset.is_whole_shares {
         shares.trunc()
@@ -716,7 +733,7 @@ fn check_fully_allocated_assets(
             // The remaining gap is smaller than the smallest share quantity of a
             // fractional asset: nothing more can ever be allocated to it
             if !asset.is_whole_shares
-                && shares_to_allocate(asset, asset.target_amount - asset.amount).is_zero()
+                && shares_to_buy(asset, asset.target_amount - asset.amount).is_zero()
             {
                 asset.state = SolutionState::FullyAllocated;
                 return true;

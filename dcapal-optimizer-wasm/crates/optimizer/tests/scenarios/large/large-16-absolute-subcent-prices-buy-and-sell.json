@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN the same 16 assets with sub-4-decimal prices as the buy-only scenario, a 1873.41 budget that must be fully allocated, and buy-and-sell mode. WHEN the portfolio is rebalanced. THEN the over-weight sub-cent assets are sold down to their targets with prices preserved (PEPE sells 24811413.28413284 units worth 2017.1679, i.e. about 24811413.28 * 0.0000813, and OILX sells 936906.66666667 units worth 28.1072), TIPS buys 223060.00603197 units worth 18.1347, and the cash books balance with nothing left unallocated.",
+  "description": "GIVEN the same 16 assets with sub-4-decimal prices as the buy-only scenario, a 1873.41 budget that must be fully allocated, and buy-and-sell mode. WHEN the portfolio is rebalanced. THEN the over-weight sub-cent assets are sold down to their targets with prices preserved (PEPE sells 24811413.28413284 units worth 2017.1679, i.e. about 24811413.28 * 0.0000813, and OILX sells 936906.66666667 units worth 28.1072), TIPS buys 223060.02679947 units worth 18.1347, and the cash books balance with nothing left unallocated.",
   "input": {
     "version": 1,
     "budget": 1873.41,
@@ -223,7 +223,7 @@
         },
         "currentValue": 0.0033,
         "action": "buy",
-        "tradeQuantity": 223060.00603197,
+        "tradeQuantity": 223060.02679947,
         "tradeValue": 18.1347
       }
     ]

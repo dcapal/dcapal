@@ -32,6 +32,9 @@ use serde_json::Value;
 
 const SCENARIOS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenarios");
 const EPSILON: f64 = 1e-6;
+/// Largest error accepted on a wire number that is exact as a decimal, such as
+/// a cash amount that should be zero.
+const FLOAT_NOISE: f64 = 1e-9;
 /// Longest accepted time to check one scenario. A solve that does not finish
 /// is reported as a failure instead of blocking the other scenarios.
 const SCENARIO_TIMEOUT: Duration = Duration::from_secs(60);
@@ -402,9 +405,13 @@ fn check_invariants(name: &str, input: &AdvancedInput, result: &AdvancedResult) 
     );
 
     // Cash conservation: what is not spent stays unallocated
-    // Rounding a quantity up to 8 decimals can overspend by one unit of the last
-    // money decimal (0.0001) per trade, never more
-    assert!(t.unallocated_cash >= -money_tol, "{name}: negative cash");
+    // Buys never spend more than the purchase budget: the cash left is not
+    // negative beyond the float noise of the wire numbers
+    assert!(
+        t.unallocated_cash >= -FLOAT_NOISE,
+        "{name}: negative cash {}",
+        t.unallocated_cash
+    );
     assert!(
         (t.purchase_budget - (input.budget + t.sale_proceeds)).abs() < money_tol,
         "{name}: purchaseBudget {} != budget {} + sales {}",

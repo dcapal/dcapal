@@ -1,0 +1,41 @@
+{
+  "description": "GIVEN an empty buy-only portfolio with a budget of 1000 EUR and one fractional asset priced 20007 EUR targeting 100%. WHEN the budget is allocated. THEN the quantity bought is rounded down to 8 decimals (0.0499825, not the rounded-up 0.04998251 that would cost 1000.0001 EUR), so the buy stays within the budget and the cash left is not negative.",
+  "input": {
+    "version": 1,
+    "budget": 1000,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 20007,
+        "unit": "fractional",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "A"
+        },
+        "action": "buy",
+        "tradeQuantity": 0.0499825
+      }
+    ],
+    "totals": {
+      "unallocatedCash": 0.0001
+    },
+    "errors": []
+  }
+}

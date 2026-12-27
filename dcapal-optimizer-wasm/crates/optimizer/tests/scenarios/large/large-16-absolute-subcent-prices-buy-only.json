@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN 16 assets in 4 Asset Classes with awkward, non-round quantities and prices, among them four priced below 4 decimals (TIPS and PEPE at 0.0000813, OILX at 0.00003, SHIB at 0.000007) next to a 61234.5678 BTC, absolute targets summing to 100, a 5234.77 budget and buy-only mode. WHEN the portfolio is allocated. THEN no price is rounded to zero or distorted (PEPE holds exactly 30000000 * 0.0000813 = 2439 and SHIB 98765432 * 0.000007 = 691.358), the over-weight sub-cent assets are held, TIPS, which is far below target, buys 69121.07054489 units worth 5.6195 (about 5.6195 / 0.0000813), nothing is sold, and the whole budget is spent.",
+  "description": "GIVEN 16 assets in 4 Asset Classes with awkward, non-round quantities and prices, among them four priced below 4 decimals (TIPS and PEPE at 0.0000813, OILX at 0.00003, SHIB at 0.000007) next to a 61234.5678 BTC, absolute targets summing to 100, a 5234.77 budget and buy-only mode. WHEN the portfolio is allocated. THEN no price is rounded to zero or distorted (PEPE holds exactly 30000000 * 0.0000813 = 2439 and SHIB 98765432 * 0.000007 = 691.358), the over-weight sub-cent assets are held, TIPS, which is far below target, buys 69121.12052026 units worth 5.6195 (about 5.6195 / 0.0000813), nothing is sold, and all but 0.0002 EUR of the budget is spent (quantities are rounded down, so a purchase never costs more than the cash available).",
   "input": {
     "version": 1,
     "budget": 5234.77,
@@ -192,9 +192,9 @@
     "status": "solved",
     "errors": [],
     "totals": {
-      "allocatedBudget": 5234.77,
+      "allocatedBudget": 5234.7698,
       "saleProceeds": 0,
-      "unallocatedCash": 0
+      "unallocatedCash": 0.0002
     },
     "assets": [
       {
@@ -231,7 +231,7 @@
         },
         "currentValue": 0.0033,
         "action": "buy",
-        "tradeQuantity": 69121.07054489,
+        "tradeQuantity": 69121.12052026,
         "tradeValue": 5.6195
       }
     ]
