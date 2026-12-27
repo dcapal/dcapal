@@ -595,6 +595,22 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_portfolio_both_synchronized_and_deleted() {
+        // GIVEN a request carrying the same Portfolio ID both as a live aggregate and
+        // in `deletedPortfolios`, WHEN validation runs,
+        // THEN it is rejected with an issue on that Portfolio's id field saying it
+        // cannot be both synchronized and deleted; validation precedes any write,
+        // so nothing can be stored for a rejected request.
+        let mut request = request(vec![asset("VWCE")]);
+        request.deleted_portfolios = vec![request.portfolios[0].id];
+        let error = validate(&request).expect_err("synchronized and deleted");
+        assert!(error.issues.iter().any(|issue| {
+            issue.path.render() == "portfolios[0].id"
+                && issue.message == MESSAGE_PORTFOLIO_DELETED_AND_SYNCED
+        }));
+    }
+
+    #[test]
     fn keeps_unknown_strategic_references_for_validation() {
         // GIVEN a Strategic target naming no Asset of the Portfolio, WHEN validation runs,
         // THEN it is reported at the target's asset reference.

@@ -1258,6 +1258,65 @@ async fn v2_sync_keeps_unknown_deletions_as_terminal_tombstones(
 }
 
 #[sqlx::test(migrations = "../../migrations", fixtures("users", "portfolio"))]
+async fn v2_sync_repeating_the_same_request_is_idempotent(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // GIVEN a request that creates a new Simple Portfolio holding the fixture
+    // assets VWCE and CASH with fractional quantities, prices and weights, and
+    // that also deletes an unknown Portfolio, already applied once,
+    // WHEN the very same request is sent a second time,
+    // THEN the second response equals the first (the canonical aggregate is
+    // returned as stored, the server-only fixture Portfolio is echoed and the
+    // deletion is acknowledged again) and every stored row, including the
+    // modification timestamps, is unchanged because nothing is written.
+    let repository = SqlxPortfolioRepository::new(pool.clone());
+    let created_id = Uuid::from_u128(0x10000000000000000000000000000081);
+    let tombstone_id = Uuid::from_u128(0x10000000000000000000000000000082);
+    let mut vwce = v2_asset("VWCE");
+    vwce.quantity = dec!(3.125);
+    let aggregate = simple_aggregate(
+        created_id,
+        "Idempotent",
+        &[("VWCE", dec!(60.50)), ("CASH", dec!(39.50))],
+    );
+    let aggregate = PortfolioV2 {
+        assets: vec![
+            PortfolioAssetV2 {
+                target_weight: Some(dec!(60.50)),
+                ..vwce
+            },
+            aggregate.assets[1].clone(),
+        ],
+        ..aggregate
+    };
+    let request = request_of(vec![aggregate], vec![tombstone_id]);
+
+    let first = sync_v2(&repository, USER_ID, &request).await?;
+    assert_eq!(first.deleted_portfolios, vec![tombstone_id]);
+    assert_eq!(first.updated_portfolios.len(), 2);
+    let before = stored_rows(&pool).await?;
+
+    let second = sync_v2(&repository, USER_ID, &request).await?;
+    assert_eq!(second, first);
+    assert_eq!(stored_rows(&pool).await?, before);
+
+    Ok(())
+}
+
+/// Every stored Portfolio, relationship and allocation row, as text, in a
+/// stable order, so that two states can be compared for equality.
+async fn stored_rows(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT p::text FROM portfolios AS p
+         UNION ALL SELECT pa::text FROM portfolio_asset AS pa
+         UNION ALL SELECT paa::text FROM portfolio_asset_allocation AS paa
+         ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+#[sqlx::test(migrations = "../../migrations", fixtures("users", "portfolio"))]
 async fn v2_sync_rolls_back_parent_when_an_asset_was_not_onboarded(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
