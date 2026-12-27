@@ -110,8 +110,9 @@ fn drifted_assets() -> Value {
     ])
 }
 
-/// GIVEN a buy-and-sell input with a 5 point drift band and an asset that is
-/// not sellable, sent as plain JS objects
+/// GIVEN a buy-and-sell input with a 5 point drift band, sent as plain JS
+/// objects, where one asset is beyond the band, one is exactly at it and one is
+/// below its target
 /// WHEN it is solved through the `Solver` wasm API
 /// THEN only the asset strictly beyond the band is sold, the one exactly at the
 /// band is held with `withinDriftBand`, the sale proceeds fund the purchase and
@@ -138,6 +139,49 @@ fn rebalances_beyond_the_drift_band_with_mixed_rows() {
     assert_eq!(rows[2]["tradeValue"], 60.);
     assert_eq!(result["totals"]["saleProceeds"], 60.);
     assert_eq!(result["totals"]["purchaseBudget"], 60.);
+    assert_eq!(result["totals"]["unallocatedCash"], 0.);
+}
+
+/// GIVEN a buy-and-sell input with a 5 point drift band (50 EUR of 1000 EUR)
+/// where INELIG is 100 EUR above its target but marked `sellEligible: false`,
+/// WHOLE is a whole-unit asset (100 EUR a unit, 6.9 held) 190 EUR above its
+/// target, and UNDER is below its target, sent as plain JS objects
+/// WHEN it is solved through the `Solver` wasm API
+/// THEN INELIG is held with `sellNotEligible`, WHOLE sells one whole unit only
+/// and stays beyond the band with `sellUnitTooLarge` (the result stays
+/// `solved`: both reasons are informational), and the proceeds buy UNDER.
+#[wasm_bindgen_test]
+fn holds_ineligible_assets_and_reports_truncated_whole_unit_sales() {
+    let mut input = advanced_input(
+        0.,
+        json!([
+            { "id": { "provider": "p", "symbol": "INELIG" }, "quantity": 300, "price": 1,
+              "unit": "fractional", "targetWeight": 20, "sellEligible": false },
+            { "id": { "provider": "p", "symbol": "WHOLE" }, "quantity": 6.9, "price": 100,
+              "unit": "wholeOnly", "targetWeight": 50 },
+            { "id": { "provider": "p", "symbol": "UNDER" }, "quantity": 10, "price": 1,
+              "unit": "fractional", "targetWeight": 30 },
+        ]),
+    );
+    input["buyOnly"] = json!(false);
+    input["driftBand"] = json!(5);
+    let result = solve(input);
+
+    assert_eq!(result["status"], "solved");
+    let rows = result["assets"].as_array().unwrap();
+    assert_eq!(rows[0]["id"]["symbol"], "INELIG");
+    assert_eq!(rows[0]["action"], "hold");
+    assert_eq!(rows[0]["status"], "ok");
+    assert_eq!(rows[0]["reasonCodes"], json!(["sellNotEligible"]));
+    assert_eq!(rows[1]["id"]["symbol"], "UNDER");
+    assert_eq!(rows[1]["action"], "buy");
+    assert_eq!(rows[1]["tradeValue"], 100.);
+    assert_eq!(rows[2]["id"]["symbol"], "WHOLE");
+    assert_eq!(rows[2]["action"], "sell");
+    assert_eq!(rows[2]["tradeQuantity"], -1.);
+    assert_eq!(rows[2]["status"], "ok");
+    assert_eq!(rows[2]["reasonCodes"], json!(["sellUnitTooLarge"]));
+    assert_eq!(result["totals"]["saleProceeds"], 100.);
     assert_eq!(result["totals"]["unallocatedCash"], 0.);
 }
 

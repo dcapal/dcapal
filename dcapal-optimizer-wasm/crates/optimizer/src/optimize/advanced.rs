@@ -31,8 +31,8 @@ pub struct ProblemOptions {
 }
 
 impl ProblemOptions {
-    /// Whether over-allocated assets may be sold: not buy-only, and a drift
-    /// band is set.
+    /// The drift band to sell with (a fraction of the projected portfolio
+    /// value), or `None` when selling is off: buy-only, or no drift band set.
     fn selling_band(&self) -> Option<Decimal> {
         self.drift_band.filter(|_| !self.is_buy_only)
     }

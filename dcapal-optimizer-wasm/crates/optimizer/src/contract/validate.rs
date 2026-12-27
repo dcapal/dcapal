@@ -699,11 +699,11 @@ mod tests {
         assert_eq!(w("B"), dec!(0.000001));
     }
 
-    /// GIVEN drift bands of 0 and 100 (the limits), and of -0.1, 100.1 and
-    /// infinity (outside the range or not finite)
+    /// GIVEN drift bands of 0 and 100 (the limits), of 2.5 (inside the range),
+    /// and of -0.1, 100.1, infinity and NaN (outside the range or not finite)
     /// WHEN the input is validated, buy-only or not
-    /// THEN the limits are accepted and become fractions of the portfolio, and
-    /// the others are reported as invalidDriftBand.
+    /// THEN the limits and 2.5 are accepted and become fractions of the
+    /// portfolio, and the others are reported as invalidDriftBand.
     #[test]
     fn it_validates_the_drift_band_range() {
         for buy_only in [true, false] {
