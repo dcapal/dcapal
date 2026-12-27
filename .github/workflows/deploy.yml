@@ -330,5 +330,5 @@ jobs:
             touch ./data/dcapal/dcapal.log
             docker compose -f docker-compose.yml -f ./docker/docker-compose.prod.yml config --quiet
             docker compose -f docker-compose.yml -f ./docker/docker-compose.prod.yml pull
-            docker compose -f docker-compose.yml -f ./docker/docker-compose.prod.yml down
-            docker compose -f docker-compose.yml -f ./docker/docker-compose.prod.yml up -d --wait --wait-timeout 180
+            docker compose -f docker-compose.yml -f ./docker/docker-compose.prod.yml down --remove-orphans
+            docker compose -f docker-compose.yml -f ./docker/docker-compose.prod.yml up -d --wait --wait-timeout 180 --remove-orphans
