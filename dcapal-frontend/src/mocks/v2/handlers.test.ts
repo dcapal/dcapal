@@ -329,10 +329,12 @@ describe("shared v2 MSW handlers", () => {
     // Portfolio id,
     // WHEN each is imported or cloned,
     // THEN the import returns the fixed Portfolio, an unknown import is 404,
-    // and the clone keeps the name but has a new id and a fresh timestamp.
+    // and the clone keeps the name but has a new id and a fresh timestamp. The
+    // imported Portfolio can be cloned as well.
     const imported = await importPortfolioV2({ importId: IMPORT_ID });
     const missing = await rejection(importPortfolioV2({ importId: "other" }));
     const cloned = await clonePortfolioV2(strategicPortfolio.id);
+    const clonedImported = await clonePortfolioV2(importedPortfolio.id);
     const clonedUnknown = await rejection(
       clonePortfolioV2("99999999-9999-4999-8999-999999999999")
     );
@@ -346,7 +348,125 @@ describe("shared v2 MSW handlers", () => {
       id: CLONE_ID,
       lastUpdatedAt: CLONE_LAST_UPDATED_AT,
     });
+    expect(clonedImported.data).toMatchObject({
+      name: "Imported fixture",
+      id: CLONE_ID,
+    });
     expect(clonedUnknown.status).toBe(404);
+  });
+
+  it("orders Strategic class targets as the backend's asset class enum does", async () => {
+    // GIVEN a Strategic Portfolio with equity and other class targets,
+    // WHEN it is synchronized,
+    // THEN the class targets are echoed with other first, then equity.
+    const { data } = await syncPortfoliosV2(
+      syncRequest([
+        {
+          ...submittedPortfolio,
+          strategicAllocation: {
+            assetClassTargets: [
+              { assetClass: "equity", targetWeight: "70" },
+              { assetClass: "other", targetWeight: "30" },
+            ],
+            assetTargets: [],
+          },
+        },
+      ])
+    );
+    const echoed = data.updatedPortfolios.find(
+      (p) => p.id === submittedPortfolio.id
+    );
+
+    expect(
+      echoed?.strategicAllocation?.assetClassTargets.map((t) => t.assetClass)
+    ).toEqual(["other", "equity"]);
+  });
+
+  it("serializes variable fees with explicit minimum and maximum fees", async () => {
+    // GIVEN a Portfolio whose Portfolio-level fee is variable with no limits
+    // and whose asset-level fee is variable with only a minimum fee and a
+    // maximum fee impact,
+    // WHEN it is synchronized,
+    // THEN both levels echo minFee and maxFee (null when unset), the supplied
+    // minimum is kept, and an unset maxFeeImpact stays omitted.
+    const { data } = await syncPortfoliosV2(
+      syncRequest([
+        {
+          ...submittedPortfolio,
+          fees: { feeStructure: { type: "variable", feeRate: "0.1" } },
+          assets: [
+            {
+              ...submittedPortfolio.assets[0],
+              fees: {
+                feeStructure: {
+                  type: "variable",
+                  feeRate: "0.2",
+                  minFee: "1.5",
+                },
+                maxFeeImpact: "2",
+              },
+            },
+            submittedPortfolio.assets[1],
+          ],
+        },
+      ])
+    );
+    const echoed = data.updatedPortfolios.find(
+      (p) => p.id === submittedPortfolio.id
+    );
+    const vwce = echoed?.assets.find((a) => a.asset.symbol === "VWCE.DE");
+
+    expect(echoed?.fees).toEqual({
+      feeStructure: {
+        type: "variable",
+        feeRate: "0.1",
+        minFee: null,
+        maxFee: null,
+      },
+    });
+    expect(echoed?.fees && "maxFeeImpact" in echoed.fees).toBe(false);
+    expect(vwce?.fees).toEqual({
+      feeStructure: {
+        type: "variable",
+        feeRate: "0.2",
+        minFee: "1.5",
+        maxFee: null,
+      },
+      maxFeeImpact: "2",
+    });
+  });
+
+  it("measures the search query length in characters", async () => {
+    // GIVEN a query of 51 emoji (102 UTF-16 units) and another of 101 letters,
+    // WHEN each is searched,
+    // THEN the emoji query is accepted and the 101-character query is rejected
+    // with a 400 on the query field.
+    const emoji = await searchAssetsV2("yf", { query: "\u{1F600}".repeat(51) });
+    const tooLong = await rejection(
+      searchAssetsV2("yf", { query: "a".repeat(101) })
+    );
+
+    expect(emoji.data.outcome).toBe("empty");
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.payload).toMatchObject({
+      errors: [{ field: "query", message: "must be at most 100 characters" }],
+    });
+  });
+
+  it("accepts every catalog fiat currency in FX requests", async () => {
+    // GIVEN the eight fiat currencies of the backend's catalog and only the
+    // EUR/USD market stored,
+    // WHEN CHF/EUR (linked through the stored market) and CHF/USD (no
+    // candidate market) are requested,
+    // THEN CHF/EUR is pending and CHF/USD is unavailable, neither is a 400.
+    const pending = await getFxRateV2({ base: "CHF", quote: "EUR" });
+    const unavailable = await getFxRateV2({ base: "CHF", quote: "USD" });
+
+    expect(pending.data).toMatchObject({ status: "pending", rate: null });
+    expect(unavailable.data).toMatchObject({
+      status: "unavailable",
+      rate: null,
+    });
   });
 
   it("answers requests without a bearer token with a plain 401", async () => {
@@ -376,11 +496,13 @@ describe("shared v2 MSW handlers", () => {
 
   it("selects failure behavior through the scenario header", async () => {
     // GIVEN the partial-prices, conflict and rate-limit scenarios,
-    // WHEN the matching operations send the scenario header,
-    // THEN prices mix last-known and unavailable quotes, sync fails with 409
-    // and search fails with 429, all with structured error bodies.
+    // WHEN the matching operations send the scenario header (the prices request
+    // starts with an unknown symbol),
+    // THEN the first known asset is last-known and the other quotes are
+    // unavailable, sync fails with 409 and search fails with 429, all with
+    // structured error bodies.
     const prices = await getPricesV2(
-      { asset: ["yf:AAPL", "yf:VWCE.DE"] },
+      { asset: ["yf:NOPE", "yf:AAPL", "yf:VWCE.DE"] },
       scenario(scenarios.v2PricesPartial)
     );
     const conflict = await rejection(
@@ -395,10 +517,11 @@ describe("shared v2 MSW handlers", () => {
     );
 
     expect(prices.data.prices.map((p) => [p.status, p.source])).toEqual([
+      ["unavailable", null],
       ["usable", "lastKnown"],
       ["unavailable", null],
     ]);
-    expect(prices.data.prices[0].error?.kind).toBe("providerError");
+    expect(prices.data.prices[1].error?.kind).toBe("providerError");
     expect(conflict.status).toBe(409);
     expect(conflict.payload).toMatchObject({ code: "serialization_conflict" });
     expect(limited.status).toBe(429);
@@ -525,7 +648,8 @@ describe("shared v2 MSW handlers", () => {
 
   it("answers HTTP error scenarios with the backend's structured bodies", async () => {
     // GIVEN each HTTP error scenario,
-    // WHEN the operation that honors it is called with the scenario header,
+    // WHEN the operation that honors it is called with the scenario header (the
+    // invalid and forbidden sync scenarios with one submitted Portfolio),
     // THEN the call fails with the scenario's status and the backend's fixed
     // code, message and field errors.
     const providerUnavailable = {
@@ -538,8 +662,10 @@ describe("shared v2 MSW handlers", () => {
       message: "The market data could not be read.",
       errors: [],
     };
+    // These two scenarios name fixed field paths of the first submitted
+    // Portfolio, so the request submits one.
     const sync = (name: string) =>
-      syncPortfoliosV2(syncRequest([]), scenario(name));
+      syncPortfoliosV2(syncRequest([submittedPortfolio]), scenario(name));
     const cases: [() => Promise<unknown>, number, object][] = [
       [
         () => sync(scenarios.v2SyncInvalid),
@@ -560,7 +686,7 @@ describe("shared v2 MSW handlers", () => {
           message: "The Portfolio does not belong to the authenticated user.",
           errors: [
             {
-              field: "portfolios[1].id",
+              field: "portfolios[0].id",
               message: "the resource does not belong to the authenticated user",
             },
           ],

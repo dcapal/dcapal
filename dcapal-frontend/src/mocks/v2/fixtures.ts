@@ -12,8 +12,10 @@ export interface FixtureAsset {
   price: string;
 }
 
-/** Fixed observation and storage times of every fixture quote. */
+/** Fixed time at which every fixture quote was observed at its provider. */
 export const QUOTE_OBSERVED_AT = "2026-03-02T16:30:00Z";
+
+/** Fixed time at which every fixture quote was fetched and stored. */
 export const QUOTE_FETCHED_AT = "2026-03-02T16:30:05Z";
 
 /** The small asset universe that lookup, search and prices resolve against. */
@@ -56,8 +58,17 @@ export const fixtureAssets = [
   },
 ] as const satisfies readonly FixtureAsset[];
 
-/** Fiat currencies the FX endpoint accepts. */
-export const fixtureFiat = ["EUR", "USD", "GBP"] as const;
+/** Fiat currencies the FX endpoint accepts, as in the backend's fiat catalog. */
+export const fixtureFiat = [
+  "AED",
+  "AUD",
+  "CAD",
+  "CHF",
+  "EUR",
+  "GBP",
+  "JPY",
+  "USD",
+] as const;
 
 /** Directly stored FX markets; the opposite direction is served as an inverse. */
 export const fixtureFxMarkets = [
@@ -170,6 +181,8 @@ export const importedPortfolio = {
   lastUpdatedAt: "2026-03-03T09:00:00Z",
 } satisfies PortfolioV2Response;
 
-/** Identifier and creation time every cloned Portfolio receives. */
+/** Identifier every cloned Portfolio receives. */
 export const CLONE_ID = "a3bb189e-8bf9-4888-9912-ace4e6543002";
+
+/** Last-updated time every cloned Portfolio receives. */
 export const CLONE_LAST_UPDATED_AT = "2026-03-04T12:00:00Z";

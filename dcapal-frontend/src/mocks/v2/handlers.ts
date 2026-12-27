@@ -42,13 +42,14 @@ const PROVIDERS = ["yf", "kraken"] as const;
 const PROVIDER_NAMES = PROVIDERS.join(", ");
 const MAX_LOOKUP_ASSETS = 20;
 const MAX_SEARCH_QUERY_CHARS = 100;
+// The backend sorts classes by its AssetClass enum, which declares Other first.
 const ASSET_CLASS_ORDER = [
+  "other",
   "equity",
   "bond",
   "cash",
   "crypto",
   "commodity",
-  "other",
 ];
 
 /** Stops the resolver and answers with a structured v2 error response. */
@@ -313,6 +314,29 @@ function dropAbsent<T extends object>(value: T): T {
   ) as T;
 }
 
+type SubmittedFees = NonNullable<PortfolioV2Request["fees"]>;
+
+/**
+ * Builds the stored form of submitted fees, at Portfolio or asset level: absent
+ * fees stay null, and a variable fee structure always carries its minimum and
+ * maximum fee, null when unset, as the backend serializes it.
+ */
+const storedFees = (fees: SubmittedFees | null | undefined) => {
+  if (!fees) return null;
+  const { feeStructure } = fees;
+  return dropAbsent({
+    ...fees,
+    feeStructure:
+      feeStructure.type === "variable"
+        ? {
+            ...feeStructure,
+            minFee: feeStructure.minFee ?? null,
+            maxFee: feeStructure.maxFee ?? null,
+          }
+        : feeStructure,
+  });
+};
+
 /**
  * Builds the stored form of a submitted Portfolio: assets ordered by provider
  * then symbol, absolute targets only in Simple mode, a present Strategic
@@ -327,7 +351,7 @@ const toStored = (portfolio: PortfolioV2Request): PortfolioV2Response => {
       dropAbsent({
         ...asset,
         asset: normalizeRef(asset.asset),
-        fees: assetFees ? dropAbsent(assetFees) : null,
+        fees: storedFees(assetFees),
         ...(simple ? { targetWeight } : {}),
       })
     )
@@ -358,7 +382,7 @@ const toStored = (portfolio: PortfolioV2Request): PortfolioV2Response => {
 
   return dropAbsent({
     ...settings,
-    fees: fees ? dropAbsent(fees) : null,
+    fees: storedFees(fees),
     assets: sortedAssets,
     strategicAllocation: allocation,
   });
@@ -526,6 +550,11 @@ const planSync = (
  * 200 responses that carry failures (`v2-prices-partial`, `v2-fx-unavailable`,
  * `v2-search-provider-error`, `v2-search-malformed`) and tombstones
  * (`v2-sync-deleted`). Every handler requires a bearer token and is stateless.
+ * The `v2-sync-invalid` and `v2-sync-forbidden` scenarios report fixed field
+ * paths (`portfolios[0].name`, `portfolios[0].id`), so they need at least one
+ * submitted Portfolio to be meaningful. Every clone receives the same fixed
+ * `CLONE_ID`; a Portfolio that exists only because a sync echoed it (or any
+ * unknown id) answers 404, since the mock keeps no state.
  */
 export const v2Handlers = [
   getLookupAssetsV2MockHandler(({ request }) => {
@@ -571,7 +600,8 @@ export const v2Handlers = [
     }
     const query = (new URL(request.url).searchParams.get("query") ?? "").trim();
     if (!query) rejectInvalidMarketRequest("query", "must not be empty");
-    if (query.length > MAX_SEARCH_QUERY_CHARS) {
+    // The backend counts characters, not UTF-16 code units.
+    if ([...query].length > MAX_SEARCH_QUERY_CHARS) {
       rejectInvalidMarketRequest(
         "query",
         `must be at most ${MAX_SEARCH_QUERY_CHARS} characters`
@@ -649,12 +679,14 @@ export const v2Handlers = [
 
     // Duplicate references collapse onto their first occurrence, as in lookup.
     const refs = parseAssetQuery(request);
+    const firstKnown = refs.find((ref) => findAsset(ref));
     return {
-      prices: refs.map((ref, index) => {
+      prices: refs.map((ref) => {
         if (!findAsset(ref)) return unavailablePrice(ref);
         if (scenario !== "v2-prices-partial") return providerPrice(ref);
-        // Partial outage: the first asset is last-known, the rest unavailable.
-        return index === 0 ? lastKnownPrice(ref) : unavailablePrice(ref);
+        // Partial outage: the first known asset is last-known, the rest
+        // unavailable.
+        return ref === firstKnown ? lastKnownPrice(ref) : unavailablePrice(ref);
       }),
     };
   }),
@@ -674,7 +706,7 @@ export const v2Handlers = [
         "The Portfolio does not belong to the authenticated user.",
         [
           {
-            field: "portfolios[1].id",
+            field: "portfolios[0].id",
             message: "the resource does not belong to the authenticated user",
           },
         ]
@@ -735,7 +767,9 @@ export const v2Handlers = [
     if (scenarioOf(request) === "v2-provider-unavailable") {
       rejectProviderUnavailable();
     }
-    const source = storedPortfolios.find((p) => p.id === params.id);
+    const source = [...storedPortfolios, importedPortfolio].find(
+      (p) => p.id === params.id
+    );
     if (!source) {
       reject(404, "not_found", "The Portfolio to clone does not exist.");
     }
