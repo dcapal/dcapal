@@ -1,0 +1,100 @@
+{
+  "description": "GIVEN a buy-only portfolio with a budget of 800 EUR, a fixed fee of 2.95 EUR and a 1% maximum fee impact, holding H (whole units, 3.5 units at 5000 EUR, 5% target), and empty A (fractional, 900 EUR, 32%), B (fractional, 123456.789 EUR, 32%) and C (whole units priced 0.0000813 EUR, 31%). WHEN the budget is allocated. THEN A and B each buy about 400 EUR, leaving only a negligible residual (below 0.01 EUR) that rounding the quantities down leaves behind, and C, whose 2.95 EUR fee is too high for its tiny buy, is the only blocked asset (feeImpactTooHigh). The negligible residual rounding leaves must not make the fee check drop the buys of A and B as well: the whole-unit asset C is checked first, and the fractional buys are kept once that frees enough cash.",
+  "input": {
+    "version": 1,
+    "budget": 800,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "fees": {
+      "maxFeeImpact": 0.01,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 2.95
+      }
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "H"
+        },
+        "quantity": 3.5,
+        "price": 5000,
+        "unit": "wholeOnly",
+        "targetWeight": 5
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 900,
+        "unit": "fractional",
+        "targetWeight": 32
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "B"
+        },
+        "quantity": 0,
+        "price": 123456.789,
+        "unit": "fractional",
+        "targetWeight": 32
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "C"
+        },
+        "quantity": 0,
+        "price": 8.13e-05,
+        "unit": "wholeOnly",
+        "targetWeight": 31
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "assets": [
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "A"
+        },
+        "action": "buy",
+        "status": "ok",
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "B"
+        },
+        "action": "buy",
+        "status": "ok",
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "C"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ]
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 799.9991,
+      "unallocatedCash": 0.0009
+    },
+    "errors": []
+  }
+}

@@ -358,18 +358,31 @@ impl Problem {
                 let was_negligible = is_negligible(budget_left);
                 *budget_left = budget_left_next + freed_budget;
                 if was_negligible && is_negligible(budget_left) {
-                    // Check fee impact for open assets
+                    // Check fee impact for open assets, whole-unit ones first: one
+                    // that is still open costs less than the negligible budget, so
+                    // it may hold a tiny allocation that only drags the fee impact
+                    // up. Free the fractional ones only if that was not enough.
                     freed_budget = Decimal::ZERO;
-                    for asset in &mut open_assets {
-                        if is_fee_impact_too_high(asset, pfolio_fees) {
-                            freed_budget += deallocate_asset_fee_too_high(asset, pfolio_fees);
+                    for whole in [true, false] {
+                        for asset in &mut open_assets {
+                            if asset.is_whole_shares == whole
+                                && is_fee_impact_too_high(asset, pfolio_fees)
+                            {
+                                let freed = deallocate_asset_fee_too_high(asset, pfolio_fees);
+                                freed_budget += freed;
+                                *budget_left += freed;
+                            }
+                        }
+                        if !is_negligible(budget_left) {
+                            break;
                         }
                     }
 
-                    *budget_left += freed_budget;
                     if is_negligible(budget_left) {
                         for asset in &mut open_assets {
-                            asset.state = SolutionState::FullyAllocated;
+                            if asset.state != SolutionState::FeesTooHigh {
+                                asset.state = SolutionState::FullyAllocated;
+                            }
                         }
                         break;
                     }

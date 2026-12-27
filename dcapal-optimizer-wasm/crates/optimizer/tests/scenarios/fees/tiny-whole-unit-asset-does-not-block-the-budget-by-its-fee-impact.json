@@ -1,0 +1,137 @@
+{
+  "description": "GIVEN a buy-only portfolio with a budget of 100 EUR, a fixed fee of 1 EUR and a 1% maximum fee impact, where S0 is a whole-unit asset priced 0.00003 EUR (22.0642% target) next to S3 (whole units, 0.37 EUR), S4 (whole units, 20007 EUR, too expensive), S5 (whole units, 3 EUR, not sellable) and an overweight fractional S2. WHEN the budget is allocated. THEN the 1 EUR fee is only acceptable if S0 ends with the whole 100 EUR, so the assets whose share of the budget carries too high a fee impact (S3, S5) are dropped one at a time and their cash goes to S0, which buys 100 EUR; the tiny leftover cash that remains while S0 is still open must not close S0 and make every buy fall to the fee cap.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S0"
+        },
+        "quantity": 0.5,
+        "price": 3e-05,
+        "unit": "wholeOnly",
+        "targetWeight": 22.0642
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S2"
+        },
+        "quantity": 3.5,
+        "price": 11318.7593521009,
+        "unit": "fractional",
+        "targetWeight": 20.3984,
+        "sellEligible": false
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S3"
+        },
+        "quantity": 0.5,
+        "price": 0.37,
+        "unit": "wholeOnly",
+        "targetWeight": 20.1297
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S4"
+        },
+        "quantity": 0,
+        "price": 20007,
+        "unit": "wholeOnly",
+        "targetWeight": 24.4009
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S5"
+        },
+        "quantity": 78.77830738,
+        "price": 3,
+        "unit": "wholeOnly",
+        "targetWeight": 13.0068,
+        "sellEligible": false
+      }
+    ],
+    "fees": {
+      "maxFeeImpact": 0.01,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 1
+      }
+    }
+  },
+  "expect": {
+    "status": "partial",
+    "assets": [
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S0"
+        },
+        "action": "buy",
+        "status": "ok",
+        "tradeValue": 100,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S2"
+        },
+        "action": "hold",
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S3"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ]
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S4"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "priceTooHigh"
+        ]
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "S5"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ]
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 100,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}
