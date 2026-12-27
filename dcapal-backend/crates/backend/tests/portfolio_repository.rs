@@ -1287,6 +1287,9 @@ async fn v2_sync_repeating_the_same_request_is_idempotent(
             },
             aggregate.assets[1].clone(),
         ],
+        // Clients send milliseconds. A finer timestamp than the store keeps
+        // would count as newer than its stored copy and be written again.
+        last_updated_at: Timestamp::from_millisecond(1_767_225_600_123)?,
         ..aggregate
     };
     let request = request_of(vec![aggregate], vec![tombstone_id]);
