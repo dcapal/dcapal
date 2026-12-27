@@ -455,10 +455,15 @@ impl Problem {
         let w_sum: Decimal = candidates.iter().map(|a| a.target_weight).sum();
         let adjusted_weights = rescaled_weights(&candidates, w_sum);
 
+        // Every asset gets its weighted share of the same leftover, not of what
+        // the assets before it left over
+        let budget_snapshot = *budget_left;
+
         debug!("[Exhaust/2] Before: budget_left={budget_left} candidates={candidates:?}");
         for (i, asset) in candidates.iter_mut().enumerate() {
             let w_i = adjusted_weights[i];
-            let allocated_shares = shares_to_allocate(asset, w_i * (*budget_left));
+            let allocated_shares =
+                shares_to_allocate(asset, Decimal::min(w_i * budget_snapshot, *budget_left));
             if allocated_shares == Decimal::ZERO {
                 continue;
             }

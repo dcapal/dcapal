@@ -1,0 +1,87 @@
+{
+  "description": "GIVEN an empty buy-only portfolio with a budget of 1000 EUR and use-all-budget on, targeting BOND 30% (fractional, 1 EUR), GOLD 40% (whole units, 900 EUR) and WORLD 30% (fractional, 1 EUR). WHEN the budget is allocated. THEN GOLD is blocked with priceTooHigh because its unit costs more than the 400 EUR of its target, and the budget GOLD cannot use is spread over BOND and WORLD by their target weights, 500 EUR each. Each asset's share is taken from the same leftover, so the asset listed first does not take a larger part than the asset listed last, and nothing stays unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 1000,
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BOND"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "GOLD"
+        },
+        "quantity": 0,
+        "price": 900,
+        "unit": "wholeOnly",
+        "targetWeight": 40
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WORLD"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BOND"
+        },
+        "action": "buy",
+        "tradeValue": 500,
+        "proposedValue": 500,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "GOLD"
+        },
+        "action": "blocked",
+        "tradeQuantity": 0,
+        "status": "blocked",
+        "reasonCodes": [
+          "priceTooHigh"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "WORLD"
+        },
+        "action": "buy",
+        "tradeValue": 500,
+        "proposedValue": 500,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 1000,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}
