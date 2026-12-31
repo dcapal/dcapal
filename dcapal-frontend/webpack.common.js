@@ -88,8 +88,9 @@ module.exports = (_env, argv) => {
       new HtmlWebpackPlugin({
         title: "DcaPal - A smart assistant for your periodic investments",
         template: path.resolve(__dirname, "src", "index.html"),
-        // html-minifier-terser is not installed (unpatched advisory), so the
-        // plugin's default production minification must stay off.
+        // The plugin's own minifier stays off because its package
+        // (html-minifier-terser) is not installed; webpack's built-in HTML
+        // minimizer (optimization.minimize below) minifies the emitted HTML.
         minify: false,
       }),
       new CopyWebpackPlugin({
@@ -106,6 +107,16 @@ module.exports = (_env, argv) => {
       }),
     ],
     optimization: {
+      // Production builds minify the emitted HTML with webpack's built-in
+      // minimizer. JavaScript and CSS stay with the plugins listed below, so
+      // the built-in minimizer is limited to HTML.
+      minimize: devMode
+        ? false
+        : {
+            javascript: false,
+            css: false,
+            html: { collapseWhitespace: "smart" },
+          },
       minimizer: [
         new TerserPlugin(),
         new CssMinimizerPlugin({
@@ -113,6 +124,8 @@ module.exports = (_env, argv) => {
             preset: "default",
           },
         }),
+        // Keep webpack's built-in minimizers (HTML) alongside the plugins.
+        "...",
       ],
     },
     experiments: {

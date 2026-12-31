@@ -94,9 +94,9 @@ const config: StorybookConfig = {
       },
     };
 
-    // Storybook's builder enables HTML minification, which needs
-    // html-minifier-terser (removed from the install). The plugin copies its
-    // user options once at construction, so patch the resolved options.
+    // The HtmlWebpackPlugin minifier (html-minifier-terser) is not installed, so
+    // Storybook's own minify option must be off. The plugin copies its user
+    // options once at construction, so patch the resolved options.
     for (const plugin of webpackConfig.plugins ?? []) {
       if (plugin?.constructor?.name === "HtmlWebpackPlugin") {
         (plugin as unknown as { options: { minify: unknown } }).options.minify =
@@ -104,12 +104,33 @@ const config: StorybookConfig = {
       }
     }
 
+    // Production Storybook builds minify the preview's iframe.html with
+    // webpack's built-in minimizer. JavaScript stays with Storybook's own
+    // Terser minimizer.
+    const minimizeHtml = {
+      javascript: false,
+      css: false,
+      html: { collapseWhitespace: "smart" },
+    } as const;
+
     return {
       ...webpackConfig,
       module: {
         ...webpackConfig.module,
         rules: [...rulesWithoutStorybookLoaders, babelRule, cssRule],
       },
+      ...(webpackConfig.mode === "production"
+        ? {
+            optimization: {
+              ...webpackConfig.optimization,
+              minimize: minimizeHtml,
+              minimizer: [
+                ...(webpackConfig.optimization?.minimizer ?? []),
+                "...",
+              ],
+            },
+          }
+        : {}),
       resolve: {
         ...webpackConfig.resolve,
         alias: {
