@@ -94,6 +94,16 @@ const config: StorybookConfig = {
       },
     };
 
+    // Storybook's builder enables HTML minification, which needs
+    // html-minifier-terser (removed from the install). The plugin copies its
+    // user options once at construction, so patch the resolved options.
+    for (const plugin of webpackConfig.plugins ?? []) {
+      if (plugin?.constructor?.name === "HtmlWebpackPlugin") {
+        (plugin as unknown as { options: { minify: unknown } }).options.minify =
+          false;
+      }
+    }
+
     return {
       ...webpackConfig,
       module: {

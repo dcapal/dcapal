@@ -88,6 +88,9 @@ module.exports = (_env, argv) => {
       new HtmlWebpackPlugin({
         title: "DcaPal - A smart assistant for your periodic investments",
         template: path.resolve(__dirname, "src", "index.html"),
+        // html-minifier-terser is not installed (unpatched advisory), so the
+        // plugin's default production minification must stay off.
+        minify: false,
       }),
       new CopyWebpackPlugin({
         patterns: [
