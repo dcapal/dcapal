@@ -529,7 +529,8 @@ async fn replace_class_targets(
 }
 
 /// Stores the plan's tombstones: existing rows are marked deleted and unknown
-/// identifiers get a new tombstone row owned by the user.
+/// identifiers get a new tombstone row owned by the user. A row that already
+/// is a tombstone is left untouched, so repeating a deletion writes nothing.
 async fn write_tombstones(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
@@ -548,7 +549,7 @@ async fn write_tombstones(
     if !marked.is_empty() {
         query(
             "UPDATE portfolios SET deleted = $3, updated_at = NOW()
-             WHERE id = ANY($1) AND user_id = $2",
+             WHERE id = ANY($1) AND user_id = $2 AND deleted <> $3",
         )
         .bind(&marked)
         .bind(user_id)
