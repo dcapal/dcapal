@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useMinWidth } from "./use-min-width";
 import { cn } from "../../lib/cn";
 import { AssetCardShell } from "./portfolio-asset-card";
 import { AssetGroupCardHeader } from "./portfolio-asset-group-card";
@@ -161,11 +162,13 @@ export function InvestmentResult({
   onPlanAnother,
 }: InvestmentResultProps) {
   const headingId = React.useId();
+  // A table where there is room for its columns, cards otherwise.
+  const layout = useMinWidth(32);
   const strategic = mode === "strategic";
   const groups = groupResultByClass(result);
 
   return (
-    <div className="ds-result ds-invest-flow">
+    <div className="ds-result ds-invest-flow" ref={layout.ref}>
       <Card aria-labelledby={headingId}>
         <CardContent className="ds-result__body">
           <span className="ds-result__icon" aria-hidden>
@@ -177,7 +180,7 @@ export function InvestmentResult({
           <p className="ds-result__lead">
             We saved the new quantities and cleared your budget.
           </p>
-          {strategic ? (
+          {layout.isWide ? null : strategic ? (
             <ul
               className="ds-result__cards ds-result__cards--classes"
               data-testid="result-asset-cards"
@@ -253,83 +256,89 @@ export function InvestmentResult({
               ))}
             </ul>
           )}
-          <div className="ds-result__table">
-            <Table
-              aria-label="Updated quantities"
-              className="ds-table--result"
-              data-testid="result-asset-table"
-            >
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Asset</TableHead>
-                  <TableHead numeric>Before</TableHead>
-                  <TableHead numeric>After</TableHead>
-                  <TableHead numeric>Change</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {strategic
-                  ? groups.flatMap((group) => {
-                      const classOnly = collapsesToClassRow(
-                        group.assetClass,
-                        group.changes.length
-                      );
-                      const standing = classStanding(
-                        group.weightNow,
-                        group.targetWeight
-                      );
-                      return [
-                        <TableRow
-                          key={group.assetClass}
-                          className="ds-table__row ds-table__row--group"
-                          data-asset-class={group.assetClass}
-                          data-row-kind="class"
-                        >
-                          <TableCell>
-                            <PortfolioClassIdentity
-                              label={group.label}
-                              detail={
-                                standing ??
-                                assetCountLabel(group.changes.length)
-                              }
-                            />
-                          </TableCell>
-                          <TableCell numeric>
-                            {classOnly
-                              ? formatQuantity(group.changes[0].quantityBefore)
-                              : null}
-                          </TableCell>
-                          <TableCell numeric>
-                            {classOnly ? (
-                              <strong>
-                                {formatQuantity(group.changes[0].quantityAfter)}
-                              </strong>
-                            ) : null}
-                          </TableCell>
-                          <TableCell numeric>
-                            {classOnly ? (
-                              <ChangeBadge change={group.changes[0]} />
-                            ) : null}
-                          </TableCell>
-                        </TableRow>,
-                        ...(classOnly
-                          ? []
-                          : group.changes.map((change) => (
-                              <ResultChangeRow
-                                key={change.id}
-                                change={change}
-                                nested
-                                assetClass={group.assetClass}
+          {layout.isWide ? (
+            <div className="ds-result__table">
+              <Table
+                aria-label="Updated quantities"
+                className="ds-table--result"
+                data-testid="result-asset-table"
+              >
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Asset</TableHead>
+                    <TableHead numeric>Before</TableHead>
+                    <TableHead numeric>After</TableHead>
+                    <TableHead numeric>Change</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {strategic
+                    ? groups.flatMap((group) => {
+                        const classOnly = collapsesToClassRow(
+                          group.assetClass,
+                          group.changes.length
+                        );
+                        const standing = classStanding(
+                          group.weightNow,
+                          group.targetWeight
+                        );
+                        return [
+                          <TableRow
+                            key={group.assetClass}
+                            className="ds-table__row ds-table__row--group"
+                            data-asset-class={group.assetClass}
+                            data-row-kind="class"
+                          >
+                            <TableCell>
+                              <PortfolioClassIdentity
+                                label={group.label}
+                                detail={
+                                  standing ??
+                                  assetCountLabel(group.changes.length)
+                                }
                               />
-                            ))),
-                      ];
-                    })
-                  : result.changes.map((change) => (
-                      <ResultChangeRow key={change.id} change={change} />
-                    ))}
-              </TableBody>
-            </Table>
-          </div>
+                            </TableCell>
+                            <TableCell numeric>
+                              {classOnly
+                                ? formatQuantity(
+                                    group.changes[0].quantityBefore
+                                  )
+                                : null}
+                            </TableCell>
+                            <TableCell numeric>
+                              {classOnly ? (
+                                <strong>
+                                  {formatQuantity(
+                                    group.changes[0].quantityAfter
+                                  )}
+                                </strong>
+                              ) : null}
+                            </TableCell>
+                            <TableCell numeric>
+                              {classOnly ? (
+                                <ChangeBadge change={group.changes[0]} />
+                              ) : null}
+                            </TableCell>
+                          </TableRow>,
+                          ...(classOnly
+                            ? []
+                            : group.changes.map((change) => (
+                                <ResultChangeRow
+                                  key={change.id}
+                                  change={change}
+                                  nested
+                                  assetClass={group.assetClass}
+                                />
+                              ))),
+                        ];
+                      })
+                    : result.changes.map((change) => (
+                        <ResultChangeRow key={change.id} change={change} />
+                      ))}
+                </TableBody>
+              </Table>
+            </div>
+          ) : null}
           <MetricStrip
             label="Portfolio after the update"
             metrics={[

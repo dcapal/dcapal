@@ -41,6 +41,12 @@ const chartSeries: ReadonlyArray<{ key: ChartAssetClass; color: string }> = [
   { key: "crypto", color: "var(--dcapal-asset-crypto)" },
 ];
 
+/** Muted axis labels at the smallest step of the type scale. */
+const axisTick = {
+  fill: "var(--dcapal-foreground-muted)",
+  fontSize: "var(--dcapal-text-xs)",
+};
+
 export interface PerformanceChartProps {
   state?: PerformanceChartState;
   /** Value history by asset class, in thousands of `currency`. */
@@ -257,16 +263,9 @@ export function PerformanceChart({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={visibleData} aria-label={chartLabel(range)}>
                 <CartesianGrid stroke="var(--dcapal-border)" vertical={false} />
-                <XAxis
-                  dataKey="period"
-                  tick={{
-                    fill: "var(--dcapal-foreground-muted)",
-                  }}
-                />
+                <XAxis dataKey="period" tick={axisTick} />
                 <YAxis
-                  tick={{
-                    fill: "var(--dcapal-foreground-muted)",
-                  }}
+                  tick={axisTick}
                   width={52}
                   tickFormatter={(value) => `${chartCurrencyPrefix}${value}k`}
                 />

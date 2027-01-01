@@ -352,7 +352,7 @@ export function InvestmentPlanForm({
               </Badge>
             </div>
             <CardDescription>
-              Your proposal appears after you continue. Marker = target.
+              Your proposal appears after you continue.
             </CardDescription>
           </CardHeader>
           <CardContent className="ds-plan-form__today-body">

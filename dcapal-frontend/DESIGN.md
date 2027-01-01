@@ -195,7 +195,7 @@ an icon, plus screen-reader text.
 ## Typography
 
 **Font:** Instrument Sans (with `ui-sans-serif`, `system-ui` fallbacks), used for
-everything. A monospace stack is defined for technical strings only.
+everything, self-hosted. A monospace stack is defined for technical strings only.
 
 ### Hierarchy
 
@@ -286,7 +286,7 @@ The ghost variant sits flat on the canvas for onboarding.
 2.5rem tall, strong rule, paper background. Units such as `%` or `EUR` sit inside
 the control. Invalid fields get a destructive border and a small error message.
 On phones, inputs, textareas and select triggers use 1rem text so that focusing
-them does not zoom the page.
+them does not zoom the page, and every button and select is at least 2.75rem.
 
 ### Navigation
 
@@ -315,7 +315,8 @@ target and band is an approved idea for drift views and is not built yet.
 A plain plot on a single baseline, muted 0.75rem axis labels, series in asset
 class colors named by a visible legend, and a shorter plot on phones. Its range
 is a segmented control. The tooltip is a surface card with ink text: a swatch,
-class and amount per row, then the total.
+class and amount per row, then the total. It stays at the top of the plot and
+closes with Escape.
 
 ## Do's and Don'ts
 

@@ -11,6 +11,7 @@ catalog:
   "@babel/preset-typescript": ^8.1.8
   "@base-ui/react": ^1.10.0
   "@faker-js/faker": ^10.6.0
+  "@fontsource-variable/instrument-sans": ^6.0.1
   "@heroicons/react": ^2.2.0
   "@nivo/core": ^0.99.0
   "@playwright/test": ^1.66.1

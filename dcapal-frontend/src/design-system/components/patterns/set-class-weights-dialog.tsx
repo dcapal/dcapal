@@ -206,6 +206,7 @@ export function SetClassWeightsDialog({
                 />
               </span>
               <span role="cell" className="ds-class-weights__now">
+                <span className="ds-class-weights__now-label">Now </span>
                 {mix[assetClass].toFixed(1)}% ·{" "}
                 <strong>
                   {formatDeviation(mix[assetClass] - weights[assetClass])}
