@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/portfolio";
 import { assetClassOrder } from "./portfolio-asset-groups";
 import { ResponsiveOverlay } from "./responsive-overlay";
-import { weightInputA11y, WeightInputError } from "./weight-input-error";
+import { inputErrorA11y, InputError } from "./input-error";
 import {
   readWeightInput,
   previewClassChange,
@@ -109,9 +109,9 @@ export function EditAssetClassDialog({
             suffix="%"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            {...weightInputA11y(weightError, "edit-class-weight-error")}
+            {...inputErrorA11y(weightError, "edit-class-weight-error")}
           />
-          <WeightInputError id="edit-class-weight-error" error={weightError} />
+          <InputError id="edit-class-weight-error" error={weightError} />
         </div>
         <ul className="ds-weight-list">
           {listed.map((c) => (

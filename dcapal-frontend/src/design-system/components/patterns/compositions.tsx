@@ -22,6 +22,7 @@ import type { FloatingActionMenuAction } from "./floating-action-menu";
 import type { AllocationMode } from "./invest-types";
 import { SetClassWeightsDialog } from "./set-class-weights-dialog";
 import { useReturnFocus } from "./use-return-focus";
+import { useEditedHoldings } from "./holdings";
 import {
   buildPortfolioAssetSummary,
   driftState,
@@ -402,7 +403,8 @@ export function PortfolioOverviewComposition({
     setUncontrolledPortfolioId(nextPortfolioId);
     onPortfolioChange?.(nextPortfolioId);
   };
-  const allocation = usePortfolioAllocation(portfolioAssets, allocationMethod);
+  const holdings = useEditedHoldings(portfolioAssets);
+  const allocation = usePortfolioAllocation(holdings.assets, allocationMethod);
   const { switchToSimple, switchToStrategic } = allocation;
   // Switching by prop uses the class targets the current weights imply, so
   // Simple edits carry over to Strategic.
@@ -720,7 +722,8 @@ export function PortfolioOverviewComposition({
           method={allocation.method}
           allocation={allocation.allocation}
           feeSummary={assetFees.summary}
-          onSave={(weight) => {
+          onSave={({ weight, ...holding }) => {
+            holdings.saveHoldingEdit(editedAsset.id, holding);
             if (weight.method === "strategic") {
               allocation.setAssetShare(editedAsset.id, weight.share);
             } else {
@@ -1228,7 +1231,8 @@ export function EditRemoveAssetComposition({
   allocationMethod = "simple",
 }: EditRemoveAssetCompositionProps) {
   const { portfolio, setPortfolioId } = useCompositionPortfolio();
-  const allocation = usePortfolioAllocation(portfolioAssets, allocationMethod);
+  const holdings = useEditedHoldings(portfolioAssets);
+  const allocation = usePortfolioAllocation(holdings.assets, allocationMethod);
   const strategic = allocation.method === "strategic";
   const visibleAssets = allocation.assets.filter((asset) =>
     portfolio.assets.some((candidate) => candidate.id === asset.id)
@@ -1304,7 +1308,8 @@ export function EditRemoveAssetComposition({
         allocation={allocation.allocation}
         feeSummary={fees.summary}
         onRemove={() => setRemoveOpen(true)}
-        onSave={(weight) => {
+        onSave={({ weight, ...holding }) => {
+          holdings.saveHoldingEdit(portfolioAsset.id, holding);
           if (weight.method === "strategic") {
             allocation.setAssetShare(portfolioAsset.id, weight.share);
           } else {

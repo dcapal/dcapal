@@ -145,7 +145,13 @@ Search results and unpriced results use the shared neutral `AssetTickerChip`.
 - `PerformanceChart` shows a legend by asset class and a visible `caption`,
   names its graphic (`chartLabel`), lists each class in a hidden data table,
   announces `loadingLabel` while loading through its own always-mounted status
-  and picks the range with a `SegmentedControl`.
+  and picks the range with a `SegmentedControl`. Its tooltip lists each class's
+  amount and the `totalLabel`. The currency selector appears only with
+  `onCurrencyChange`; the caller answers by passing the new `currency` together
+  with converted `data`, so amounts are never relabelled.
+- `EditPortfolioAssetDialog` calls `onSave` with the target weight, quantity and
+  cost basis together. Quantity and cost basis accept a comma, and unusable text
+  blocks saving; a blank cost basis means none.
 
 ### Portfolio asset collection
 

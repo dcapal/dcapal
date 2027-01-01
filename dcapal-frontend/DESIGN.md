@@ -314,7 +314,8 @@ target and band is an approved idea for drift views and is not built yet.
 
 A plain plot on a single baseline, muted 0.75rem axis labels, series in asset
 class colors named by a visible legend, and a shorter plot on phones. Its range
-is a segmented control.
+is a segmented control. The tooltip is a surface card with ink text: a swatch,
+class and amount per row, then the total.
 
 ## Do's and Don'ts
 

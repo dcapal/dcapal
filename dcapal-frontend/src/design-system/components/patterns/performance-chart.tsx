@@ -46,9 +46,12 @@ export interface PerformanceChartProps {
   data?: readonly ChartPoint[];
   initialRange?: ChartRange;
   onRangeChange?: (range: ChartRange) => void;
-  /** Quote currency label shown in the chart control. */
+  /** Quote currency of the amounts in `data`. */
   currency?: "EUR" | "USD" | "GBP";
-  /** Optional callback for a controlled quote-currency selector. */
+  /**
+   * Called when the investor picks a quote currency; pass it back as `currency`
+   * with converted `data`. Without it there is no currency selector.
+   */
   onCurrencyChange?: (currency: "EUR" | "USD" | "GBP") => void;
   /** Visible sentence explaining what the chart shows. */
   caption?: string;
@@ -60,7 +63,58 @@ export interface PerformanceChartProps {
   chartLabel?: (range: ChartRange) => string;
   /** Announced while the chart loads. */
   loadingLabel?: string;
+  /** Names the sum of all classes in the tooltip and the data table. */
+  totalLabel?: string;
   className?: string;
+}
+
+/**
+ * Amounts of the hovered or keyboard-selected period, in dark ink with a swatch
+ * per class. Its status stays mounted so that each period is announced.
+ */
+function ChartTooltipContent({
+  point,
+  series,
+  currency,
+  totalLabel,
+}: {
+  point: ChartPoint | undefined;
+  series: ReadonlyArray<{
+    key: ChartAssetClass;
+    color: string;
+    label: string;
+  }>;
+  currency: string;
+  totalLabel: string;
+}) {
+  return (
+    <div role="status">
+      {point ? (
+        <div className="ds-chart__tooltip">
+          <strong>{point.period}</strong>
+          <dl>
+            {series.map(({ key, label, color }) => (
+              <div key={key}>
+                <dt>
+                  <span
+                    aria-hidden
+                    className="ds-chart__swatch"
+                    style={{ background: color }}
+                  />
+                  {label}
+                </dt>
+                <dd>{formatCurrency(point[key] * 1000, currency)}</dd>
+              </div>
+            ))}
+            <div className="ds-chart__tooltip-total">
+              <dt>{totalLabel}</dt>
+              <dd>{formatCurrency(point.total * 1000, currency)}</dd>
+            </div>
+          </dl>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /** A deterministic chart presentation. It never fetches data or calculates portfolio values. */
@@ -76,16 +130,13 @@ export function PerformanceChart({
   legendLabel = "Asset classes",
   chartLabel = (range) => `Portfolio performance chart for ${range}`,
   loadingLabel = "Loading chart",
+  totalLabel = "Total value",
   className,
 }: PerformanceChartProps) {
   const [range, setRange] = React.useState<ChartRange>(initialRange);
   const announcement = useDelayedAnnouncement(
     state === "loading" ? loadingLabel : ""
   );
-  const [selectedCurrency, setSelectedCurrency] = React.useState(currency);
-  React.useEffect(() => {
-    setSelectedCurrency(currency);
-  }, [currency]);
   const ranges: ChartRange[] = ["1Y", "3Y", "5Y", "Max"];
   const rangePointCount: Record<ChartRange, number> = {
     "1Y": 12,
@@ -95,7 +146,7 @@ export function PerformanceChart({
   };
   const visibleData = data.slice(-rangePointCount[range]);
   const chartCurrencyPrefix =
-    selectedCurrency === "EUR" ? "€" : selectedCurrency === "GBP" ? "£" : "$";
+    currency === "EUR" ? "€" : currency === "GBP" ? "£" : "$";
   const series = chartSeries.map((entry) => ({
     ...entry,
     label: classLabels?.[entry.key] ?? assetClassLabels[entry.key],
@@ -111,27 +162,28 @@ export function PerformanceChart({
           <div className="ds-chart__title-group">
             <CardTitle>Portfolio value over time</CardTitle>
           </div>
-          <Select
-            value={selectedCurrency}
-            onValueChange={(value) => {
-              if (value === "EUR" || value === "USD" || value === "GBP") {
-                setSelectedCurrency(value);
-                onCurrencyChange?.(value);
-              }
-            }}
-          >
-            <SelectTrigger
-              className="ds-chart__currency"
-              aria-label="Display currency"
+          {onCurrencyChange ? (
+            <Select
+              value={currency}
+              onValueChange={(value) => {
+                if (value === "EUR" || value === "USD" || value === "GBP") {
+                  onCurrencyChange(value);
+                }
+              }}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="ds-chart__currency-popup">
-              <SelectItem value="EUR">EUR</SelectItem>
-              <SelectItem value="USD">USD</SelectItem>
-              <SelectItem value="GBP">GBP</SelectItem>
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                className="ds-chart__currency"
+                aria-label="Display currency"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="ds-chart__currency-popup">
+                <SelectItem value="EUR">EUR</SelectItem>
+                <SelectItem value="USD">USD</SelectItem>
+                <SelectItem value="GBP">GBP</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : null}
         </div>
         <p className="ds-chart__caption">{caption}</p>
       </CardHeader>
@@ -174,7 +226,20 @@ export function PerformanceChart({
                   width={52}
                   tickFormatter={(value) => `${chartCurrencyPrefix}${value}k`}
                 />
-                <ChartTooltip />
+                <ChartTooltip
+                  content={({ active, payload }) => (
+                    <ChartTooltipContent
+                      point={
+                        active
+                          ? (payload?.[0]?.payload as ChartPoint | undefined)
+                          : undefined
+                      }
+                      series={series}
+                      currency={currency}
+                      totalLabel={totalLabel}
+                    />
+                  )}
+                />
                 {series.map(({ key, label, color }) => (
                   <Area
                     key={key}
@@ -205,7 +270,7 @@ export function PerformanceChart({
               Showing {visibleData.length} months. Latest value:{" "}
               {formatCurrency(
                 (visibleData[visibleData.length - 1]?.total ?? 0) * 1000,
-                selectedCurrency
+                currency
               )}
               .
             </p>
@@ -221,7 +286,7 @@ export function PerformanceChart({
                         {label}
                       </th>
                     ))}
-                    <th scope="col">Total value</th>
+                    <th scope="col">{totalLabel}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -230,12 +295,10 @@ export function PerformanceChart({
                       <td>{point.period}</td>
                       {series.map(({ key }) => (
                         <td key={key}>
-                          {formatCurrency(point[key] * 1000, selectedCurrency)}
+                          {formatCurrency(point[key] * 1000, currency)}
                         </td>
                       ))}
-                      <td>
-                        {formatCurrency(point.total * 1000, selectedCurrency)}
-                      </td>
+                      <td>{formatCurrency(point.total * 1000, currency)}</td>
                     </tr>
                   ))}
                 </tbody>

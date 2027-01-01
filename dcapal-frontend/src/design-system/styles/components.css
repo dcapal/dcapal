@@ -262,6 +262,12 @@
 .ds-chart__legend { display: flex; flex-wrap: wrap; gap: var(--dcapal-space-2) var(--dcapal-space-4); margin: var(--dcapal-space-3) 0 0; padding: 0; list-style: none; color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); }
 .ds-chart__legend > li { display: inline-flex; align-items: center; gap: var(--dcapal-space-2); }
 .ds-chart__swatch { width: var(--dcapal-space-3); height: var(--dcapal-space-3); border-radius: var(--dcapal-radius-sm); }
+.ds-chart__tooltip { padding: var(--dcapal-space-3); border: var(--dcapal-border-width) solid var(--dcapal-border); border-radius: var(--dcapal-radius-md); background: var(--dcapal-surface); color: var(--dcapal-foreground); font-size: var(--dcapal-text-xs); box-shadow: var(--dcapal-elevation-overlay); }
+.ds-chart__tooltip dl { display: grid; gap: var(--dcapal-space-1); margin: var(--dcapal-space-2) 0 0; }
+.ds-chart__tooltip dl > div { display: flex; justify-content: space-between; gap: var(--dcapal-space-4); }
+.ds-chart__tooltip dt { display: inline-flex; align-items: center; gap: var(--dcapal-space-2); }
+.ds-chart__tooltip dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ds-chart__tooltip-total { padding-top: var(--dcapal-space-1); border-top: var(--dcapal-border-width) solid var(--dcapal-border); font-weight: var(--dcapal-font-weight-strong); }
 .ds-chart__skeleton { height: var(--dcapal-chart-skeleton-height); margin-bottom: var(--dcapal-space-3); }
 .ds-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
@@ -994,7 +1000,7 @@
 }
 .ds-responsive-sheet > * > * { flex-shrink: 0; }
 .ds-input[aria-invalid="true"] { border-color: var(--dcapal-destructive); }
-.ds-weight-error { display: block; color: var(--dcapal-destructive); font-size: var(--dcapal-text-xs); }
+.ds-input-error { display: block; color: var(--dcapal-destructive); font-size: var(--dcapal-text-xs); }
 
 /* Phone touch and typing comfort. Last in the file so it outranks the base sizes above. */
 @media (max-width: 47.99rem) {

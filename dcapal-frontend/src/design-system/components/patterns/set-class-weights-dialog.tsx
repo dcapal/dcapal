@@ -8,7 +8,7 @@ import {
 import { formatDeviation } from "./invest-format";
 import { assetClassOrder, assetCountLabel } from "./portfolio-asset-groups";
 import { ResponsiveOverlay } from "./responsive-overlay";
-import { weightInputA11y, WeightInputError } from "./weight-input-error";
+import { inputErrorA11y, InputError } from "./input-error";
 import {
   checkStrategicTotals,
   classTargetsFromAssets,
@@ -198,12 +198,12 @@ export function SetClassWeightsDialog({
                       [assetClass]: event.target.value,
                     }))
                   }
-                  {...weightInputA11y(
+                  {...inputErrorA11y(
                     readings[assetClass].error,
                     `class-weight-error-${assetClass}`
                   )}
                 />
-                <WeightInputError
+                <InputError
                   id={`class-weight-error-${assetClass}`}
                   error={readings[assetClass].error}
                 />

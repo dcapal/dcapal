@@ -16,7 +16,11 @@ import {
   portfolioSummaryFixtures,
   TopNavigation,
 } from "../../components/patterns";
-import { fixtureUserName, portfolioAssets } from "../../fixtures/portfolio";
+import {
+  chartFixture,
+  fixtureUserName,
+  portfolioAssets,
+} from "../../fixtures/portfolio";
 import { PortfolioIconPicker } from "../../components/patterns/portfolio-icon-picker";
 
 const workspacePortfolioFixtures = {
@@ -850,7 +854,42 @@ export const AssetsLongName: Story = {
   },
 };
 
+/** Made-up exchange rates from euro, for the currency selector. */
+const sampleRates = { EUR: 1, USD: 1.1, GBP: 0.85 };
+
+/** A chart whose caller converts the sample data when the currency changes. */
+function ConvertingChart() {
+  const [currency, setCurrency] =
+    React.useState<keyof typeof sampleRates>("EUR");
+  const rate = sampleRates[currency];
+  const data = chartFixture.map(
+    ({ period, total, equities, bonds, cash, crypto }) => ({
+      period,
+      total: total * rate,
+      equities: equities * rate,
+      bonds: bonds * rate,
+      cash: cash * rate,
+      crypto: crypto * rate,
+    })
+  );
+  return (
+    <PerformanceChart
+      data={data}
+      currency={currency}
+      onCurrencyChange={setCurrency}
+    />
+  );
+}
+
 export const ChartReady: Story = {
+  render: () => (
+    <div className="dcapal-theme" style={{ padding: "var(--dcapal-space-6)" }}>
+      <ConvertingChart />
+    </div>
+  ),
+};
+
+export const ChartFixedCurrency: Story = {
   render: () => (
     <div className="dcapal-theme" style={{ padding: "var(--dcapal-space-6)" }}>
       <PerformanceChart />

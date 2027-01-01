@@ -3811,3 +3811,112 @@ test("the top bar shows a name and avatar only when given one", async ({
     );
   }
 });
+
+/**
+ * GIVEN the performance chart
+ * WHEN the investor points at a month
+ * THEN a tooltip lists that month's amount for each class and in total, with a
+ * currency, in the ink colour rather than the class colours, and meets contrast.
+ */
+test("chart tooltip shows readable amounts", async ({ page }) => {
+  await openStory(page, "Patterns / Portfolio", "Chart ready");
+  await page.locator(".ds-chart__plot-wrap .recharts-surface").first().hover();
+  const tooltip = page.locator(".ds-chart__tooltip");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip.locator("dt")).toHaveText([
+    "Equities",
+    "Bonds",
+    "Cash",
+    "Crypto",
+    "Total value",
+  ]);
+  for (const amount of await tooltip.locator("dd").allInnerTexts()) {
+    expect(amount).toMatch(/^€[\d,]+\.\d{2}$/);
+  }
+  const ink = await tooltip.evaluate((node) => getComputedStyle(node).color);
+  await expect(tooltip.locator("dt").first()).toHaveCSS("color", ink);
+  const results = await new AxeBuilder({ page })
+    .include(".ds-chart__tooltip")
+    .withRules(["color-contrast"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+});
+
+/**
+ * GIVEN a chart whose caller converts its data, and one without a currency
+ * handler
+ * WHEN the investor picks US dollars in the first
+ * THEN the amounts are converted along with their label, and the second offers
+ * no currency selector.
+ */
+test("chart currency never relabels unconverted amounts", async ({ page }) => {
+  await openStory(page, "Patterns / Portfolio", "Chart ready");
+  const latestTotal = page.locator("tbody tr").last().locator("td").last();
+  const inEuro = await latestTotal.textContent();
+  await page.getByRole("combobox", { name: "Display currency" }).click();
+  await page.getByRole("option", { name: "USD" }).click();
+  await expect(latestTotal).toContainText("US$");
+  const digits = (text: string | null) => Number(text!.replace(/[^\d.]/g, ""));
+  expect(digits(await latestTotal.textContent())).toBeCloseTo(
+    digits(inEuro) * 1.1,
+    1
+  );
+
+  await openStory(page, "Patterns / Portfolio", "Chart fixed currency");
+  await expect(page.locator(".ds-chart")).toBeVisible();
+  await expect(page.locator(".ds-chart__currency")).toHaveCount(0);
+});
+
+/**
+ * GIVEN the Edit asset dialog
+ * WHEN the investor saves a new quantity and cost basis, typed with a comma,
+ * and reopens the dialog
+ * THEN both fields show what was saved.
+ */
+test("edit asset keeps the saved quantity and cost basis", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  const editButton = page
+    .getByRole("button", { name: "Edit VWCE" })
+    .locator("visible=true");
+  await editButton.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Quantity").fill("40");
+  await dialog.getByLabel("Basis cost / PMC").fill("101,5");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await editButton.click();
+  await expect(dialog.getByLabel("Quantity")).toHaveValue("40");
+  await expect(dialog.getByLabel("Basis cost / PMC")).toHaveValue("101.50");
+});
+
+/**
+ * GIVEN the Edit asset dialog
+ * WHEN the quantity is blank or the cost basis is not a number of zero or more
+ * THEN the field is marked invalid with a message and saving is blocked, while
+ * a blank cost basis is allowed.
+ */
+test("edit asset blocks saving unusable holding values", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  await page
+    .getByRole("button", { name: "Edit VWCE" })
+    .locator("visible=true")
+    .click();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  const quantity = dialog.getByLabel("Quantity");
+  const basis = dialog.getByLabel("Basis cost / PMC");
+
+  await quantity.fill("");
+  await expect(quantity).toHaveAttribute("aria-invalid", "true");
+  await expect(save).toBeDisabled();
+  await quantity.fill("3");
+
+  await basis.fill("-abc");
+  await expect(basis).toHaveAccessibleDescription(
+    /Enter a number of 0 or more\./
+  );
+  await expect(save).toBeDisabled();
+  await basis.fill("");
+  await expect(save).toBeEnabled();
+});
