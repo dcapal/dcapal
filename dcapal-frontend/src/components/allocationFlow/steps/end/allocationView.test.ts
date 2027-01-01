@@ -66,8 +66,9 @@ describe("allocation view", () => {
     /*
      * GIVEN a result that sells one asset, buys another and leaves cash over
      * WHEN cards are built
-     * THEN trades keep their sign, fee impact is a percent, and an Unallocated
-     * cash card carries the leftover
+     * THEN trades keep their sign, the buy's fee impact is a percent, the
+     * sale's fee and fee impact are unknown, and an Unallocated cash card
+     * carries the leftover
      */
     const cards = buildCards(
       { A: asset("A"), B: asset("B") },
@@ -98,6 +99,8 @@ describe("allocation view", () => {
       ["B", 3, 13],
       ["EUR", 0, -1],
     ]);
+    expect([cards[0].fee, cards[0].feeImpact]).toEqual([null, null]);
+    expect(cards[1].fee).toBe(1);
     expect(cards[1].feeImpact).toBeCloseTo(3.33);
     expect(cards[2].name).toBe(UNALLOCATED_CASH);
     expect(cards[2].amount).toBe(5);
