@@ -7,15 +7,15 @@ import {
 } from "./floating-action-menu";
 import { PortfolioFooter, type PortfolioFooterTone } from "./portfolio-footer";
 import {
-  PortfolioWorkspaceSidebar,
+  PortfolioWorkspaceNavigation,
   type PortfolioWorkspaceNavGroup,
   type PortfolioWorkspaceNavItem,
-} from "./portfolio-workspace-sidebar";
+} from "./portfolio-workspace-navigation";
 
 export type {
   PortfolioWorkspaceNavGroup,
   PortfolioWorkspaceNavItem,
-} from "./portfolio-workspace-sidebar";
+} from "./portfolio-workspace-navigation";
 
 export interface PortfolioWorkspaceProps {
   portfolioName: string;
@@ -69,17 +69,6 @@ const defaultGroups: PortfolioWorkspaceNavGroup[] = [
     ],
   },
   {
-    label: "Planning",
-    items: [
-      {
-        id: "guidance",
-        label: "Strategic guidance",
-        icon: <Compass aria-hidden />,
-        href: "/allocate?section=guidance",
-      },
-    ],
-  },
-  {
     label: "Settings",
     items: [
       {
@@ -90,10 +79,21 @@ const defaultGroups: PortfolioWorkspaceNavGroup[] = [
       },
     ],
   },
+  {
+    label: "Planning",
+    items: [
+      {
+        id: "guidance",
+        label: "Strategic guidance",
+        icon: <Compass aria-hidden />,
+        href: "/allocate?section=guidance",
+      },
+    ],
+  },
 ];
 
 /**
- * Portfolio workspace shell. Desktop shows the navigation rail; phones open
+ * Portfolio workspace shell. Desktop shows the navigation row; phones open
  * the same navigation from the top bar's menu button and reach the current
  * page's actions through the floating page-actions menu.
  */
@@ -138,7 +138,7 @@ export function PortfolioWorkspace({
         menuTitle="Portfolio navigation"
         menuButtonClassName="ds-portfolio-workspace__menu"
         mobileMenuContent={
-          <PortfolioWorkspaceSidebar
+          <PortfolioWorkspaceNavigation
             portfolioName={portfolioName}
             asOf={asOf}
             groups={navGroups}
@@ -150,7 +150,7 @@ export function PortfolioWorkspace({
         }
       />
       <div className="ds-portfolio-workspace__body">
-        <PortfolioWorkspaceSidebar
+        <PortfolioWorkspaceNavigation
           portfolioName={portfolioName}
           asOf={asOf}
           groups={navGroups}
@@ -174,7 +174,7 @@ export function PortfolioWorkspace({
           {children}
         </main>
       </div>
-      {footer ? <PortfolioFooter tone={footerTone} /> : null}
+      {footer ? <PortfolioFooter tone={footerTone} variant="compact" /> : null}
       <FloatingActionMenu
         actions={pageActions}
         defaultOpen={pageActionsDefaultOpen}

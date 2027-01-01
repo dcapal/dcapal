@@ -26,6 +26,10 @@ stories as foundations, typed UI primitives, DcaPal patterns, and journey
 compositions. Use deterministic data and accessibility checks to document the
 states that investors can reach.
 
+The portfolio compositions share navigation and content gutters across the
+Overview, Invest, and Settings. The populated Overview uses explicitly labeled
+sample value history, tied to the selected demo portfolio's displayed holdings.
+
 Create an additive design-system boundary under `src/design-system/` with:
 
 - semantic, namespaced tokens scoped by `dcapal-theme`;

@@ -143,38 +143,12 @@ export interface PortfolioIndexProps {
   ) => void;
 }
 
-/** Decorative plant-and-document illustration for the first portfolio state. */
-function EmptyPortfolioIllustration() {
+/** Decorative portfolio icon for the first-use state. */
+function EmptyPortfolioIcon() {
   return (
-    <span
-      aria-hidden="true"
-      style={{
-        position: "relative",
-        display: "grid",
-        width: "var(--dcapal-avatar-size-lg)",
-        height: "var(--dcapal-avatar-size-lg)",
-        placeItems: "center",
-        borderRadius: "var(--dcapal-round)",
-        background: "var(--dcapal-primary-soft)",
-        color: "var(--dcapal-primary)",
-      }}
-    >
+    <span className="ds-portfolio-index__welcome-icon" aria-hidden="true">
       <FileText size={28} strokeWidth={1.6} />
-      <span
-        style={{
-          position: "absolute",
-          right: "var(--dcapal-space-1)",
-          bottom: "var(--dcapal-space-1)",
-          display: "grid",
-          width: "var(--dcapal-avatar-size-sm)",
-          height: "var(--dcapal-avatar-size-sm)",
-          placeItems: "center",
-          borderRadius: "var(--dcapal-round)",
-          background: "var(--dcapal-surface)",
-        }}
-      >
-        <Sprout size={16} strokeWidth={1.8} />
-      </span>
+      <Sprout size={16} strokeWidth={1.8} />
     </span>
   );
 }
@@ -191,12 +165,9 @@ export function PortfolioIndex({
   const isEmpty = portfolios.length === 0;
   const portfolioActions = (
     <div className="ds-portfolio-index__actions">
-      <Button
-        variant={isEmpty ? "primary" : "outline"}
-        onClick={onCreatePortfolio}
-      >
+      <Button onClick={onCreatePortfolio}>
         <Plus aria-hidden />
-        {isEmpty ? "Create your first portfolio" : "Create portfolio"}
+        Create portfolio
       </Button>
       <Button variant="outline" onClick={onImportPortfolio}>
         <Upload aria-hidden />
@@ -215,18 +186,9 @@ export function PortfolioIndex({
       <PageHeader
         title="My portfolios"
         description={
-          isEmpty ? (
-            <>
-              <span className="ds-portfolio-index__empty-description ds-portfolio-index__empty-description--desktop">
-                Start building a smarter, long-term investment plan.
-              </span>
-              <span className="ds-portfolio-index__empty-description ds-portfolio-index__empty-description--mobile">
-                Create your first portfolio to get started.
-              </span>
-            </>
-          ) : (
-            `${portfolios.length} portfolio${portfolios.length === 1 ? "" : "s"}`
-          )
+          isEmpty
+            ? undefined
+            : `${portfolios.length} portfolio${portfolios.length === 1 ? "" : "s"}`
         }
         actions={isEmpty ? undefined : portfolioActions}
       />
@@ -236,49 +198,48 @@ export function PortfolioIndex({
           className="ds-portfolio-index__welcome"
           aria-labelledby="portfolio-welcome-title"
         >
-          <Card variant="ghost">
-            <CardContent>
-              <EmptyPortfolioIllustration />
-              <h2 id="portfolio-welcome-title">
-                You don’t have any portfolios yet
-              </h2>
-              <p>
-                Create a portfolio to start tracking your investments, set
-                target weights and stay on track with your goals.
-              </p>
-              <div className="ds-portfolio-index__welcome-actions">
-                <Button onClick={onCreatePortfolio}>
-                  Create your first portfolio
-                </Button>
-                <Button variant="outline" onClick={onImportPortfolio}>
-                  Import portfolio
-                </Button>
+          <div className="ds-portfolio-index__welcome-panel">
+            <div className="ds-portfolio-index__welcome-copy">
+              <EmptyPortfolioIcon />
+              <div>
+                <h2 id="portfolio-welcome-title">
+                  You don’t have any portfolios yet
+                </h2>
+                <p>
+                  Create or import a portfolio to track its value and set target
+                  weights.
+                </p>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+            <div className="ds-portfolio-index__welcome-actions">
+              <Button onClick={onCreatePortfolio}>
+                Create your first portfolio
+              </Button>
+              <Button variant="outline" onClick={onImportPortfolio}>
+                Import portfolio
+              </Button>
+            </div>
+          </div>
           <div className="ds-portfolio-index__how-it-works">
             <div>
               <h2>How it works</h2>
-              <p>Set up your portfolio in a few simple steps.</p>
+              <p>
+                Name your portfolio, add an asset and set its target weight.
+              </p>
             </div>
-            <div className="ds-portfolio-index__steps">
+            <ol className="ds-portfolio-index__steps">
               {portfolioSetupSteps.map((step, index) => (
-                <Card key={step.title} density="compact" variant="ghost">
-                  <CardContent>
-                    <span className="ds-portfolio-index__step-icon" aria-hidden>
-                      {step.icon}
-                    </span>
-                    <span className="ds-portfolio-index__step-number">
-                      {index + 1}
-                    </span>
-                    <div>
-                      <h3>{step.title}</h3>
-                      <p>{step.description}</p>
-                    </div>
-                  </CardContent>
-                </Card>
+                <li key={step.title}>
+                  <span className="ds-portfolio-index__step-number" aria-hidden>
+                    {index + 1}
+                  </span>
+                  <div>
+                    <h3>{step.title}</h3>
+                    <p>{step.description}</p>
+                  </div>
+                </li>
               ))}
-            </div>
+            </ol>
           </div>
         </section>
       ) : (

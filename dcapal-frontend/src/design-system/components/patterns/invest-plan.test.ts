@@ -11,8 +11,8 @@ import {
 /**
  * GIVEN text typed into the investment budget field
  * WHEN it is parsed
- * THEN digits, commas and dots are read and anything else, including minus
- * signs, is ignored.
+ * THEN currency-formatted values are accepted, and signed or non-numeric
+ * entries are rejected.
  */
 describe("parseAmountInput", () => {
   it.each([
@@ -25,7 +25,6 @@ describe("parseAmountInput", () => {
     ["0.5", 0.5],
     ["1,000,000", 1000000],
     ["€ 250", 250],
-    ["-300", 300],
     ["12.345", 12345],
     ["10.999", 10999],
     ["10.9", 10.9],
@@ -34,9 +33,13 @@ describe("parseAmountInput", () => {
     expect(parseAmountInput(raw)).toBe(expected);
   });
 
-  it("returns null when GIVEN text WHEN it has no digit THEN nothing is read", () => {
+  it("rejects empty, signed, and malformed amounts", () => {
     expect(parseAmountInput("")).toBeNull();
-    expect(parseAmountInput("abc,.-")).toBeNull();
+    expect(parseAmountInput("-300")).toBeNull();
+    expect(parseAmountInput("(€ 300)")).toBeNull();
+    expect(parseAmountInput("5abc00")).toBeNull();
+    expect(parseAmountInput("1,2,3")).toBeNull();
+    expect(parseAmountInput("1.2,50")).toBeNull();
   });
 });
 

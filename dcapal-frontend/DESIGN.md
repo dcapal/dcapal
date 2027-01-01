@@ -129,9 +129,9 @@ the third is whether it still matches the plan. Drift is one of those readings.
 Each tool added over the portfolio's life is another face of the same
 instrument, so no single feature owns the layout for good.
 
-The surface is warm ivory with deep ink text, thin rules, small radii and barely
-any lift. Precision comes from aligned figures and clear order, and the warmth of
-the paper keeps it personal. This is the system in `src/design-system/` and its
+Warm paper, deep ink text, thin rules, and small radii define the workspace.
+The warm top bar sits above a quieter navigation row and a paper work area.
+Aligned figures and a clear reading order make the figures easy to scan. This is the system in `src/design-system/` and its
 Storybook. The older Tailwind screens are legacy and are not a reference.
 
 It must never look like a trading terminal, a crypto hype page, a generic SaaS
@@ -164,10 +164,13 @@ Warm paper and blue-black ink carry the screen; rust marks what you can do.
 
 ### Neutral
 
-- **Ivory Canvas** (`ivory-canvas`): page, top bar, sidebar and footer.
-- **Paper** (`paper`): cards, inputs, popups and tables.
-- **Paper Subtle and Emphasis** (`paper-subtle`, `paper-emphasis`): group rows,
-  total rows, secondary buttons and neutral badges.
+- **Ivory Canvas** (`ivory-canvas`): the broader application canvas.
+- **Paper** (`paper`): the portfolio work area and footer, cards, inputs,
+  popups and tables.
+- **Paper Subtle** (`paper-subtle`): portfolio navigation, class comparisons
+  and group rows.
+- **Paper Emphasis** (`paper-emphasis`): the portfolio top bar, total rows,
+  secondary buttons and neutral badges.
 - **Deep Ink** (`deep-ink`): text. `ink-muted` is supporting text, `ink-subtle`
   is placeholders.
 - **Rules** (`rule`, `rule-strong`): dividers and card borders; the strong one
@@ -222,9 +225,11 @@ Pages are at most 78rem wide (settings 56rem, forms 32rem) with a fluid gutter o
 
 Phone is up to `47.99rem`, desktop from `48rem`, with no other viewport split.
 Holdings are cards below it and a table from it, with only the one in view
-mounted; dialogs become full-height drawers on phones. Layouts beside the sidebar respond to their container width
-instead (30rem to 60rem). Density is compact: 3rem table rows and a tighter card
-variant, chosen by prop and never by one-off padding.
+mounted. Dialogs become full-height drawers on phones. Invest patterns adapt to
+their container width. The Overview starts with a ruled value summary and
+value history. A compact class comparison precedes the holdings table in
+Strategic allocation. The Settings form uses ruled sections with a description
+beside each control group at wider widths.
 
 ## Elevation & Depth
 
@@ -248,8 +253,9 @@ Resting content never uses it.
 
 Radii are small: 0.25rem for menu items and checkboxes, 0.375rem for controls,
 0.5rem for cards, tables and popups. Pills are for badges, floating actions and
-the class-weight bar; circles for icon buttons, radios and the floating button. Borders are 1px, 2px
-under active tabs, and 4px on the left edge of a holding card in its class color.
+the class-weight bar. Icon buttons, radios and the floating button are
+circular. Borders are 1px, with a 2px rule under active tabs. Small colored
+dots identify asset classes in mobile holdings and transaction lists.
 
 ## Components
 
@@ -290,15 +296,17 @@ them does not zoom the page, and every button and select is at least 2.75rem.
 
 ### Navigation
 
-Ivory top bar with a portfolio switcher; a sidebar rail on desktop and the same
-navigation in a drawer on phones. The top bar shows a name and avatar only for a
-known investor. There is no bottom navigation bar. Page actions sit
-in the header on desktop and behind one floating button on phones.
+The warm top bar holds the portfolio switcher and account controls. On
+desktop, a horizontal portfolio navigation row shares the content gutter and
+underlines the current page in rust. On phones the same links appear in the
+navigation drawer. Page actions sit in the header on desktop and behind one
+floating button on phones. A slim workspace footer holds Help centre, Privacy
+policy and Terms of service.
 
 ### Holdings collection
 
-The single way to list holdings: grouped table on desktop, cards with a
-class-colored left edge on phones, with the same labels and actions. Card icon
+The single way to list holdings: grouped table on desktop, cards with
+class-colored dots on phones, with the same labels and actions. Card icon
 buttons grow to 2.75rem on phones.
 
 ### Drift reading
@@ -312,11 +320,15 @@ target and band is an approved idea for drift views and is not built yet.
 
 ### Charts
 
-A plain plot on a single baseline, muted 0.75rem axis labels, series in asset
-class colors named by a visible legend, and a shorter plot on phones. Its range
-is a segmented control. The tooltip is a surface card with ink text: a swatch,
-class and amount per row, then the total. It stays at the top of the plot and
-closes with Escape.
+The Overview value history uses one ink line, subdued grid lines and compact
+currency labels. The 1M, 3M, 6M and 12M options sit next to the chart heading.
+Demo stories use labeled sample data for the selected portfolio.
+
+The standalone asset-class history uses a single baseline, muted 0.75rem axis
+labels, series in asset class colors with a visible legend, and a shorter plot
+on phones. A segmented control sets the range. The tooltip shows a swatch,
+class, and amount per row, followed by the total, in ink on a surface card.
+It stays at the top of the plot and closes with Escape.
 
 ## Do's and Don'ts
 

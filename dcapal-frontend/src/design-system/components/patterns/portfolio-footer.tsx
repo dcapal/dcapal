@@ -12,10 +12,16 @@ export interface PortfolioFooterProps {
   groups?: ReadonlyArray<PortfolioFooterGroup>;
   tagline?: string;
   copyright?: string;
-  /** Selects the semantic surface tone used by the shared sitemap footer. */
+  /** Selects the surface tone of the footer. */
   tone?: PortfolioFooterTone;
+  /** The workspace uses a compact set of links beneath its content. */
+  variant?: "sitemap" | "compact";
   className?: string;
 }
+
+const helpLink = { label: "Help centre", href: "/docs/help" };
+const privacyLink = { label: "Privacy policy", href: "/privacy" };
+const termsLink = { label: "Terms of service", href: "/terms" };
 
 const defaultGroups: PortfolioFooterGroup[] = [
   {
@@ -32,7 +38,7 @@ const defaultGroups: PortfolioFooterGroup[] = [
       { label: "Investing basics", href: "/docs/investing-basics" },
       { label: "DCA strategy", href: "/docs/dca-strategy" },
       { label: "Guides", href: "/docs/guides" },
-      { label: "Help centre", href: "/docs/help" },
+      helpLink,
     ],
   },
   {
@@ -46,21 +52,45 @@ const defaultGroups: PortfolioFooterGroup[] = [
   {
     label: "Legal",
     links: [
-      { label: "Terms of service", href: "/terms" },
-      { label: "Privacy policy", href: "/privacy" },
+      termsLink,
+      privacyLink,
       { label: "Cookie preferences", href: "/cookies" },
     ],
   },
 ];
 
-/** Sitemap-style footer shared by the global index and portfolio workspace. */
+/** Footer with a sitemap or compact links for the portfolio workspace. */
 export function PortfolioFooter({
-  groups = defaultGroups,
+  groups,
   tagline = "Invest regularly. A calmer tomorrow.",
   copyright = "© 2026 DcaPal. All rights reserved.",
   tone = "light",
+  variant = "sitemap",
   className,
 }: PortfolioFooterProps) {
+  if (variant === "compact") {
+    const links = groups
+      ? groups.flatMap((group) => group.links)
+      : [helpLink, privacyLink, termsLink];
+    return (
+      <footer
+        className={cn(
+          "ds-portfolio-footer",
+          "ds-portfolio-footer--compact",
+          `ds-portfolio-footer--${tone}`,
+          className
+        )}
+      >
+        <nav aria-label="Footer navigation">
+          {links.map((link) => (
+            <a key={link.href} href={link.href}>
+              {link.label}
+            </a>
+          ))}
+        </nav>
+      </footer>
+    );
+  }
   return (
     <footer
       className={cn(
@@ -74,7 +104,7 @@ export function PortfolioFooter({
         <p>{tagline}</p>
       </div>
       <div className="ds-portfolio-footer__groups">
-        {groups.map((group) => (
+        {(groups ?? defaultGroups).map((group) => (
           <section key={group.label} aria-labelledby={`footer-${group.label}`}>
             <h2 id={`footer-${group.label}`}>{group.label}</h2>
             <ul>

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useMinWidth } from "./use-min-width";
 import { ChevronDown } from "lucide-react";
+import { AssetClassDot } from "./portfolio-asset-identity";
 import { formatCurrency, formatPercent } from "./portfolio-format";
 import { cn } from "../../lib/cn";
 import {
@@ -426,6 +427,7 @@ function GroupedTransactions({
                 <div className="ds-transaction-group-card__header">
                   <div className="ds-transaction-card__top">
                     <h3 className="ds-transaction-card__title">
+                      <AssetClassDot />
                       {group.label}
                     </h3>
                     <strong className="ds-transaction-card__amount">

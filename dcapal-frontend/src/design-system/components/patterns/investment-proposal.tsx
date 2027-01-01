@@ -1,5 +1,5 @@
 import * as React from "react";
-import { CircleCheck, Info, TriangleAlert } from "lucide-react";
+import { CircleCheck, TriangleAlert } from "lucide-react";
 import { formatCurrency } from "./portfolio-format";
 import {
   Alert,
@@ -20,12 +20,11 @@ import { groupProposalByClass } from "./invest-classes";
 import { formatPoints } from "./invest-format";
 import type {
   AllocationMode,
-  FundedBy,
   InvestmentPlan,
   InvestmentProposalModel,
   ProposalState,
 } from "./invest-types";
-import { MetricCard, MetricStrip } from "./metric-card";
+import { MetricStrip } from "./metric-card";
 import { ProposedTransactionCollection } from "./proposed-transaction-collection";
 import { StickyActionBar } from "./sticky-action-bar";
 import { useDelayedAnnouncement } from "./use-delayed-announcement";
@@ -56,7 +55,7 @@ const defaultMessages: Record<MessageState, ProposalStateMessage> = {
   "fees-too-high": {
     title: "Transaction fees are too high",
     description:
-      "Every proposed buy costs more in commissions than your maximum fee impact allows. Raise the limit or invest a larger amount.",
+      "The fee impact of every proposed buy exceeds your limit. Raise the limit or invest a larger amount.",
   },
   "price-too-high": {
     title: "Your amount is too small for whole units",
@@ -65,8 +64,7 @@ const defaultMessages: Record<MessageState, ProposalStateMessage> = {
   },
   error: {
     title: "We could not calculate your transactions",
-    description:
-      "Something went wrong while preparing the proposal. Try again.",
+    description: "Try calculating the proposal again.",
   },
 };
 
@@ -111,33 +109,45 @@ export interface InvestmentProposalProps {
   readyAnnouncement?: string;
 }
 
-/** Describes where the money for the buys comes from in one sentence. */
-function fundedByText(
-  fundedBy: FundedBy,
-  currency: string,
-  salesCommissionNotEstimated: boolean
-): string {
-  const parts: string[] = [];
-  if (fundedBy.newMoney > 0) {
-    parts.push(`${formatCurrency(fundedBy.newMoney, currency)} of new money`);
-  }
-  if (fundedBy.saleProceeds > 0) {
-    parts.push(`${formatCurrency(fundedBy.saleProceeds, currency)} from sales`);
-  }
-  if (fundedBy.cashUsed > 0) {
-    parts.push(
-      `${formatCurrency(fundedBy.cashUsed, currency)} from your cash balance`
-    );
-  }
-  const joined =
-    parts.length > 1
-      ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
-      : parts[0];
-  return `Funded by ${joined}.${
-    salesCommissionNotEstimated && fundedBy.saleProceeds > 0
-      ? " Sale commissions are not estimated."
-      : ""
-  }`;
+/** Funding sources and costs shown in the proposal review. */
+function fundingAndCostItems(model: InvestmentProposalModel) {
+  const funding = model.fundedBy;
+  const commission = model.metrics.find(
+    (metric) => metric.label === "Commissions"
+  );
+  return [
+    ...(funding && funding.newMoney > 0
+      ? [
+          {
+            label: "New money",
+            value: formatCurrency(funding.newMoney, model.currency),
+          },
+        ]
+      : []),
+    ...(funding && funding.saleProceeds > 0
+      ? [
+          {
+            label: "Sale proceeds",
+            value: formatCurrency(funding.saleProceeds, model.currency),
+          },
+        ]
+      : []),
+    ...(funding && funding.cashUsed > 0
+      ? [
+          {
+            label: "Cash used",
+            value: formatCurrency(funding.cashUsed, model.currency),
+          },
+        ]
+      : []),
+    ...(commission
+      ? [{ label: "Transaction fees", value: commission.value }]
+      : []),
+    {
+      label: "Unallocated cash",
+      value: formatCurrency(model.leftoverCash, model.currency),
+    },
+  ];
 }
 
 /** Counts transactions per action for the card badge, such as "4 transactions · 2 sells". */
@@ -164,14 +174,18 @@ function rulesItems(
 ) {
   const rebalancing = plan.strategy === "rebalance";
   return [
-    { id: "strategy", label: "Strategy", value: strategyName[plan.strategy] },
+    {
+      id: "strategy",
+      label: "Investment path",
+      value: strategyName[plan.strategy],
+    },
     {
       id: "amount",
-      label: rebalancing ? "New money" : "Amount",
+      label: rebalancing ? "New money" : "Amount to invest",
       value: formatCurrency(plan.amount, currency),
     },
     ...(rebalancing
-      ? [{ id: "sells", label: "Sells", value: "Allowed" }]
+      ? [{ id: "sells", label: "Sales", value: "Allowed" }]
       : [
           {
             id: "budget",
@@ -181,10 +195,10 @@ function rulesItems(
         ]),
     {
       id: "fractional",
-      label: "Fractional",
+      label: "Fractional quantities",
       value: plan.wholeUnits ? "Off" : "On",
     },
-    { id: "commission", label: "Commission", value: commission },
+    { id: "commission", label: "Transaction fees", value: commission },
   ];
 }
 
@@ -314,7 +328,9 @@ function ProposalBody({
             Back to rules
           </Button>
         ),
-        primary: <Button onClick={onEditCommissions}>Edit commissions</Button>,
+        primary: (
+          <Button onClick={onEditCommissions}>Edit transaction fees</Button>
+        ),
       },
       "price-too-high": {
         secondary: (
@@ -389,85 +405,70 @@ function ProposalBody({
 
   return (
     <div className="ds-proposal ds-invest-flow">
-      <MetricStrip label="Proposal summary" metrics={model.metrics} />
-      {model.fundedBy ? (
-        // Not live: "ready" is the only announcement of this screen.
-        <Alert variant="info" role="note">
-          <Info aria-hidden size={18} />
-          <p className="ds-card__description">
-            {fundedByText(
-              model.fundedBy,
-              model.currency,
-              model.salesCommissionNotEstimated
-            )}
+      <section className="ds-proposal__review" aria-label="Proposal review">
+        <div className="ds-proposal__drift">
+          <span>{mode === "strategic" ? "Class drift" : "Total drift"}</span>
+          <strong>
+            <span>{formatPoints(model.driftBefore)}</span> →{" "}
+            <span>{formatPoints(model.driftAfter)}</span>
+          </strong>
+          <small>Before and after these transactions</small>
+        </div>
+        <DescriptionList
+          className="ds-proposal__funding"
+          aria-label="Funding and costs"
+          items={fundingAndCostItems(model)}
+        />
+        {model.salesCommissionNotEstimated &&
+        model.transactions.some(
+          (transaction) => transaction.action === "sell"
+        ) ? (
+          <p className="ds-proposal__note">
+            Sale commissions are not estimated.
           </p>
-        </Alert>
-      ) : null}
-      <div className="ds-proposal__layout">
-        <div className="ds-proposal__main">
-          <Card>
-            <CardHeader className="ds-proposal__card-heading">
-              <CardTitle>Proposed transactions</CardTitle>
-              <Badge variant={strategyBadge(model)}>{summarise(model)}</Badge>
-            </CardHeader>
-            <CardContent className="ds-proposal__card-body">
-              <ProposedTransactionCollection
-                transactions={model.transactions}
-                currency={model.currency}
-                groups={
-                  mode === "strategic" ? groupProposalByClass(model) : undefined
-                }
-              />
-              {model.salesCommissionNotEstimated &&
-              model.transactions.some((t) => t.action === "sell") ? (
-                <p className="ds-proposal__note">
-                  Sale commissions are not estimated.
-                </p>
-              ) : null}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent>
-              <AllocationAfterList rows={model.allocationAfter} mode={mode} />
-            </CardContent>
-          </Card>
-          <StickyActionBar
-            label="Proposal actions"
-            secondary={
-              <Button variant="link" onClick={onBack}>
-                Back to rules
-              </Button>
+        ) : null}
+      </section>
+      <Card className="ds-proposal__allocation">
+        <CardContent>
+          <AllocationAfterList rows={model.allocationAfter} mode={mode} />
+        </CardContent>
+      </Card>
+      <Card className="ds-proposal__transactions">
+        <CardHeader className="ds-proposal__card-heading">
+          <CardTitle>Proposed transactions</CardTitle>
+          <Badge variant={strategyBadge(model)}>{summarise(model)}</Badge>
+        </CardHeader>
+        <CardContent className="ds-proposal__card-body">
+          <ProposedTransactionCollection
+            transactions={model.transactions}
+            currency={model.currency}
+            groups={
+              mode === "strategic" ? groupProposalByClass(model) : undefined
             }
-            primary={<Button onClick={onUpdate}>Update portfolio</Button>}
           />
-        </div>
-        <div className="ds-proposal__aside">
-          <MetricCard
-            metric={{
-              label: "Drift",
-              value: `${formatPoints(model.driftBefore)} → ${formatPoints(model.driftAfter)}`,
-              context:
-                mode === "strategic"
-                  ? "Total distance from your class targets, before and after."
-                  : "Total distance from your targets, before and after.",
-            }}
+        </CardContent>
+      </Card>
+      <div className="ds-proposal__rules">
+        <details>
+          <summary>Your rules</summary>
+          <DescriptionList
+            aria-label="Your rules"
+            items={rulesItems(plan, model.currency, commissionSummary)}
           />
-          <Card density="compact">
-            <CardHeader className="ds-proposal__card-heading">
-              <CardTitle>Your rules</CardTitle>
-              <Button variant="link" size="sm" onClick={onChangeRules}>
-                Change
-              </Button>
-            </CardHeader>
-            <CardContent>
-              <DescriptionList
-                aria-label="Your rules"
-                items={rulesItems(plan, model.currency, commissionSummary)}
-              />
-            </CardContent>
-          </Card>
-        </div>
+        </details>
+        <Button variant="link" size="sm" onClick={onChangeRules}>
+          Change rules
+        </Button>
       </div>
+      <StickyActionBar
+        label="Proposal actions"
+        secondary={
+          <Button variant="link" onClick={onBack}>
+            Back to rules
+          </Button>
+        }
+        primary={<Button onClick={onUpdate}>Update portfolio</Button>}
+      />
     </div>
   );
 }

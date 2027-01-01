@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/design-system/styles/components.css"
+        ],
+        "createdAt": "2027-01-01T22:12:09.606Z",
+        "reason": "These class colors mark the first cell of square desktop table rows. The mobile cards use class dots."
+      }
+    ]
+  }
+}

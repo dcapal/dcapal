@@ -9,6 +9,7 @@ import {
 } from "./portfolio-format";
 import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { cn } from "../../lib/cn";
+import { AssetClassDot } from "./portfolio-asset-identity";
 import { PortfolioDriftBadge } from "./portfolio-asset-drift-badge";
 import {
   assetRegion,
@@ -31,7 +32,7 @@ export interface PortfolioAssetCardProps {
 }
 
 export interface AssetCardShellProps {
-  /** Colours the card's left rail. */
+  /** Sets the color of the asset class marker. */
   assetClass: AssetClass;
   /** Set when the card sits inside an asset-class card. */
   grouped?: boolean;
@@ -74,6 +75,7 @@ export function AssetCardShell({
       data-row-kind={rowKind}
     >
       <div className="ds-asset-card__heading">
+        {!grouped ? <AssetClassDot /> : null}
         <span className="ds-asset-card__name">{name}</span>
         <div className="ds-asset-card__trailing">{trailing}</div>
       </div>

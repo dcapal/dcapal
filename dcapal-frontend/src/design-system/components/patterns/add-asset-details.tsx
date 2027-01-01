@@ -34,6 +34,7 @@ export function AddAssetDetails({
   asset,
   allocationMethod,
   initialTargetWeight,
+  headingRef,
   feeSummary,
   onBack,
   onAdd,
@@ -42,6 +43,8 @@ export function AddAssetDetails({
   allocationMethod: AllocationMode;
   /** Suggested target, on the scale of {@link AddedPortfolioAsset.targetWeight}. */
   initialTargetWeight: number;
+  /** Receives focus when the investor selects a search result. */
+  headingRef?: React.Ref<HTMLHeadingElement>;
   /** Transaction fee summary and editor trigger, owned by the caller. */
   feeSummary: React.ReactNode;
   onBack: () => void;
@@ -62,7 +65,9 @@ export function AddAssetDetails({
       <div className="ds-add-asset-overlay__asset-heading">
         <div>
           <p className="ds-eyebrow">Selected asset</p>
-          <h2>{asset.name}</h2>
+          <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+            {asset.name}
+          </h2>
           <p>{formatAssetClass(asset)}</p>
         </div>
         <AssetTickerChip ticker={asset.ticker} />
@@ -89,7 +94,7 @@ export function AddAssetDetails({
           />
         </Field>
         <Field orientation="inline">
-          <FieldLabel htmlFor="asset-basis">Basis cost / PMC</FieldLabel>
+          <FieldLabel htmlFor="asset-basis">Average cost basis</FieldLabel>
           <InputWithSuffix
             id="asset-basis"
             inputMode="decimal"

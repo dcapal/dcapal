@@ -27,6 +27,7 @@ import {
 } from "./use-portfolio-setup";
 import { cn } from "../../lib/cn";
 import { formatResultCount, type ResultCountText } from "./result-count";
+import { PageHeader } from "./page-header";
 
 export type PortfolioSetupStepStatus = "complete" | "current" | "upcoming";
 export type PortfolioSetupStepId = "name" | "asset" | "weights";
@@ -98,7 +99,12 @@ function SetupAssetPick({
 function SetupNameFields({ setup }: { setup: PortfolioSetup }) {
   return (
     <div className="ds-setup-wizard__fields ds-setup-wizard__fields--name">
-      <FormField label="Portfolio name">
+      <FormField
+        label="Portfolio name"
+        description={
+          !setup.values.name.trim() ? "Enter a name to continue." : undefined
+        }
+      >
         <Input
           value={setup.values.name}
           placeholder="e.g. Long-term Growth"
@@ -152,7 +158,9 @@ function SetupAssetFields({
           value={query}
           placeholder="Ticker or name"
           autoComplete="off"
-          onChange={(event) => setup.update({ assetQuery: event.target.value })}
+          onChange={(event) =>
+            setup.update({ assetQuery: event.target.value, assetId: null })
+          }
         />
       </FormField>
       {/* Stays mounted so that each new result count is announced. */}
@@ -175,7 +183,8 @@ function SetupAssetFields({
             ))
           ) : (
             <p className="ds-setup-wizard__empty">
-              No asset matches &ldquo;{query.trim()}&rdquo;.
+              No assets match &ldquo;{query.trim()}&rdquo;. Try another name or
+              ticker.
             </p>
           )}
         </section>
@@ -185,7 +194,7 @@ function SetupAssetFields({
           aria-labelledby="setup-wizard-popular"
         >
           <p id="setup-wizard-popular" className="ds-setup-wizard__hint">
-            Or start from a popular pick
+            Popular assets
           </p>
           <div className="ds-setup-wizard__picks">
             {popularSetupAssets.map((asset) => (
@@ -284,7 +293,7 @@ export function PortfolioSetupWizard({
       <div className="ds-setup-wizard__top">
         <h2 id={titleId}>Set up your portfolio</h2>
         <span>
-          Step {setup.stepIndex + 1} of {steps.length} · about a minute
+          Step {setup.stepIndex + 1} of {steps.length}
         </span>
       </div>
       <ol className="ds-setup-wizard__steps" aria-label="Setup steps">
@@ -395,7 +404,10 @@ export function PortfolioSetupPage({
         <ArrowLeft aria-hidden />
         My portfolios
       </a>
-      <h1 className="ds-portfolio-setup-page__title">New portfolio</h1>
+      <PageHeader
+        title="New portfolio"
+        description="Choose a name and currency, then add your first asset and set its weight."
+      />
       <PortfolioSetupWizard setup={setup} resultCountText={resultCountText} />
       {setup.done ? (
         <p role="status" className="ds-portfolio-setup-page__done">

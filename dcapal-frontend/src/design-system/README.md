@@ -22,7 +22,7 @@ feature.
 
 The current direction follows the selected Editorial wealth-planner boards:
 
-- a shared warm-ivory canvas for pages, navigation, the portfolio rail, and footer;
+- a paper workspace with a warm global header and a subtle portfolio navigation row;
 - deep ink text with muted supporting text and quiet dividers;
 - rust primary actions, with separate positive, warning, information, and error colours;
 - compact cards, thin borders, small radii, and restrained elevation;
@@ -32,22 +32,21 @@ The current direction follows the selected Editorial wealth-planner boards:
 Use semantic tokens from `styles/` for every visual decision. Keep colour,
 spacing, radius, typography, and elevation values out of component files. The
 `dcapal-theme` scope protects existing application screens from changes to the
-new token layer. Do not add bottom navigation to portfolio journeys: on phones
-the top bar's "Open navigation menu" button opens the canonical portfolio
-drawer, and desktop uses the sidebar rail.
+new token layer. On phones the top bar's "Open navigation menu" button opens
+the portfolio drawer. Desktop uses a horizontal navigation row above the page.
 
 Card spacing is owned by the `Card` primitive. `CardContent` is padded when it
 stands alone; adjacent header, content, and footer slots remove only their
 shared interior edge. Use the finite `density="default" | "compact"` option
 when a board calls for a tighter card, not a one-off padding class.
 Use `variant="ghost"` for onboarding surfaces that should sit on the shared
-canvas without a raised card treatment. `PortfolioFooter` and
-`PortfolioWorkspaceSidebar` use the page canvas by default. The `warm` footer
-tone remains available for compatibility and resolves to that same canvas;
-pass `tone="dark"` only when the dark footer is intentional.
+canvas without a raised card treatment. `PortfolioFooter` supports a compact
+workspace variant and a sitemap variant. The `warm` footer tone remains
+available for compatibility and resolves to the page canvas. Pass
+`tone="dark"` only when the dark footer is intentional.
 
-`PortfolioWorkspaceSidebar` is the canonical portfolio navigation for both the
-desktop rail and mobile drawer. Portfolio identity uses the typed
+`PortfolioWorkspaceNavigation` provides the shared portfolio navigation for the
+desktop row and mobile drawer. Portfolio identity uses the typed
 `PortfolioIcon` registry and `PortfolioIconPicker`; do not pass arbitrary icon
 nodes or build a second picker inside a card.
 
@@ -56,7 +55,7 @@ inside the control; the unit is also part of the input's accessible
 description, alongside any description and error. Keep trigger values human-readable (for example, `Default`,
 `Fixed`, or `±5 pp`); internal enum values never appear in the interface. Add
 asset is an overview action that opens a dialog on desktop and a full-height
-drawer on mobile. It is not a sidebar item. On mobile, the top bar's menu
+drawer on mobile. It is a page action. On mobile, the top bar's menu
 button opens the shared navigation drawer; desktop never renders that button.
 
 ### Phone / desktop boundary
@@ -83,7 +82,7 @@ animation or movement transition needs its own opt-out there.
   (`FloatingActionMenu`, "Open page actions") at the bottom right; from 48rem
   the button is `display: none` and the page header carries the same actions.
 - The menu holds only the current page's actions, never navigation. Navigation
-  stays in the top bar menu button and the desktop rail.
+  stays in the top bar menu button and the desktop navigation row.
 - Open, it is a modal Base UI dialog: a dimmed scrim, pill actions (label then a
   circular icon, 44px tall) stacked above the button, the primary one in the
   primary colour, and the button turned into a close button in the same spot.
@@ -157,6 +156,10 @@ Search results and unpriced results use the shared neutral `AssetTickerChip`.
   In Simple mode a blank or unusable target weight also blocks saving.
 - The Add asset journey applies the same field rules and passes the entries to
   `onAssetAdded`.
+- `PortfolioValueHistory` shows the selected demo portfolio's value in quote
+  currency. A `SegmentedControl` filters dated observations to 1M, 3M, 6M or
+  12M and announces the displayed period. The Overview labels the history
+  as sample data and keeps it out of first-use states.
 
 ### Portfolio asset collection
 
@@ -365,10 +368,11 @@ journey, offered as a primary Add money and a secondary Rebalance button
 (`InvestmentPathActions`) in the page header, outside the `DriftOverview` card,
 and switched with a full-width segmented control across the plan's Budget and
 rules card. Invest layouts respond to the width of their own container (CSS
-container queries), not the viewport, because the portfolio sidebar narrows the
-main column; only the pinned mobile action bar follows the viewport. Metric
-values may wrap at a "→" but never inside a figure; copy says "transactions", never "orders". Its figures are static,
-so the optimizer is not needed to run Storybook.
+container queries), while the pinned mobile action bar follows the viewport.
+Ready proposals put the drift change and funding figures above the projected
+allocation, then show the proposed transactions. The rules remain available
+from the proposal summary. Metric values may wrap at a "→" between figures.
+The proposal uses static fixtures, so it can render without the optimizer.
 
 The Invest components take `mode: "simple" | "strategic"` (default `simple`,
 which keeps the flat asset lists). In Strategic allocation every step that lists

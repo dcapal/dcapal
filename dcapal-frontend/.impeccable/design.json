@@ -527,12 +527,11 @@
       "css": ".ds-field{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.375rem;font-size:.875rem;font-weight:500;color:oklch(25% 0.035 255)}.ds-input{min-height:2.5rem;padding:.375rem .625rem;border:1px solid oklch(64% 0.018 250);border-radius:.375rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font:inherit;font-weight:400}.ds-input:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}"
     },
     {
-      "name": "Value card",
+      "name": "Portfolio value summary",
       "kind": "card",
-      "refersTo": "card",
-      "description": "The first reading: what the portfolio is worth.",
-      "html": "<div class=\"ds-card\"><span>Current value</span><strong>€124,680.75</strong><em>+€612.18 (+0.49%) today</em></div>",
-      "css": ".ds-card{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.375rem;padding:1rem;border:1px solid oklch(88.5% 0.013 83);border-radius:.5rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);box-shadow:0 1px 2px oklch(25% 0.035 255 / 0.04),0 3px 8px oklch(25% 0.035 255 / 0.03);font-variant-numeric:tabular-nums}.ds-card span{font-size:.75rem;color:oklch(45% 0.025 255)}.ds-card strong{font-size:1.5rem;font-weight:650}.ds-card em{font-style:normal;font-size:.875rem;color:oklch(48% 0.13 158)}"
+      "description": "Current value, daily movement and available cash share one ruled summary.",
+      "html": "<section class=\"ds-overview-summary\" aria-label=\"Portfolio value\"><div><span>Current value</span><strong>€124,680.75</strong></div><div><span>Day change</span><strong class=\"ds-overview-summary__positive\">+€610.94 (+0.49%)</strong></div><div><span>Cash balance</span><strong>€14,825.16</strong></div></section>",
+      "css": ".ds-overview-summary{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.625rem;border-block:1px solid oklch(88.5% 0.013 83);padding-block:.875rem;color:oklch(25% 0.035 255);font-variant-numeric:tabular-nums}.ds-overview-summary div{display:grid;gap:.25rem}.ds-overview-summary div:first-child{grid-column:1/-1}.ds-overview-summary span{font-size:.875rem;color:oklch(45% 0.025 255)}.ds-overview-summary strong{font-size:1.125rem;font-weight:600}.ds-overview-summary div:first-child strong{font-size:2rem;font-weight:650}.ds-overview-summary__positive{color:oklch(48% 0.13 158)}"
     },
     {
       "name": "Drift badge",
@@ -545,14 +544,28 @@
     {
       "name": "Holding card",
       "kind": "card",
-      "description": "A holding on phones, edged in its class color.",
-      "html": "<div class=\"ds-holding\"><b>Vanguard FTSE All-World</b><span>VWCE · Equities</span><b>€3,522.77</b></div>",
-      "css": ".ds-holding{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.375rem;padding:.625rem .875rem;border:1px solid oklch(88.5% 0.013 83);border-left:4px solid oklch(61% 0.12 300);border-radius:.5rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font-size:.875rem;font-variant-numeric:tabular-nums}.ds-holding span{font-size:.75rem;color:oklch(45% 0.025 255)}"
+      "description": "A holding on phones with a class marker beside its name.",
+      "html": "<article class=\"ds-holding\"><strong><i class=\"ds-holding__class\" aria-hidden=\"true\"></i>Vanguard FTSE All-World</strong><div><span>VWCE · Equities</span><b>€43,425.73</b></div></article>",
+      "css": ".ds-holding{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.375rem;padding:.625rem .875rem;border:1px solid oklch(88.5% 0.013 83);border-radius:.5rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font-size:.875rem;font-variant-numeric:tabular-nums}.ds-holding strong{display:flex;align-items:center;gap:.375rem}.ds-holding__class{display:inline-block;flex:none;width:.625rem;height:.625rem;border-radius:50%;background:oklch(61% 0.12 300)}.ds-holding div{display:flex;justify-content:space-between;gap:.375rem}.ds-holding span{font-size:.75rem;color:oklch(45% 0.025 255)}"
+    },
+    {
+      "name": "Portfolio value history",
+      "kind": "custom",
+      "description": "Dated sample values with four calendar-month ranges.",
+      "html": "<section class=\"ds-value-history\" aria-labelledby=\"ds-history-title\"><header class=\"ds-value-history__header\"><div><h2 id=\"ds-history-title\">Portfolio value over time</h2><p>Sample history for this demo portfolio.</p></div><div class=\"ds-value-history__ranges\" role=\"group\" aria-label=\"History range\"><button class=\"ds-value-history__range\" type=\"button\">1M</button><button class=\"ds-value-history__range\" type=\"button\">3M</button><button class=\"ds-value-history__range\" type=\"button\" aria-pressed=\"true\">6M</button><button class=\"ds-value-history__range\" type=\"button\">12M</button></div></header><div class=\"ds-value-history__plot\" role=\"img\" aria-label=\"Sample portfolio value over six months\"><svg class=\"ds-value-history__line\" viewBox=\"0 0 320 110\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path class=\"ds-value-history__rules\" d=\"M0 10H320 M0 40H320 M0 70H320 M0 100H320\"/><path class=\"ds-value-history__trace\" d=\"M0 94L16 100L32 83L48 74L64 88L80 96L96 78L112 70L128 60L144 67L160 56L176 58L192 69L208 59L224 42L240 47L256 33L272 28L288 38L304 22L320 14\"/></svg></div></section>",
+      "css": ".ds-value-history{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.625rem;color:oklch(25% 0.035 255)}.ds-value-history__header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:.625rem}.ds-value-history__header h2{margin:0;font-size:1.125rem;font-weight:650}.ds-value-history__header p{margin:0;color:oklch(45% 0.025 255);font-size:.75rem}.ds-value-history__ranges{display:flex;gap:.125rem}.ds-value-history__range{min-height:2rem;padding:.25rem .5rem;border:1px solid transparent;border-radius:.375rem;background:transparent;color:oklch(45% 0.025 255);font:inherit;font-size:.75rem;font-weight:600;cursor:pointer}.ds-value-history__range:hover{color:oklch(25% 0.035 255)}.ds-value-history__range:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}.ds-value-history__range[aria-pressed=true]{background:oklch(95% 0.03 60);color:oklch(48% 0.16 37)}.ds-value-history__range:active{background:oklch(92% 0.03 60)}.ds-value-history__plot{min-height:9rem}.ds-value-history__line{display:block;width:100%;height:9rem}.ds-value-history__rules,.ds-value-history__trace{fill:none;vector-effect:non-scaling-stroke}.ds-value-history__rules{stroke:oklch(88.5% 0.013 83)}.ds-value-history__trace{stroke:oklch(25% 0.035 255);stroke-width:2}"
+    },
+    {
+      "name": "Portfolio navigation",
+      "kind": "nav",
+      "description": "The current portfolio page is underlined in rust in the desktop navigation row.",
+      "html": "<nav class=\"ds-portfolio-nav\" aria-label=\"Portfolio navigation\"><a href=\"/allocate?section=overview\" aria-current=\"page\">Overview</a><a href=\"/invest\">Invest</a><a href=\"/allocate?section=settings\">Portfolio settings</a><a href=\"/allocate?section=guidance\">Strategic guidance</a></nav>",
+      "css": ".ds-portfolio-nav{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:.625rem;padding-inline:.875rem;border-block-end:1px solid oklch(88.5% 0.013 83);background:oklch(97% 0.014 88);font-size:.875rem}.ds-portfolio-nav a{display:inline-flex;align-items:center;min-height:2.5rem;padding-inline:.25rem;border-block-end:2px solid transparent;color:oklch(45% 0.025 255);text-decoration:none}.ds-portfolio-nav a:hover,.ds-portfolio-nav a:active{color:oklch(48% 0.16 37)}.ds-portfolio-nav a:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}.ds-portfolio-nav a[aria-current=\"page\"]{border-block-end-color:oklch(48% 0.16 37);background:oklch(95% 0.03 60);color:oklch(48% 0.16 37);font-weight:600}"
     }
   ],
   "narrative": {
     "northStar": "The Calm Instrument",
-    "overview": "DcaPal is an instrument an investor consults to learn the condition of a\nportfolio, and then acts on. It reads precisely and without drama. The first\nreading is what the portfolio is worth now, the second is how it got there, and\nthe third is whether it still matches the plan. Drift is one of those readings.\nEach tool added over the portfolio's life is another face of the same\ninstrument, so no single feature owns the layout for good.\n\nThe surface is warm ivory with deep ink text, thin rules, small radii and barely\nany lift. Precision comes from aligned figures and clear order, and the warmth of\nthe paper keeps it personal. This is the system in `src/design-system/` and its\nStorybook. The older Tailwind screens are legacy and are not a reference.\n\nIt must never look like a trading terminal, a crypto hype page, a generic SaaS\ndashboard, or a bank portal.",
+    "overview": "DcaPal is an instrument an investor consults to learn the condition of a\nportfolio, and then acts on. It reads precisely and without drama. The first\nreading is what the portfolio is worth now, the second is how it got there, and\nthe third is whether it still matches the plan. Drift is one of those readings.\nEach tool added over the portfolio's life is another face of the same\ninstrument, so no single feature owns the layout for good.\n\nWarm paper, deep ink text, thin rules, and small radii define the workspace.\nThe warm top bar sits above a quieter navigation row and a paper work area.\nAligned figures and a clear reading order make the figures easy to scan. This is the system in `src/design-system/` and its\nStorybook. The older Tailwind screens are legacy and are not a reference.\n\nIt must never look like a trading terminal, a crypto hype page, a generic SaaS\ndashboard, or a bank portal.",
     "keyCharacteristics": [
       "Value first, history second, plan third.",
       "One rust action among calm neutrals.",
@@ -613,6 +626,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "9c9c85dedb4d7955a473bd2fb88ce63111117b189ed6dffd3a4366da272ddcae"
+    "digest": "70410e891179a0d9161e6768987e3ff2f0b18fa338bc4fbfa3b856074b2261c1"
   }
 }
