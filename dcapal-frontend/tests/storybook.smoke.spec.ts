@@ -3385,12 +3385,12 @@ test.describe("motion preferences", () => {
   test("reduced motion turns disclosure chevrons without animating", async ({
     page,
   }, testInfo) => {
-    const mobile = testInfo.project.name === "storybook-mobile";
+    const isMobile = testInfo.project.name === "storybook-mobile";
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openStory(
       page,
       "Compositions / Invest",
-      mobile ? "Proposal add money mobile" : "Proposal add money"
+      isMobile ? "Proposal add money mobile" : "Proposal add money"
     );
     const transaction = page
       .locator(".ds-transaction-toggle svg")
@@ -3402,13 +3402,13 @@ test.describe("motion preferences", () => {
     await openStory(
       page,
       "Compositions / Portfolio overview",
-      mobile
+      isMobile
         ? "Portfolio overview strategic mobile"
         : "Portfolio overview strategic"
     );
     const group = page
       .locator(
-        mobile ? ".ds-asset-group-card__toggle svg" : ".ds-table__toggle svg"
+        isMobile ? ".ds-asset-group-card__toggle svg" : ".ds-table__toggle svg"
       )
       .first();
     await expect(group).toBeVisible();
@@ -3424,10 +3424,11 @@ test.describe("layout width", () => {
    * THEN only the table wrapper scrolls sideways, never the page, and the
    * wrapper's hidden-columns flag follows its scroll position.
    */
-  for (const [title, name] of [
-    ["Compositions / Edit and remove asset", "Edit details"],
-    ["Compositions / Portfolio overview", "Populated"],
-  ]) {
+  // The overview table only outgrows its wrapper on a narrower desktop.
+  for (const [title, name, width] of [
+    ["Compositions / Edit and remove asset", "Edit details", 1280],
+    ["Compositions / Portfolio overview", "Populated", 800],
+  ] as const) {
     test(`holdings table never scrolls the page sideways: ${name}`, async ({
       page,
     }, testInfo) => {
@@ -3435,6 +3436,7 @@ test.describe("layout width", () => {
         testInfo.project.name === "storybook-mobile",
         "Desktop only: phones show cards."
       );
+      await page.setViewportSize({ width, height: 720 });
       await openStory(page, title, name);
       const wrap = page.locator(".ds-table-wrap").first();
       await expect(wrap).toBeVisible();
@@ -3455,12 +3457,7 @@ test.describe("layout width", () => {
           );
         })
       ).toBeLessThanOrEqual(1);
-      const hiddenColumns = await wrap.evaluate(
-        (node) => node.scrollWidth - node.clientWidth > 1
-      );
-      expect(await wrap.getAttribute("data-overflow-end")).toBe(
-        hiddenColumns ? "true" : null
-      );
+      await expect(wrap).toHaveAttribute("data-overflow-end", "true");
       await wrap.evaluate((node) => (node.scrollLeft = node.scrollWidth));
       await expect(wrap).not.toHaveAttribute("data-overflow-end", "true");
     });
