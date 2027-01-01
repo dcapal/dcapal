@@ -1,0 +1,64 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio with a drift band of 2 percent and use-all-budget on, worth 990 EUR with 10 EUR to invest, where ON_TARGET holds exactly its 400 EUR target, OVER is 10 EUR above its target but within the band, and UNDER is 20 EUR below its target but its whole unit costs 40 EUR. WHEN the portfolio is rebalanced. THEN ON_TARGET, which is not over-allocated, stays open to the leftover and buys 10 EUR, OVER is held within the band, UNDER is blocked by its price, and no cash is left. With selling off an asset exactly on target is not bought.",
+  "input": {
+    "version": 1,
+    "budget": 10,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 2,
+    "useAllBudget": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": { "provider": "test", "symbol": "ON_TARGET" },
+        "quantity": 400,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 40
+      },
+      {
+        "id": { "provider": "test", "symbol": "OVER" },
+        "quantity": 310,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": { "provider": "test", "symbol": "UNDER" },
+        "quantity": 7,
+        "price": 40,
+        "unit": "wholeOnly",
+        "targetWeight": 30
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "assets": [
+      {
+        "id": { "provider": "test", "symbol": "ON_TARGET" },
+        "action": "buy",
+        "tradeQuantity": 10,
+        "tradeValue": 10
+      },
+      {
+        "id": { "provider": "test", "symbol": "OVER" },
+        "action": "hold",
+        "reasonCodes": ["withinDriftBand"]
+      },
+      {
+        "id": { "provider": "test", "symbol": "UNDER" },
+        "action": "blocked",
+        "reasonCodes": ["priceTooHigh"]
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0,
+      "allocatedBudget": 10,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}
