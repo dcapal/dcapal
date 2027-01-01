@@ -55,7 +55,8 @@ assuming a feature exists.
 - Current value, day change, quote currency, and price date.
 - Holdings with quantity, price, value, target and current weight, and drift,
   groupable by asset class.
-- Drift diagnostics that explain which band was crossed and offer a next step.
+- Drift diagnostics that explain what is outside the drift band and offer a next
+  step.
 - Model performance history over 1Y, 3Y, 5Y, or Max, available to registered users.
 
 ### Holding management
@@ -68,7 +69,7 @@ assuming a feature exists.
 
 ### Portfolio settings
 
-- Name, quote currency, fee defaults, and drift bands per asset class and asset.
+- Name, quote currency, fee defaults, and one portfolio-wide drift band.
 - Simple targeting (absolute weight per asset) or Strategic targeting (asset-class
   weights, then relative weights within each class).
 - Optional, educational guidance from The Bull v1, previewed and applied only when
