@@ -1,3 +1,7 @@
+use super::request_diagnostics::{
+    log_provider_price_failure, log_provider_request_failure, log_rquest_error_without_uri,
+    log_unsuccessful_provider_response, url_without_query,
+};
 use std::{
     collections::HashMap,
     num::NonZeroU32,
@@ -193,7 +197,17 @@ impl YahooProvider {
                 record_yahoo_limiter_wait(start.elapsed());
             }
         }
-        let response = self.http.get(url).timeout(timeout).send().await?;
+        let response = self
+            .http
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| log_rquest_error_without_uri("yahoo", url, e))?;
+        if !response.status().is_success() && !matches!(response.status().as_u16(), 400 | 404 | 422)
+        {
+            log_unsuccessful_provider_response("yahoo", url, response.status().as_u16());
+        }
         record_yahoo_upstream_response(response.status());
         Ok(response)
     }
@@ -264,12 +278,13 @@ impl YahooProvider {
             .map_err(PriceFailure::malformed)?;
 
         debug!(
-            url = url.as_str(),
+            endpoint = url_without_query(url.as_str()),
             "Fetching {} OHLC candlestick for '{}' in range [{}, {}]", freq, symbol, r_lo, r_hi
         );
 
         let (status, body) = self.read_body(url.as_str(), REQUEST_TIMEOUT).await?;
-        Ok(parse_chart_price(status, &body)?)
+        Ok(parse_chart_price(status, &body)
+            .inspect_err(|e| log_provider_price_failure("yahoo", url.as_str(), e))?)
     }
 
     /// Sends a waiting GET and reads the whole reply, mapping transport problems to failures.
@@ -283,10 +298,11 @@ impl YahooProvider {
             .await
             .map_err(|e| call_error_of(&e))?;
         let status = response.status().as_u16();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| call_error_of(&GetError::Request(e)))?;
+        let body = response.bytes().await.map_err(|e| {
+            call_error_of(&GetError::Request(log_rquest_error_without_uri(
+                "yahoo", url, e,
+            )))
+        })?;
         Ok((status, body.to_vec()))
     }
 
@@ -404,26 +420,32 @@ impl YahooProvider {
                 .await
                 .map_err(|e| AssetProviderError::Unavailable(Box::new(e)))?;
             let status = response.status().as_u16();
-            let body = response
-                .bytes()
-                .await
-                .map_err(|e| AssetProviderError::Unavailable(Box::new(e)))?;
+            let body = response.bytes().await.map_err(|e| {
+                AssetProviderError::Unavailable(Box::new(log_rquest_error_without_uri(
+                    "yahoo",
+                    url.as_str(),
+                    e,
+                )))
+            })?;
             Ok::<_, AssetProviderError>((status, body))
         })
         .await
-        .map_err(|e| AssetProviderError::Unavailable(Box::new(e)))??;
+        .map_err(|e| {
+            log_provider_request_failure("yahoo", url.as_str(), &e);
+            AssetProviderError::Unavailable(Box::new(e))
+        })??;
 
         // Yahoo reports real display names, so they may replace cached ones.
         // The same reply carries the latest price; a reply without a usable one still
         // resolves the asset, which is then stored without a first price.
         let first_quote = parse_listed_quote(status, &body).ok();
-        Ok(
-            parse_lookup_response(asset, status, &body)?.map(|asset| ProviderAsset {
+        Ok(parse_lookup_response(asset, status, &body)
+            .inspect_err(|e| log_provider_request_failure("yahoo", url.as_str(), e))?
+            .map(|asset| ProviderAsset {
                 asset,
                 name_authoritative: true,
                 first_quote,
-            }),
-        )
+            }))
     }
 }
 
@@ -578,16 +600,22 @@ impl YahooProvider {
                     other => SearchCallError::Call(call_error_of(&other)),
                 })?;
             let status = response.status().as_u16();
-            let body = response
-                .bytes()
-                .await
-                .map_err(|e| SearchCallError::Call(call_error_of(&GetError::Request(e))))?;
+            let body = response.bytes().await.map_err(|e| {
+                SearchCallError::Call(call_error_of(&GetError::Request(
+                    log_rquest_error_without_uri("yahoo", url.as_str(), e),
+                )))
+            })?;
             Ok::<_, SearchCallError>((status, body))
         })
         .await
-        .map_err(|_| SearchCallError::Call(PriceCallError::timeout("Yahoo search timed out")))??;
+        .map_err(|e| {
+            log_provider_request_failure("yahoo", url.as_str(), e);
+            SearchCallError::Call(PriceCallError::timeout("Yahoo search timed out"))
+        })??;
 
-        parse_search_response(status, &body).map_err(|f| SearchCallError::Call(f.into()))
+        parse_search_response(status, &body)
+            .inspect_err(|e| log_provider_price_failure("yahoo", url.as_str(), e))
+            .map_err(|f| SearchCallError::Call(f.into()))
     }
 }
 
@@ -711,12 +739,16 @@ impl YahooProvider {
             .await
             .map_err(|e| call_error_of(&e))?;
         let status = response.status().as_u16();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| call_error_of(&GetError::Request(e)))?;
+        let body = response.bytes().await.map_err(|e| {
+            call_error_of(&GetError::Request(log_rquest_error_without_uri(
+                "yahoo",
+                url.as_str(),
+                e,
+            )))
+        })?;
 
-        Ok(parse_listed_quote(status, &body)?)
+        Ok(parse_listed_quote(status, &body)
+            .inspect_err(|e| log_provider_price_failure("yahoo", url.as_str(), e))?)
     }
 }
 
