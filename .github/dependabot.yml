@@ -5,27 +5,23 @@
 
 version: 2
 updates:
-  # Enable version updates for cargo
+  # Keep security updates for Cargo while disabling routine version update PRs.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
-    # Allow up to 10 open pull requests
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     labels:
       - "A-backend"
       - "A-optimizer"
       - "C-dependency"
 
-    # Enable version updates for npm
+  # Keep security updates for npm while disabling routine version update PRs.
   - package-ecosystem: "npm"
-    # Look for the root workspace manifest and lockfile.
     directory: "/"
-    # Check the npm registry for updates every day (weekdays)
     schedule:
       interval: "weekly"
-    # Allow up to 10 open pull requests
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     ignore:
       - dependency-name: "dcapal-optimizer-wasm"
     labels:

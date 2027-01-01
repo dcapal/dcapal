@@ -140,6 +140,24 @@ jobs:
       - name: Audit backend dependencies
         run: cargo audit
 
+  backend-outdated:
+    name: check:outdated:backend
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+          rustflags: ""
+      - name: Install cargo-outdated
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-outdated
+
+      - name: List outdated Cargo workspace dependencies
+        run: cargo outdated --workspace --root-deps-only
+
   optimizer-lint:
     name: check:lint:optimizer
     runs-on: ubuntu-latest
@@ -282,6 +300,33 @@ jobs:
 
       - name: Audit frontend dependencies
         run: pnpm audit
+
+  frontend-outdated:
+    name: check:outdated:frontend
+    runs-on: ubuntu-slim
+    continue-on-error: true
+    needs: optimizer-build-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      # The generated package is a local dependency and must exist before pnpm install.
+      - name: Download dcapal-optimizer-wasm pkg
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dcapal-optimizer-wasm-pkg
+          path: dcapal-optimizer-wasm/pkg
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: List outdated pnpm workspace dependencies
+        run: pnpm outdated --recursive
 
   frontend-build-test:
     name: build:test:frontend
