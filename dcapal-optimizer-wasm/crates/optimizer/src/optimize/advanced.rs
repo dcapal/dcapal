@@ -23,19 +23,10 @@ pub struct ProblemOptions {
     pub assets: BTreeMap<AssetId, ProblemAsset>,
     pub budget: Decimal,
     pub fees: TransactionFees,
-    pub is_buy_only: bool,
     pub use_all_budget: bool,
-    /// Portfolio-wide drift band as a fraction of the projected portfolio value.
-    /// `None` disables selling, whatever `is_buy_only` says.
-    pub drift_band: Option<Decimal>,
-}
-
-impl ProblemOptions {
-    /// The drift band to sell with (a fraction of the projected portfolio
-    /// value), or `None` when selling is off: buy-only, or no drift band set.
-    fn selling_band(&self) -> Option<Decimal> {
-        self.drift_band.filter(|_| !self.is_buy_only)
-    }
+    /// The drift band to sell with, as a fraction of the projected portfolio
+    /// value. `None` when selling is off: buy-only, or no drift band set.
+    pub selling_band: Option<Decimal>,
 }
 
 /// An asset to allocate to. `target_weight` is an absolute weight expressed as
@@ -206,10 +197,10 @@ impl Problem {
         // New portfolio amount
         let pfolio_amount = self.options.current_pfolio_amount + self.options.budget;
 
-        // Without a selling band (buy-only, or no drift band) no quantity ever
-        // decreases. Otherwise the over-allocated assets beyond the band are
-        // sold first, and their gross proceeds fund the buys.
-        let sold_amount = match self.options.selling_band() {
+        // Without a selling band no quantity ever decreases. Otherwise the
+        // over-allocated assets beyond the band are sold first, and their gross
+        // proceeds fund the buys.
+        let sold_amount = match self.options.selling_band {
             None => {
                 close_fully_allocated_assets(&mut solution.assets);
                 Decimal::ZERO
@@ -963,9 +954,8 @@ mod tests {
             assets,
             budget,
             fees: TransactionFees::default(),
-            is_buy_only,
             use_all_budget,
-            drift_band: Some(Decimal::ZERO),
+            selling_band: (!is_buy_only).then_some(Decimal::ZERO),
         };
 
         (Problem::new(options), vec![vwce, aggh])
@@ -1024,9 +1014,8 @@ mod tests {
             assets,
             budget,
             fees: TransactionFees::default(),
-            is_buy_only,
             use_all_budget,
-            drift_band: Some(Decimal::ZERO),
+            selling_band: (!is_buy_only).then_some(Decimal::ZERO),
         };
 
         (Problem::new(options), vec![vwce, aggh])
@@ -1129,9 +1118,8 @@ mod tests {
             ]),
             budget: Decimal::ZERO,
             fees: TransactionFees::default(),
-            is_buy_only: false,
             use_all_budget: false,
-            drift_band: Some(Decimal::ZERO),
+            selling_band: Some(Decimal::ZERO),
         });
 
         let solution = problem.solve();
