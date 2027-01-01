@@ -316,49 +316,24 @@ impl Problem {
             let mut freed_budget =
                 check_fully_allocated_assets(&mut open_assets, budget_left, pfolio_fees);
 
-            // If previous step freed some budget, do another round of allocation
-            // unconditionally. Otherwise, try to break ties or exit
-            if freed_budget == Decimal::ZERO {
-                // Unblock ties if necessary
-                if !is_negligible(budget_left) && is_all_unallocated {
-                    freed_budget += unblock_ties(&mut open_assets, pfolio_fees);
-                }
+            // Nothing was allocated nor freed, as there was nothing left to
+            // allocate: only the fee impact of the open assets is left to check
+            if freed_budget == Decimal::ZERO && is_negligible(budget_left) {
+                freed_budget = reject_costly_buys(&mut open_assets, budget_left, pfolio_fees);
 
-                // Check remaining budget
-                let was_negligible = is_negligible(budget_left);
-                *budget_left = budget_left_next + freed_budget;
-                if was_negligible && is_negligible(budget_left) {
-                    // Check fee impact for open assets, whole-unit ones first: one
-                    // that is still open costs less than the negligible budget, so
-                    // it may hold a tiny allocation that only drags the fee impact
-                    // up. Free the fractional ones only if that was not enough.
-                    freed_budget = Decimal::ZERO;
-                    for whole in [true, false] {
-                        for asset in &mut open_assets {
-                            if asset.is_whole_shares == whole
-                                && is_fee_impact_too_high(asset, pfolio_fees)
-                            {
-                                let freed = deallocate_asset_fee_too_high(asset, pfolio_fees);
-                                freed_budget += freed;
-                                *budget_left += freed;
-                            }
-                        }
-                        if !is_negligible(budget_left) {
-                            break;
-                        }
+                if is_negligible(budget_left) {
+                    for asset in &mut open_assets {
+                        asset.state = SolutionState::FullyAllocated;
                     }
-
-                    if is_negligible(budget_left) {
-                        for asset in &mut open_assets {
-                            if asset.state != SolutionState::FeesTooHigh {
-                                asset.state = SolutionState::FullyAllocated;
-                            }
-                        }
-                        break;
-                    }
+                    break;
                 }
             } else {
-                *budget_left = budget_left_next + freed_budget
+                // If the previous step freed some budget, do another round of
+                // allocation unconditionally. Otherwise, try to break ties
+                if freed_budget == Decimal::ZERO && is_all_unallocated {
+                    freed_budget = unblock_ties(&mut open_assets, pfolio_fees);
+                }
+                *budget_left = budget_left_next + freed_budget;
             }
 
             // Refresh open_assets
@@ -585,9 +560,7 @@ fn check_fully_allocated_assets(
         }();
 
         if to_remove {
-            if is_fee_impact_too_high(asset, fees) {
-                freed_budget += deallocate_asset_fee_too_high(asset, fees);
-            }
+            freed_budget += reject_if_fee_too_high(asset, fees);
             open_assets.remove(i);
         } else {
             i += 1;
@@ -618,40 +591,36 @@ fn unblock_ties(open_assets: &mut Vec<&mut Asset>, fees: &TransactionFees) -> De
         let asset = &mut open_assets[idx];
         asset.state = SolutionState::TieBreaker;
 
-        if is_fee_impact_too_high(asset, fees) {
-            freed_budget = deallocate_asset_fee_too_high(asset, fees);
-        }
-
+        freed_budget = reject_if_fee_too_high(asset, fees);
         open_assets.remove(idx);
     }
 
     freed_budget
 }
 
-fn is_fee_impact_too_high(asset: &Asset, general_fees: &TransactionFees) -> bool {
+/// Drop the candidate buy of `asset` if its fee impact exceeds the accepted
+/// maximum, keeping it aside as its theoretical allocation. Returns the cash
+/// this frees, zero when the asset keeps its buy.
+fn reject_if_fee_too_high(asset: &mut Asset, general_fees: &TransactionFees) -> Decimal {
     let allocated = asset.get_allocated_amount();
     if allocated <= Decimal::ZERO {
-        return false;
+        return Decimal::ZERO;
     }
 
     let fees = asset.compute_fee(&allocated, general_fees);
     let impact = (fees / allocated).round_dp(PERCENTAGE_DECIMALS);
+    let max_fee_impact = asset.get_max_fee_impact(general_fees);
 
-    debug!(
-        "allocated={allocated} fees={fees} impact={impact} max_fee_impact={}",
-        asset.get_max_fee_impact(general_fees)
-    );
+    debug!("allocated={allocated} fees={fees} impact={impact} max_fee_impact={max_fee_impact}");
 
-    impact > asset.get_max_fee_impact(general_fees)
-}
-
-fn deallocate_asset_fee_too_high(asset: &mut Asset, general_fees: &TransactionFees) -> Decimal {
-    let allocated = asset.get_allocated_amount();
+    if impact <= max_fee_impact {
+        return Decimal::ZERO;
+    }
 
     asset.theo_alloc.replace(TheoreticalAllocation {
         shares: asset.shares,
         amount: asset.amount,
-        fees: asset.compute_fee(&allocated, general_fees),
+        fees,
     });
 
     asset.amount = asset.current_amount;
@@ -660,6 +629,37 @@ fn deallocate_asset_fee_too_high(asset: &mut Asset, general_fees: &TransactionFe
     asset.state = SolutionState::FeesTooHigh;
 
     allocated
+}
+
+/// Check the fee impact of the open assets when the cash left is negligible,
+/// adding what the rejected buys free to `cash`. Rejected assets leave the open
+/// set. Whole-unit assets go first: one that is still open costs less than the
+/// negligible budget, so it may hold a tiny allocation that only drags the fee
+/// impact up. Fractional ones are checked only if that freed too little.
+/// Returns the cash freed.
+fn reject_costly_buys(
+    open_assets: &mut Vec<&mut Asset>,
+    cash: &mut Decimal,
+    fees: &TransactionFees,
+) -> Decimal {
+    let mut freed_budget = Decimal::ZERO;
+
+    for whole in [true, false] {
+        open_assets.retain_mut(|asset| {
+            if asset.is_whole_shares != whole {
+                return true;
+            }
+            let freed = reject_if_fee_too_high(asset, fees);
+            freed_budget += freed;
+            *cash += freed;
+            freed.is_zero()
+        });
+        if !is_negligible(cash) {
+            break;
+        }
+    }
+
+    freed_budget
 }
 
 #[cfg(test)]
