@@ -414,13 +414,62 @@ test("portfolio index colours each figure by its sign", async ({ page }) => {
     /positive|negative/
   );
 
-  // Skips a known gap outside the colour contract: the card link's "Open …"
-  // name omits its visible figures.
   const results = await new AxeBuilder({ page })
     .include("#storybook-root")
-    .disableRules(["label-content-name-mismatch"])
     .analyze();
   expect(results.violations).toEqual([]);
+});
+
+/**
+ * GIVEN the populated portfolio index,
+ * WHEN a user points at a card's figures, tabs to its link or opens its icon
+ * picker,
+ * THEN the link is named after the Portfolio alone, covers the figures, rings
+ * the card on focus and leaves the icon picker clickable.
+ */
+test("portfolio card is one link that leaves its figures readable", async ({
+  page,
+}) => {
+  const storyId = await findStory(
+    page,
+    "Patterns / Portfolio",
+    "My Portfolios Populated"
+  );
+  await page.goto(`/iframe.html?id=${storyId}&viewMode=story`);
+
+  const link = page.getByRole("link", { name: "Core portfolio", exact: true });
+  await expect(link).toHaveText("Core portfolio");
+
+  const currentValue = page.getByText("€124,680.75");
+  await currentValue.scrollIntoViewIfNeeded();
+  const currentValueBox = await currentValue.boundingBox();
+  if (!currentValueBox) throw new Error("The current value is not rendered");
+  const clickTargetText = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x, y)?.textContent?.trim(),
+    [
+      currentValueBox.x + currentValueBox.width / 2,
+      currentValueBox.y + currentValueBox.height / 2,
+    ]
+  );
+  expect(clickTargetText).toBe("Core portfolio");
+
+  // Reach the link from the keyboard so that the focus ring is drawn.
+  await expect(async () => {
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused({ timeout: 100 });
+  }).toPass();
+  expect(
+    await link.evaluate(
+      (element) => getComputedStyle(element, "::after").outlineStyle
+    )
+  ).toBe("solid");
+
+  await page
+    .getByRole("button", { name: "Customize icon for Core portfolio" })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "Portfolio icon choices" })
+  ).toBeVisible();
 });
 
 test("new asset edit keeps select labels and popup geometry aligned", async ({

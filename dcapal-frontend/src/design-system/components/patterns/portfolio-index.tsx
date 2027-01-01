@@ -43,7 +43,12 @@ function trendClassName(trend: PortfolioMetric["trend"]) {
   );
 }
 
-/** A selectable portfolio summary that works as the global index entry point. */
+/**
+ * A selectable portfolio summary that works as the global index entry point.
+ *
+ * The whole card activates the link, which is named after the portfolio alone
+ * so that assistive technology reads the figures as ordinary content.
+ */
 export function PortfolioSummaryCard({
   portfolio,
   onSelect,
@@ -55,53 +60,54 @@ export function PortfolioSummaryCard({
   return (
     <Card className="ds-portfolio-summary-card">
       <CardContent className="ds-portfolio-summary-card__content">
-        <a
-          className="ds-portfolio-summary-card__surface"
-          href={portfolio.href ?? `/allocate?portfolio=${portfolio.id}`}
-          aria-label={`Open ${portfolio.name}`}
-          onClick={activate}
-        >
-          <div className="ds-portfolio-summary-card__header">
-            <div className="ds-portfolio-summary-card__identity">
-              <span className="ds-portfolio-summary-card__icon" aria-hidden>
-                <PortfolioIcon id={portfolio.icon} strokeWidth={1.8} />
-              </span>
-              <div>
-                <h2>{portfolio.name}</h2>
-                <p>{portfolio.description}</p>
-              </div>
-            </div>
-          </div>
-          <div className="ds-portfolio-summary-card__metrics">
-            <div>
-              <span>Current value</span>
-              <strong>{portfolio.currentValue}</strong>
-              <em className={trendClassName(portfolio.dailyChangeTrend)}>
-                {portfolio.dailyChange} ({portfolio.dailyChangePercent})
-              </em>
-              <small>Since previous close</small>
-            </div>
-            <div>
-              <span>Total return</span>
-              <strong className={trendClassName(portfolio.totalReturnTrend)}>
-                {portfolio.totalReturn}
-              </strong>
-              <em className={trendClassName(portfolio.totalReturnTrend)}>
-                ({portfolio.totalReturnPercent})
-              </em>
-              <small>Since inception</small>
-            </div>
-          </div>
-          <div className="ds-portfolio-summary-card__footer">
-            <span>
-              Last updated <strong>{portfolio.lastUpdated}</strong>
+        <div className="ds-portfolio-summary-card__header">
+          <div className="ds-portfolio-summary-card__identity">
+            <span className="ds-portfolio-summary-card__icon" aria-hidden>
+              <PortfolioIcon id={portfolio.icon} strokeWidth={1.8} />
             </span>
-            <span>
-              Allocation <strong>{portfolio.allocationLabel}</strong>
-              <small>{portfolio.allocationDetail}</small>
-            </span>
+            <div>
+              <h2>
+                <a
+                  className="ds-portfolio-summary-card__link"
+                  href={portfolio.href ?? `/allocate?portfolio=${portfolio.id}`}
+                  onClick={activate}
+                >
+                  {portfolio.name}
+                </a>
+              </h2>
+              <p>{portfolio.description}</p>
+            </div>
           </div>
-        </a>
+        </div>
+        <div className="ds-portfolio-summary-card__metrics">
+          <div>
+            <span>Current value</span>
+            <strong>{portfolio.currentValue}</strong>
+            <em className={trendClassName(portfolio.dailyChangeTrend)}>
+              {portfolio.dailyChange} ({portfolio.dailyChangePercent})
+            </em>
+            <small>Since previous close</small>
+          </div>
+          <div>
+            <span>Total return</span>
+            <strong className={trendClassName(portfolio.totalReturnTrend)}>
+              {portfolio.totalReturn}
+            </strong>
+            <em className={trendClassName(portfolio.totalReturnTrend)}>
+              ({portfolio.totalReturnPercent})
+            </em>
+            <small>Since inception</small>
+          </div>
+        </div>
+        <div className="ds-portfolio-summary-card__footer">
+          <span>
+            Last updated <strong>{portfolio.lastUpdated}</strong>
+          </span>
+          <span>
+            Allocation <strong>{portfolio.allocationLabel}</strong>
+            <small>{portfolio.allocationDetail}</small>
+          </span>
+        </div>
       </CardContent>
       {onIconChange ? (
         <PortfolioIconPicker
