@@ -326,6 +326,8 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: List outdated pnpm workspace dependencies
+        # pnpm exits with status 1 when it reports outdated packages.
+        continue-on-error: true
         run: pnpm outdated --recursive
 
   frontend-build-test:
