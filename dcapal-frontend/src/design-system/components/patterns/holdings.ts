@@ -34,15 +34,15 @@ export function readHoldingInput(raw: string): {
  */
 export function withHoldingEdits(
   assets: readonly PortfolioAsset[],
-  holdings: Readonly<Record<string, HoldingEdit>>
+  edits: Readonly<Record<string, HoldingEdit>>
 ): PortfolioAsset[] {
   let isRevalued = false;
   const edited = assets.map((asset) => {
-    const holding = holdings[asset.id];
-    if (!holding) return asset;
-    if (holding.quantity === asset.quantity) return { ...asset, ...holding };
+    const edit = edits[asset.id];
+    if (!edit) return asset;
+    if (edit.quantity === asset.quantity) return { ...asset, ...edit };
     isRevalued = true;
-    return { ...asset, ...holding, value: holding.quantity * asset.price };
+    return { ...asset, ...edit, value: edit.quantity * asset.price };
   });
   if (!isRevalued) return edited;
 
@@ -55,16 +55,14 @@ export function withHoldingEdits(
 
 /** Keeps the holdings saved during a demo journey and applies them to the assets. */
 export function useEditedHoldings(baseAssets: readonly PortfolioAsset[]) {
-  const [holdings, setHoldings] = React.useState<Record<string, HoldingEdit>>(
-    {}
-  );
+  const [edits, setEdits] = React.useState<Record<string, HoldingEdit>>({});
   const assets = React.useMemo(
-    () => withHoldingEdits(baseAssets, holdings),
-    [baseAssets, holdings]
+    () => withHoldingEdits(baseAssets, edits),
+    [baseAssets, edits]
   );
   const saveHoldingEdit = React.useCallback(
-    (assetId: string, holding: HoldingEdit) =>
-      setHoldings((current) => ({ ...current, [assetId]: holding })),
+    (assetId: string, edit: HoldingEdit) =>
+      setEdits((current) => ({ ...current, [assetId]: edit })),
     []
   );
   return { assets, saveHoldingEdit };
