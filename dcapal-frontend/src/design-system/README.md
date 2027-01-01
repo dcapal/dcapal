@@ -150,8 +150,8 @@ Search results and unpriced results use the shared neutral `AssetTickerChip`.
   `onCurrencyChange`; the caller answers by passing the new `currency` together
   with converted `data`, so amounts are never relabelled.
 - `EditPortfolioAssetDialog` calls `onSave` with the target weight, quantity and
-  cost basis together. Quantity and cost basis accept a comma, and unusable text
-  blocks saving; a blank cost basis means none.
+  cost basis together. Quantity and cost basis accept a decimal comma; unusable
+  or ambiguous text such as `1,000` blocks saving; a blank cost basis means none.
 
 ### Portfolio asset collection
 

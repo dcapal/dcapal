@@ -11,16 +11,26 @@ export interface HoldingEdit {
 /** Message for a holding field that is not a number of zero or more. */
 export const HOLDING_INPUT_ERROR = "Enter a number of 0 or more.";
 
+/** Message for text such as "1,000", which could be one or a thousand. */
+export const AMBIGUOUS_COMMA_ERROR =
+  "Use a point for decimals and no thousands separator.";
+
 /**
- * Reads a holding field, accepting a comma as the decimal separator. Blank text
- * has no value and no error; any other unusable text has no value and an error.
+ * Reads a holding field, accepting a comma as the decimal separator unless the
+ * text could also be a grouped thousand. Blank text has no value and no error;
+ * any other unusable text has no value and an error.
  */
 export function readHoldingInput(raw: string): {
   value: number | undefined;
   error: string | null;
 } {
-  const text = raw.trim().replace(",", ".");
-  if (text === "") return { value: undefined, error: null };
+  const trimmed = raw.trim();
+  if (trimmed === "") return { value: undefined, error: null };
+  // A leading zero rules out thousands, so "0,125" stays a decimal.
+  if (/^[1-9]\d{0,2},\d{3}$/.test(trimmed)) {
+    return { value: undefined, error: AMBIGUOUS_COMMA_ERROR };
+  }
+  const text = trimmed.replace(",", ".");
   const value = Number(text);
   return Number.isFinite(value) && value >= 0
     ? { value, error: null }

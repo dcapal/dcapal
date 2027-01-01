@@ -112,7 +112,9 @@ export function EditPortfolioAssetDialog({
   // A quantity is required; a blank cost basis means the investor has none.
   const quantity = readHoldingInput(quantityDraft);
   const quantityError =
-    quantity.value === undefined ? HOLDING_INPUT_ERROR : null;
+    quantity.value === undefined
+      ? (quantity.error ?? HOLDING_INPUT_ERROR)
+      : null;
   const basis =
     basisDraft === initialBasis
       ? { value: asset.averageCostBasis, error: null }

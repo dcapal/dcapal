@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { portfolioAssets } from "../../fixtures/portfolio";
 import {
+  AMBIGUOUS_COMMA_ERROR,
   HOLDING_INPUT_ERROR,
   readHoldingInput,
   withHoldingEdits,
@@ -23,6 +24,24 @@ describe("readHoldingInput", () => {
         error: HOLDING_INPUT_ERROR,
       });
     }
+  });
+});
+
+describe("readHoldingInput with a comma before three digits", () => {
+  /**
+   * GIVEN text that could be a grouped thousand or a decimal
+   * WHEN it is read
+   * THEN it is refused rather than guessed, while a leading zero makes it a
+   * decimal.
+   */
+  it("refuses an ambiguous comma", () => {
+    for (const raw of ["1,000", "12,500"]) {
+      expect(readHoldingInput(raw)).toEqual({
+        value: undefined,
+        error: AMBIGUOUS_COMMA_ERROR,
+      });
+    }
+    expect(readHoldingInput("0,125")).toEqual({ value: 0.125, error: null });
   });
 });
 
