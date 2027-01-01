@@ -15,7 +15,7 @@ colors:
   ink-muted: "oklch(45% 0.025 255)"
   ink-subtle: "oklch(52% 0.02 255)"
   rule: "oklch(88.5% 0.013 83)"
-  rule-strong: "oklch(72% 0.018 250)"
+  rule-strong: "oklch(64% 0.018 250)"
   night-chrome: "oklch(22% 0.03 255)"
   success: "oklch(48% 0.13 158)"
   success-wash: "oklch(95% 0.035 158)"

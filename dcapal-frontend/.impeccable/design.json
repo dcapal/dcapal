@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2027-01-01T17:12:20.896925+00:00",
+  "generatedAt": "2027-01-01T18:07:11.684126+00:00",
   "title": "Design System: DcaPal",
   "extensions": {
     "colorMeta": {
@@ -202,7 +202,7 @@
       "rule-strong": {
         "role": "rule-strong",
         "displayName": "Rule Strong",
-        "canonical": "oklch(72% 0.018 250)",
+        "canonical": "oklch(64% 0.018 250)",
         "tonalRamp": [
           "oklch(15% 0.009 250)",
           "oklch(26% 0.018 250)",
@@ -516,7 +516,7 @@
       "refersTo": "button-outline",
       "description": "A neutral alternative.",
       "html": "<button class=\"ds-outline\">Edit targets</button>",
-      "css": ".ds-outline{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;min-height:2.5rem;padding:.375rem .875rem;border:1px solid oklch(72% 0.018 250);border-radius:.375rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font-size:.875rem;font-weight:500;cursor:pointer;transition:background 120ms}.ds-outline:hover{background:oklch(97% 0.012 85)}.ds-outline:active{background:oklch(93% 0.02 78)}.ds-outline:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}"
+      "css": ".ds-outline{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;min-height:2.5rem;padding:.375rem .875rem;border:1px solid oklch(64% 0.018 250);border-radius:.375rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font-size:.875rem;font-weight:500;cursor:pointer;transition:background 120ms}.ds-outline:hover{background:oklch(97% 0.012 85)}.ds-outline:active{background:oklch(93% 0.02 78)}.ds-outline:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}"
     },
     {
       "name": "Input",
@@ -524,7 +524,7 @@
       "refersTo": "input",
       "description": "A labelled field with its unit inside.",
       "html": "<label class=\"ds-field\">Target weight (%)<input class=\"ds-input\" value=\"30\"></label>",
-      "css": ".ds-field{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.375rem;font-size:.875rem;font-weight:500;color:oklch(25% 0.035 255)}.ds-input{min-height:2.5rem;padding:.375rem .625rem;border:1px solid oklch(72% 0.018 250);border-radius:.375rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font:inherit;font-weight:400}.ds-input:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}"
+      "css": ".ds-field{font-family:'Instrument Sans',ui-sans-serif,system-ui,sans-serif;display:grid;gap:.375rem;font-size:.875rem;font-weight:500;color:oklch(25% 0.035 255)}.ds-input{min-height:2.5rem;padding:.375rem .625rem;border:1px solid oklch(64% 0.018 250);border-radius:.375rem;background:oklch(99.8% 0.004 88);color:oklch(25% 0.035 255);font:inherit;font-weight:400}.ds-input:focus-visible{outline:2px solid oklch(48% 0.16 37);outline-offset:2px}"
     },
     {
       "name": "Value card",
@@ -613,6 +613,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "05d0ebdd06da383d56eb00a754c2ac81616e555954492387e109fc79ec696b53"
+    "digest": "6373d34b5cb9c12dd2b5056a37a4784568ebbd6c488c9cba1c06c849ceb5d996"
   }
 }
