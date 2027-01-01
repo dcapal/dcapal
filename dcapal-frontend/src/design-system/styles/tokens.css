@@ -16,7 +16,7 @@
   --dcapal-foreground-muted: oklch(45% 0.025 255);
   --dcapal-foreground-subtle: oklch(52% 0.02 255);
   --dcapal-border: oklch(88.5% 0.013 83);
-  --dcapal-border-strong: oklch(72% 0.018 250);
+  --dcapal-border-strong: oklch(64% 0.018 250);
 
   --dcapal-primary: oklch(48% 0.16 37);
   --dcapal-primary-hover: oklch(43% 0.17 37);

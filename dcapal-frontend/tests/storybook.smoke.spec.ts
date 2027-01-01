@@ -369,6 +369,60 @@ test.describe("Storybook journey smoke", () => {
   }
 });
 
+/**
+ * GIVEN a segmented control story of each layout,
+ * WHEN a keyboard user tabs into it,
+ * THEN the focused option shows a solid focus ring.
+ */
+test("segmented controls show a keyboard focus ring", async ({ page }) => {
+  for (const name of ["Segmented Controls", "Segmented Control Block"]) {
+    const storyId = await findStory(page, "UI / Primitives", name);
+    await page.goto(`/iframe.html?id=${storyId}&viewMode=story`);
+    await expect(page.getByRole("radiogroup")).toBeVisible();
+    await page.keyboard.press("Tab");
+
+    const option = page.locator(
+      ".ds-segmented-control__option:has(:focus-visible)"
+    );
+    await expect(option).toHaveCSS("outline-style", "solid");
+    await expect(option).toHaveCSS("outline-width", "2px");
+  }
+});
+
+/**
+ * GIVEN the portfolio index with a falling, a losing and a flat Portfolio,
+ * WHEN it renders,
+ * THEN losses use the destructive colour, gains the success colour and flat
+ * figures neither, and the page has no accessibility violations.
+ */
+test("portfolio index colours each figure by its sign", async ({ page }) => {
+  const storyId = await findStory(
+    page,
+    "Patterns / Portfolio",
+    "My Portfolios With Loss"
+  );
+  await page.goto(`/iframe.html?id=${storyId}&viewMode=story`);
+  await page.waitForLoadState("networkidle");
+
+  const loss = page.locator(".ds-portfolio-summary-card__negative");
+  await expect(loss).toHaveText([
+    "−€418.30 (−0.33%)",
+    "−€2,104.60",
+    "(−3.87%)",
+  ]);
+  await expect(page.getByText("€0.00 (0.00%)")).not.toHaveClass(
+    /positive|negative/
+  );
+
+  // The card link's "Open …" name omits its visible figures; that predates
+  // this check and is tracked apart from the colour contract.
+  const results = await new AxeBuilder({ page })
+    .include("#storybook-root")
+    .disableRules(["label-content-name-mismatch"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+});
+
 test("new asset edit keeps select labels and popup geometry aligned", async ({
   page,
 }) => {

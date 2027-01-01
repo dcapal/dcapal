@@ -296,6 +296,42 @@ export const MyPortfoliosPopulated: Story = {
   },
 };
 
+/** Gains and losses side by side: each figure takes the colour of its own sign. */
+export const MyPortfoliosWithLoss: Story = {
+  render: () => (
+    <AppShell
+      navigation={<TopNavigation showPortfolioSelector={false} />}
+      footer={<PortfolioFooter />}
+    >
+      <PortfolioIndex
+        portfolios={[
+          {
+            ...portfolioSummaryFixtures[0],
+            dailyChange: "−€418.30",
+            dailyChangePercent: "−0.33%",
+            dailyChangeTrend: "negative",
+          },
+          {
+            ...portfolioSummaryFixtures[1],
+            totalReturn: "−€2,104.60",
+            totalReturnPercent: "−3.87%",
+            totalReturnTrend: "negative",
+          },
+          {
+            ...portfolioSummaryFixtures[2],
+            dailyChange: "€0.00",
+            dailyChangePercent: "0.00%",
+            dailyChangeTrend: "neutral",
+          },
+        ]}
+        onSelectPortfolio={() => undefined}
+        onCreatePortfolio={() => undefined}
+        onImportPortfolio={() => undefined}
+      />
+    </AppShell>
+  ),
+};
+
 export const MyPortfoliosPopulatedMobile: Story = {
   render: () => (
     <AppShell

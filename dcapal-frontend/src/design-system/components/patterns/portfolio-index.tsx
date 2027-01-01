@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn";
 import { portfolioSetupSteps } from "./portfolio-setup";
 import { PortfolioIcon, type PortfolioIconId } from "../ui/portfolio-icon";
 import { PortfolioIconPicker } from "./portfolio-icon-picker";
+import type { PortfolioMetric } from "../../fixtures/portfolio";
 
 export interface PortfolioSummary {
   id: string;
@@ -17,6 +18,10 @@ export interface PortfolioSummary {
   dailyChangePercent: string;
   totalReturn: string;
   totalReturnPercent: string;
+  /** Direction of the daily change, which selects its colour. */
+  dailyChangeTrend?: PortfolioMetric["trend"];
+  /** Direction of the total return, which selects its colour. */
+  totalReturnTrend?: PortfolioMetric["trend"];
   allocationLabel: string;
   allocationDetail: string;
   lastUpdated: string;
@@ -28,6 +33,14 @@ export interface PortfolioSummaryCardProps {
   onSelect?: (portfolio: PortfolioSummary) => void;
   onMenu?: (portfolio: PortfolioSummary) => void;
   onIconChange?: (portfolio: PortfolioSummary, icon: PortfolioIconId) => void;
+}
+
+/** Colour class for a gain or a loss; flat or unknown figures stay uncoloured. */
+function trendClassName(trend: PortfolioMetric["trend"]) {
+  return cn(
+    trend === "positive" && "ds-portfolio-summary-card__positive",
+    trend === "negative" && "ds-portfolio-summary-card__negative"
+  );
 }
 
 /** A selectable portfolio summary that works as the global index entry point. */
@@ -63,17 +76,17 @@ export function PortfolioSummaryCard({
             <div>
               <span>Current value</span>
               <strong>{portfolio.currentValue}</strong>
-              <em>
+              <em className={trendClassName(portfolio.dailyChangeTrend)}>
                 {portfolio.dailyChange} ({portfolio.dailyChangePercent})
               </em>
               <small>Since previous close</small>
             </div>
             <div>
               <span>Total return</span>
-              <strong className="ds-portfolio-summary-card__positive">
+              <strong className={trendClassName(portfolio.totalReturnTrend)}>
                 {portfolio.totalReturn}
               </strong>
-              <em className="ds-portfolio-summary-card__positive">
+              <em className={trendClassName(portfolio.totalReturnTrend)}>
                 ({portfolio.totalReturnPercent})
               </em>
               <small>Since inception</small>
@@ -293,6 +306,8 @@ export const portfolioSummaryFixtures: PortfolioSummary[] = [
     dailyChangePercent: "+0.49%",
     totalReturn: "+€12,480.75",
     totalReturnPercent: "+11.11%",
+    dailyChangeTrend: "positive",
+    totalReturnTrend: "positive",
     allocationLabel: "On target",
     allocationDetail: "100% allocated",
     lastUpdated: "2 Aug 2026, 10:24",
@@ -308,6 +323,8 @@ export const portfolioSummaryFixtures: PortfolioSummary[] = [
     dailyChangePercent: "+0.69%",
     totalReturn: "+€8,912.40",
     totalReturnPercent: "+20.51%",
+    dailyChangeTrend: "positive",
+    totalReturnTrend: "positive",
     allocationLabel: "On target",
     allocationDetail: "100% allocated",
     lastUpdated: "2 Aug 2026, 09:58",
@@ -323,6 +340,8 @@ export const portfolioSummaryFixtures: PortfolioSummary[] = [
     dailyChangePercent: "+0.08%",
     totalReturn: "+€250.00",
     totalReturnPercent: "+1.67%",
+    dailyChangeTrend: "positive",
+    totalReturnTrend: "positive",
     allocationLabel: "On target",
     allocationDetail: "100% allocated",
     lastUpdated: "1 Aug 2026, 16:20",

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { formatPriceForInput } from "../../../utils/precision";
+import { cn } from "../../lib/cn";
 import {
   ArrowLeft,
   ArrowRight,
@@ -495,6 +496,12 @@ export function PortfolioOverviewComposition({
         firstHolding.currency
       )} (${firstHoldingChangePercent >= 0 ? "+" : ""}${firstHoldingChangePercent.toFixed(2)}%)`
     : "—";
+  // Gain or loss direction of the day change shown by the overview summaries.
+  const dayChange = isFirstUse
+    ? firstHoldingChange
+    : portfolioDailyChangeRate(portfolio);
+  const dayChangeTrend =
+    dayChange > 0 ? "positive" : dayChange < 0 ? "negative" : "neutral";
 
   // The table follows the Portfolio's allocation method; it has no mode switch.
   const collectionProps = {
@@ -610,15 +617,7 @@ export function PortfolioOverviewComposition({
                   ? "Since previous close · fixture estimate"
                   : "Since previous close"
                 : "Available after your first asset",
-              trend: hasFirstAsset
-                ? isFirstUse
-                  ? firstHoldingChange < 0
-                    ? "negative"
-                    : firstHoldingChange > 0
-                      ? "positive"
-                      : "neutral"
-                  : "positive"
-                : undefined,
+              trend: hasFirstAsset ? dayChangeTrend : undefined,
             }}
             placeholder={!hasFirstAsset}
           />
@@ -643,7 +642,13 @@ export function PortfolioOverviewComposition({
                   : portfolio.currentValue
                 : "—"}
             </strong>
-            <span className="ds-overview-mobile-summary__change">
+            <span
+              className={cn(
+                "ds-overview-mobile-summary__change",
+                hasFirstAsset &&
+                  `ds-overview-mobile-summary__change--${dayChangeTrend}`
+              )}
+            >
               {hasFirstAsset
                 ? isFirstUse
                   ? firstHoldingChangeLabel
