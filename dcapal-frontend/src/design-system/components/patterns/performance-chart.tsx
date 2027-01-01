@@ -26,14 +26,15 @@ import {
 import { chartFixture, type ChartPoint } from "../../fixtures/portfolio";
 import { assetClassLabels, formatCurrency } from "../../fixtures/portfolio";
 import { cn } from "../../lib/cn";
+import { useDelayedAnnouncement } from "./use-delayed-announcement";
 
 export type ChartRange = "1Y" | "3Y" | "5Y" | "Max";
 export type PerformanceChartState = "ready" | "loading" | "empty" | "gated";
 /** Asset classes stacked in the chart. */
-export type ChartSeries = "equities" | "bonds" | "cash" | "crypto";
+export type ChartAssetClass = "equities" | "bonds" | "cash" | "crypto";
 
 /** Stack order and colour of each class, shared by chart, legend and table. */
-const chartSeries: ReadonlyArray<{ key: ChartSeries; color: string }> = [
+const chartSeries: ReadonlyArray<{ key: ChartAssetClass; color: string }> = [
   { key: "equities", color: "var(--dcapal-asset-equities)" },
   { key: "bonds", color: "var(--dcapal-asset-bonds)" },
   { key: "cash", color: "var(--dcapal-asset-cash)" },
@@ -52,7 +53,7 @@ export interface PerformanceChartProps {
   /** Visible sentence explaining what the chart shows. */
   caption?: string;
   /** Overrides class names in the legend and the data table. */
-  classLabels?: Partial<Record<ChartSeries, string>>;
+  classLabels?: Partial<Record<ChartAssetClass, string>>;
   /** Accessible name of the legend. */
   legendLabel?: string;
   /** Builds the accessible name of the chart graphic for the chosen range. */
@@ -78,6 +79,9 @@ export function PerformanceChart({
   className,
 }: PerformanceChartProps) {
   const [range, setRange] = React.useState<ChartRange>(initialRange);
+  const announcement = useDelayedAnnouncement(
+    state === "loading" ? loadingLabel : ""
+  );
   const [selectedCurrency, setSelectedCurrency] = React.useState(currency);
   React.useEffect(() => {
     setSelectedCurrency(currency);
@@ -132,9 +136,12 @@ export function PerformanceChart({
         <p className="ds-chart__caption">{caption}</p>
       </CardHeader>
       <CardContent>
+        {/* Stays mounted so that loading is announced. */}
+        <p className="ds-sr-only" role="status">
+          {announcement}
+        </p>
         {state === "loading" ? (
-          <div role="status" aria-label={loadingLabel}>
-            <span className="ds-sr-only">{loadingLabel}</span>
+          <div>
             <Skeleton className="ds-chart__skeleton" />
             <Skeleton className="ds-chart__skeleton" />
           </div>

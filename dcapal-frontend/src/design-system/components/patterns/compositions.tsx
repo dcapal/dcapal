@@ -52,6 +52,7 @@ import {
   TransactionFeeConfigurationForm,
 } from "./transaction-fee-configuration";
 import { formatResultCount, type ResultCountText } from "./result-count";
+import { useDelayedAnnouncement } from "./use-delayed-announcement";
 import {
   Alert,
   AssetTickerChip,
@@ -371,6 +372,8 @@ export interface PortfolioOverviewCompositionProps {
   onAssetMenu?: (assetId: string) => void;
   onSetupStepSelect?: (stepId: SetupWizardStepId) => void;
   onSetupContinue?: (details: PortfolioSetupContinueDetails) => void;
+  /** Announced when the setup asset search changes. Defaults to "N results". */
+  resultCountText?: ResultCountText;
 }
 
 /** The overview hub shown in the portfolio journey boards. */
@@ -390,6 +393,7 @@ export function PortfolioOverviewComposition({
   onAssetMenu = () => undefined,
   onSetupStepSelect,
   onSetupContinue,
+  resultCountText,
 }: PortfolioOverviewCompositionProps) {
   const [uncontrolledPortfolioId, setUncontrolledPortfolioId] =
     React.useState("core");
@@ -670,7 +674,10 @@ export function PortfolioOverviewComposition({
       </div>
       {state === "empty" ? (
         <>
-          <PortfolioSetupWizard setup={setup} />
+          <PortfolioSetupWizard
+            setup={setup}
+            resultCountText={resultCountText}
+          />
           {hasFirstAsset ? (
             <PortfolioAssetCollection
               assets={overviewAssets}
@@ -754,6 +761,8 @@ export interface AddAssetCompositionProps {
   allocationMethod?: AllocationMode;
   /** Announced when the asset search changes. Defaults to "N results". */
   resultCountText?: ResultCountText;
+  /** Announced while the asset search runs. Defaults to "Searching assets". */
+  searchingText?: string;
 }
 
 const searchResults = [
@@ -797,6 +806,7 @@ export function AddAssetComposition({
   open = state !== "entry",
   allocationMethod = "simple",
   resultCountText = formatResultCount,
+  searchingText = "Searching assets",
 }: AddAssetCompositionProps) {
   const [portfolioId, setPortfolioId] = React.useState("core");
   const portfolio =
@@ -828,7 +838,7 @@ export function AddAssetComposition({
       .reduce((sum, asset) => sum + asset.targetWeight, 0) || 100;
   const showResults = searchState === "search-results";
   // How many assets the search pane lists; undefined when there is nothing to
-  // count, including states that announce themselves (loading, error).
+  // count: entry, edit, loading and error, which announces itself.
   const resultCount = showResults
     ? searchResults.length
     : searchState === "unpriced"
@@ -836,6 +846,13 @@ export function AddAssetComposition({
       : searchState === "empty"
         ? 0
         : undefined;
+
+  let searchAnnouncement = "";
+  if (searchState === "loading") searchAnnouncement = searchingText;
+  else if (resultCount !== undefined) {
+    searchAnnouncement = resultCountText(resultCount);
+  }
+  const announcement = useDelayedAnnouncement(searchAnnouncement);
 
   React.useEffect(() => {
     setSearchState(state);
@@ -904,16 +921,12 @@ export function AddAssetComposition({
           />
         </div>
       </Field>
-      {/* Stays mounted so that each new result count is announced. */}
+      {/* Stays mounted so that each change of the search is announced. */}
       <p className="ds-sr-only" role="status">
-        {resultCount === undefined ? "" : resultCountText(resultCount)}
+        {announcement}
       </p>
       {searchState === "loading" ? (
-        <div
-          aria-label="Searching assets"
-          role="status"
-          className="ds-story-stack"
-        >
+        <div className="ds-story-stack">
           <Skeleton />
           <Skeleton />
           <Skeleton />

@@ -126,13 +126,16 @@ Search results and unpriced results use the shared neutral `AssetTickerChip`.
   the phone menu.
 - Changes that only show visually are announced by a hidden, always-mounted
   `role="status"` node: the asset search result count (setup wizard and Add
-  asset, worded by `resultCountText`) and the Invest proposal being calculated
-  and ready (`loadingAnnouncement`, `readyAnnouncement`). States that show an
-  alert are announced by the alert alone.
+  asset, worded by `resultCountText`), the Add asset search running
+  (`searchingText`) and the Invest proposal being calculated
+  (`loadingAnnouncement`) and ready (`readyAnnouncement`). The same node reads
+  the title of an outcome with nothing to approve (needs amount, on target,
+  fees or price too high), whose alert is a `note`. Blocked and error outcomes
+  are announced by their destructive alert alone.
 - `PerformanceChart` shows a legend by asset class and a visible `caption`,
   names its graphic (`chartLabel`), lists each class in a hidden data table,
-  announces `loadingLabel` while loading and picks the range with a
-  `SegmentedControl`.
+  announces `loadingLabel` while loading through its own always-mounted status
+  and picks the range with a `SegmentedControl`.
 
 ### Portfolio asset collection
 

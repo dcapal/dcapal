@@ -28,6 +28,7 @@ import type {
 import { MetricCard, MetricStrip } from "./metric-card";
 import { ProposedTransactionCollection } from "./proposed-transaction-collection";
 import { StickyActionBar } from "./sticky-action-bar";
+import { useDelayedAnnouncement } from "./use-delayed-announcement";
 
 /** Title and explanation shown for a proposal state that has no transactions to approve. */
 export interface ProposalStateMessage {
@@ -104,7 +105,7 @@ export interface InvestmentProposalProps {
   onUseSuggested?: () => void;
   onTryAgain?: () => void;
   onBackToDrift?: () => void;
-  /** Announced, and naming the status, while the proposal is calculated. */
+  /** Announced while the proposal is calculated. */
   loadingAnnouncement?: string;
   /** Announced once the proposed transactions are shown. */
   readyAnnouncement?: string;
@@ -198,26 +199,23 @@ export function InvestmentProposal({
   readyAnnouncement = "Proposal ready",
   ...props
 }: InvestmentProposalProps) {
-  const effective = effectiveState(props.state, props.proposal);
-  const loading = effective === "loading";
-  const message = loading
-    ? loadingAnnouncement
-    : effective === "ready"
-      ? readyAnnouncement
-      : // The other states show an alert, which announces itself.
-        "";
-  // Filled after mounting, because a live region only announces changes.
-  const [announcement, setAnnouncement] = React.useState("");
-  React.useEffect(() => setAnnouncement(message), [message]);
+  const displayedState = displayedProposalState(props.state, props.proposal);
+  let announcementText = "";
+  if (displayedState === "loading") {
+    announcementText = loadingAnnouncement;
+  } else if (displayedState === "ready") {
+    announcementText = readyAnnouncement;
+  } else if (messageVariant[displayedState] !== "destructive") {
+    // A destructive alert announces itself; the other outcomes do not.
+    announcementText = (props.stateMessage ?? defaultMessages[displayedState])
+      .title;
+  }
+  const announcement = useDelayedAnnouncement(announcementText);
 
   return (
     <>
       {/* One node for every state, so that it stays mounted between them. */}
-      <p
-        className="ds-sr-only"
-        role="status"
-        aria-label={loading ? loadingAnnouncement : undefined}
-      >
+      <p className="ds-sr-only" role="status">
         {announcement}
       </p>
       <ProposalBody {...props} />
@@ -226,7 +224,7 @@ export function InvestmentProposal({
 }
 
 /** The state to show: one that needs a proposal is an error without it. */
-function effectiveState(
+function displayedProposalState(
   state: ProposalState,
   proposal: InvestmentProposalModel | null
 ): ProposalState {
@@ -255,9 +253,9 @@ function ProposalBody({
   onTryAgain,
   onBackToDrift,
 }: Omit<InvestmentProposalProps, "loadingAnnouncement" | "readyAnnouncement">) {
-  const effective = effectiveState(state, proposal);
+  const displayedState = displayedProposalState(state, proposal);
 
-  if (effective === "loading") {
+  if (displayedState === "loading") {
     return (
       <Card
         className="ds-proposal ds-proposal--loading ds-invest-flow"
@@ -279,9 +277,9 @@ function ProposalBody({
     );
   }
 
-  if (effective !== "ready") {
-    const message = stateMessage ?? defaultMessages[effective];
-    const variant = messageVariant[effective];
+  if (displayedState !== "ready") {
+    const message = stateMessage ?? defaultMessages[displayedState];
+    const variant = messageVariant[displayedState];
     const Icon = variant === "success" ? CircleCheck : TriangleAlert;
     const actions: Record<
       MessageState,
@@ -347,12 +345,17 @@ function ProposalBody({
     return (
       <div className="ds-proposal ds-proposal--state ds-invest-flow">
         {proposal &&
-        (effective === "fees-too-high" || effective === "price-too-high") ? (
+        (displayedState === "fees-too-high" ||
+          displayedState === "price-too-high") ? (
           <MetricStrip label="Proposal summary" metrics={proposal.metrics} />
         ) : null}
         <Card>
           <CardContent className="ds-proposal__state">
-            <Alert variant={variant}>
+            {/* Not live unless destructive: the status above announces it. */}
+            <Alert
+              variant={variant}
+              role={variant === "destructive" ? undefined : "note"}
+            >
               <Icon aria-hidden size={18} />
               <div>
                 <AlertTitle aria-level={2} role="heading">
@@ -361,7 +364,7 @@ function ProposalBody({
                 <AlertDescription>{message.description}</AlertDescription>
               </div>
             </Alert>
-            {proposal && effective === "fees-too-high" ? (
+            {proposal && displayedState === "fees-too-high" ? (
               <ProposedTransactionCollection
                 transactions={proposal.transactions}
                 currency={proposal.currency}
@@ -372,8 +375,8 @@ function ProposalBody({
             ) : null}
             <StickyActionBar
               label="Proposal actions"
-              secondary={actions[effective].secondary}
-              primary={actions[effective].primary}
+              secondary={actions[displayedState].secondary}
+              primary={actions[displayedState].primary}
             />
           </CardContent>
         </Card>
@@ -381,7 +384,7 @@ function ProposalBody({
     );
   }
 
-  // `ready` always has a proposal: otherwise `effective` fell back to error.
+  // `ready` always has a proposal: otherwise `displayedState` fell back to error.
   const model = proposal as InvestmentProposalModel;
 
   return (
