@@ -264,6 +264,11 @@ Precise and quiet: thin borders, small radii, short transitions (120ms).
 - **Destructive:** solid destructive. **Link:** underlined rust text.
 - **Focus:** 2px rust outline, 2px offset. **Disabled:** 55% opacity.
 
+### Segmented controls
+
+The selected option takes a rust wash and an inset rust bar, so selection does
+not rest on colour alone.
+
 ### Badges
 
 Pills with 0.75rem semibold text: neutral, primary, success, warning and
@@ -294,15 +299,16 @@ class-colored left edge on phones, with the same labels and actions.
 
 A bordered wash with an icon, a semibold statement and a muted detail: warning
 when above target, info when below, success within the band. Drift is also shown
-as a signed badge (`+6.2 pp`) with its status in the tooltip and screen-reader
-text: warning when over, rust wash when under, success when on target. One
+as a signed badge (`+6.2 pp`) with an up, down or check icon, and its status in
+the tooltip and screen-reader text: warning when over, rust wash when under, success when on target. One
 Portfolio-wide drift band judges every asset and class. A gauge that places the current weight against
 target and band is an approved idea for drift views and is not built yet.
 
 ### Charts
 
 A plain plot on a single baseline, muted 0.75rem axis labels, series in asset
-class colors, and a shorter plot on phones.
+class colors named by a visible legend, and a shorter plot on phones. Its range
+is a segmented control.
 
 ## Do's and Don'ts
 
