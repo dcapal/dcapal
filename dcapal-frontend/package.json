@@ -36,6 +36,7 @@
   "dependencies": {
     "@base-ui/react": "catalog:",
     "@dcapal/api-client": "workspace:*",
+    "@fontsource-variable/instrument-sans": "catalog:",
     "@heroicons/react": "catalog:",
     "@nivo/core": "catalog:",
     "@radix-ui/react-dialog": "catalog:",

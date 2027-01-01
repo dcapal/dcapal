@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeftRight, Plus } from "lucide-react";
-import { formatCurrency } from "../../fixtures/portfolio";
+import { formatCurrency } from "./portfolio-format";
 import {
   addMoneyPlan,
   addMoneyProposal,

@@ -1,12 +1,8 @@
 import * as React from "react";
 import { ChevronDown, Pencil } from "lucide-react";
 import { IconButton } from "../ui";
-import {
-  formatCurrency,
-  formatPercent,
-  type AssetClass,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+import { formatCurrency, formatPercent } from "./portfolio-format";
+import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { PortfolioAssetCard } from "./portfolio-asset-card";
 import { PortfolioDriftBadge } from "./portfolio-asset-drift-badge";
 import {

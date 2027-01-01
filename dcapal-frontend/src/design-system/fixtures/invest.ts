@@ -21,9 +21,8 @@ import type {
 import {
   formatCurrency,
   formatDrift,
-  portfolioAssets,
-  type PortfolioAsset,
-} from "./portfolio";
+} from "../components/patterns/portfolio-format";
+import { portfolioAssets, type PortfolioAsset } from "./portfolio";
 
 /*
  * Deterministic Invest scenarios. The quantities and transactions below are

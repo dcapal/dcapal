@@ -99,7 +99,7 @@ function WorkspaceNavigation({
 /** Canonical portfolio navigation for the desktop rail and mobile drawer. */
 export function PortfolioWorkspaceSidebar({
   portfolioName,
-  asOf = "As of 2 Aug 2026",
+  asOf,
   groups,
   selectedItem,
   onSelectItem,
@@ -119,7 +119,7 @@ export function PortfolioWorkspaceSidebar({
     >
       <div className="ds-portfolio-workspace-sidebar__heading">
         <strong>{portfolioName}</strong>
-        <span>{asOf}</span>
+        {asOf ? <span>{asOf}</span> : null}
       </div>
       <WorkspaceNavigation
         groups={groups}

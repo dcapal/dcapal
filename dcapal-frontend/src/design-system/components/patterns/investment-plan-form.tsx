@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Info, TriangleAlert } from "lucide-react";
-import { formatCurrency } from "../../fixtures/portfolio";
+import { formatCurrency } from "./portfolio-format";
 import {
   Alert,
   Badge,
@@ -146,7 +146,7 @@ export function CommissionSummaryRow({
 /** Configuration of the fee editor that opens from the plan form. */
 export type InvestmentPlanFormCommissions = Omit<
   TransactionFeeConfigurationProps,
-  "open" | "onOpenChange" | "finalFocus"
+  "currency" | "open" | "onOpenChange" | "finalFocus"
 > & {
   /** One line describing the active fee policy. */
   summary: string;
@@ -352,7 +352,7 @@ export function InvestmentPlanForm({
               </Badge>
             </div>
             <CardDescription>
-              Your proposal appears after you continue. Marker = target.
+              Your proposal appears after you continue.
             </CardDescription>
           </CardHeader>
           <CardContent className="ds-plan-form__today-body">
@@ -393,6 +393,7 @@ export function InvestmentPlanForm({
       </div>
       <TransactionFeeConfiguration
         {...feeProps}
+        currency={drift.currency}
         open={open}
         onOpenChange={setOpen}
         finalFocus={editRef}

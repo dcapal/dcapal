@@ -1,4 +1,5 @@
 import { portfolioAssets, type AssetClass } from "../../fixtures/portfolio";
+import { parseDecimal } from "./number-input";
 import type { AllocationMode } from "./invest-types";
 
 /** The three steps of the first-use setup wizard, in order. */
@@ -126,18 +127,17 @@ export function checkSetupWeight(
   mode: AllocationMode
 ): SetupWeightCheck {
   const noun = mode === "strategic" ? "Class weights" : "Weights";
-  const trimmed = text.trim().replace(",", ".");
-  if (!trimmed) {
+  if (!text.trim()) {
     return { valid: false, value: null, message: "Enter a weight." };
   }
-  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+  const value = parseDecimal(text);
+  if (value === null) {
     return {
       valid: false,
       value: null,
       message: "Enter a number such as 100 or 62.5.",
     };
   }
-  const value = Number(trimmed);
   if (value > 100) {
     return {
       valid: false,

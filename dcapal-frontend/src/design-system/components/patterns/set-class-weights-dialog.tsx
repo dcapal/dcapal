@@ -1,14 +1,11 @@
 import * as React from "react";
 import { Button, Alert, Badge, InputWithSuffix } from "../ui";
-import {
-  assetClassLabels,
-  type AssetClass,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+import { assetClassLabels } from "./portfolio-format";
+import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { formatDeviation } from "./invest-format";
 import { assetClassOrder, assetCountLabel } from "./portfolio-asset-groups";
 import { ResponsiveOverlay } from "./responsive-overlay";
-import { weightInputA11y, WeightInputError } from "./weight-input-error";
+import { inputErrorA11y, InputError } from "./input-error";
 import {
   checkStrategicTotals,
   classTargetsFromAssets,
@@ -198,17 +195,18 @@ export function SetClassWeightsDialog({
                       [assetClass]: event.target.value,
                     }))
                   }
-                  {...weightInputA11y(
+                  {...inputErrorA11y(
                     readings[assetClass].error,
                     `class-weight-error-${assetClass}`
                   )}
                 />
-                <WeightInputError
+                <InputError
                   id={`class-weight-error-${assetClass}`}
                   error={readings[assetClass].error}
                 />
               </span>
               <span role="cell" className="ds-class-weights__now">
+                <span className="ds-class-weights__now-label">Now </span>
                 {mix[assetClass].toFixed(1)}% ·{" "}
                 <strong>
                   {formatDeviation(mix[assetClass] - weights[assetClass])}

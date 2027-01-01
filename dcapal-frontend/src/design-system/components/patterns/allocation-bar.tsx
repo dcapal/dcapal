@@ -1,5 +1,5 @@
 import type { AssetClass } from "../../fixtures/portfolio";
-import { formatPercent } from "../../fixtures/portfolio";
+import { formatPercent } from "./portfolio-format";
 import { cn } from "../../lib/cn";
 
 /**

@@ -26,7 +26,7 @@ The current direction follows the selected Editorial wealth-planner boards:
 - deep ink text with muted supporting text and quiet dividers;
 - rust primary actions, with separate positive, warning, information, and error colours;
 - compact cards, thin borders, small radii, and restrained elevation;
-- Instrument Sans throughout, loaded through Google Fonts with a local sans-serif fallback;
+- Instrument Sans throughout, self-hosted with a local sans-serif fallback;
 - equivalent mobile cards and desktop tables for portfolio assets.
 
 Use semantic tokens from `styles/` for every visual decision. Keep colour,
@@ -145,7 +145,18 @@ Search results and unpriced results use the shared neutral `AssetTickerChip`.
 - `PerformanceChart` shows a legend by asset class and a visible `caption`,
   names its graphic (`chartLabel`), lists each class in a hidden data table,
   announces `loadingLabel` while loading through its own always-mounted status
-  and picks the range with a `SegmentedControl`.
+  and picks the range with a `SegmentedControl`. Its tooltip lists each class's
+  amount and the `totalLabel`. The currency selector appears only with
+  `onCurrencyChange`; the caller answers by passing the new `currency` together
+  with converted `data`, so amounts are never relabelled. `data` is required.
+  The tooltip stays beside the top of the plot, can be hovered, closes with
+  Escape and is announced for each period.
+- `EditPortfolioAssetDialog` calls `onSave` with the target weight, quantity and
+  cost basis together. Quantity and cost basis accept a decimal comma; unusable
+  or ambiguous text such as `1,000` blocks saving; a blank cost basis means none.
+  In Simple mode a blank or unusable target weight also blocks saving.
+- The Add asset journey applies the same field rules and passes the entries to
+  `onAssetAdded`.
 
 ### Portfolio asset collection
 
@@ -195,7 +206,8 @@ stacked `ds-table__asset-identity`.
   sets the first ordering (`largestGapPortfolioAssetSort` orders by absolute
   drift, widest gap first) and `surface` is exposed as `data-surface`. The
   collection keeps the 48rem viewport boundary even inside Invest, whose other
-  layouts follow their container width; a table wider than its container
+  layouts follow their container width (proposals and results mount only the
+  table or the cards); a table wider than its container
   scrolls inside its wrapper.
 - `presentation` is the column density: `detailed` (quantity, price, cost
   basis) or `overview` (value, weights and drift only).
@@ -245,7 +257,8 @@ Fee controls use the compact `SegmentedControl` for policy selection. Portfolio
 settings render the selected Zero, Fixed, or Variable form inline. Asset forms
 show the current policy and configured values with a compact edit icon; that
 editor opens one nested Base UI overlay, a dialog on desktop or a drawer on
-mobile. The editor has `%` and `EUR` suffix inputs, one Save action, and a
+mobile. The editor has `%` and quote-currency suffix inputs (the `currency`
+prop), blocks saving while a shown fee is unusable, has one Save action, and a
 close icon/Escape dismissal path; it never adds a redundant Cancel button.
 Dialog and drawer content may use `layer="nested"` to raise the overlay above
 its parent while preserving focus restoration.

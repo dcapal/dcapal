@@ -1,4 +1,5 @@
-import { assetClassLabels, type AssetClass } from "../../fixtures/portfolio";
+import { assetClassLabels } from "./portfolio-format";
+import type { AssetClass } from "../../fixtures/portfolio";
 import { AssetTickerChip } from "../ui";
 
 /** The small class-coloured dot that leads an asset-class label. */

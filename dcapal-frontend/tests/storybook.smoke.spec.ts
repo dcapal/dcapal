@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { formatCurrency } from "../src/design-system/fixtures/portfolio";
+import { formatCurrency } from "../src/design-system/components/patterns/portfolio-format";
 import {
   addMoneyProposal,
   addMoneyResult,
@@ -716,13 +716,11 @@ test("asset table headers sort the assets", async ({ page }, testInfo) => {
   await valueHeader.getByRole("button").click();
   await expect(valueHeader).toHaveAttribute("aria-sort", "descending");
   await expect(targetHeader).toHaveAttribute("aria-sort", "none");
-  await expect(names.first()).toHaveText("Cash");
+  await expect(names.first()).toHaveText("Vanguard FTSE All-World UCITS ETF");
 
   await valueHeader.getByRole("button").click();
   await expect(valueHeader).toHaveAttribute("aria-sort", "ascending");
-  await expect(names.first()).toHaveText(
-    "iShares Core Global Aggregate Bond ETF"
-  );
+  await expect(names.first()).toHaveText("Cash");
 });
 
 /** The setup wizard card of the first-use overview. */
@@ -1410,14 +1408,14 @@ test.describe("latest design-system polish", () => {
     await page.getByLabel("Max fee").fill("25");
     await expect(page.getByLabel("Min fee")).toHaveValue("50");
     await expect(page.getByLabel("Max fee")).toHaveValue("25");
-    await expect(page.getByRole("alert")).toContainText(
-      "Minimum fee must not exceed maximum fee"
+    await expect(page.getByLabel("Min fee")).toHaveAccessibleDescription(
+      /Minimum fee must not exceed maximum fee/
     );
-    await page
-      .locator(".ds-fee-configuration:visible")
-      .getByRole("button", { name: "Save" })
-      .click();
-    await expect(page.locator(".ds-fee-configuration:visible")).toHaveCount(1);
+    await expect(
+      page
+        .locator(".ds-fee-configuration:visible")
+        .getByRole("button", { name: "Save" })
+    ).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(page.locator(".ds-fee-configuration:visible")).toHaveCount(0);
     await expect(feeTrigger).toBeFocused();
@@ -3749,35 +3747,6 @@ test("adding an asset offers no per-asset drift band", async ({ page }) => {
 });
 
 /**
- * GIVEN the Edit asset dialog, whose Drift value is read-only text coloured by
- * its drift status
- * WHEN it reads as on target, over target or under target
- * THEN it takes the success, warning or primary colour respectively, and not
- * the muted colour of other read-only values.
- */
-test("the drift value takes the colour of its status", async ({ page }) => {
-  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
-  await page.getByRole("button", { name: "Edit VWCE" }).click();
-  const drift = page.getByRole("dialog").locator('[class*="ds-status-"]');
-  await expect(drift).toHaveClass(/ds-status-success/);
-  // The fixtures hold no asset outside the band, so the other two statuses are
-  // set on the same element.
-  for (const status of ["success", "warning", "primary"]) {
-    const colors = await drift.evaluate((node, name) => {
-      node.setAttribute("class", `ds-value-readonly ds-status-${name}`);
-      const probe = node.parentElement!.appendChild(
-        document.createElement("span")
-      );
-      probe.style.color = `var(--dcapal-${name})`;
-      const expected = getComputedStyle(probe).color;
-      probe.remove();
-      return { actual: getComputedStyle(node).color, expected };
-    }, status);
-    expect(colors.actual, status).toBe(colors.expected);
-  }
-});
-
-/**
  * GIVEN a shell without a signed-in investor, and one with the fixture
  * investor
  * WHEN each renders
@@ -3810,4 +3779,306 @@ test("the top bar shows a name and avatar only when given one", async ({
       "Alex Morgan"
     );
   }
+});
+
+/**
+ * GIVEN the performance chart
+ * WHEN the investor points at a month
+ * THEN a tooltip lists that month's amount for each class and in total, with a
+ * currency, in the ink colour rather than the class colours, and meets contrast.
+ */
+test("chart tooltip shows readable amounts", async ({ page }) => {
+  await openStory(page, "Patterns / Portfolio", "Chart ready");
+  await page.locator(".ds-chart__plot-wrap .recharts-surface").first().hover();
+  const tooltip = page.locator(".ds-chart__tooltip");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip.locator("dt")).toHaveText([
+    "Equities",
+    "Bonds",
+    "Cash",
+    "Crypto",
+    "Total value",
+  ]);
+  for (const amount of await tooltip.locator("dd").allInnerTexts()) {
+    expect(amount).toMatch(/^€[\d,]+\.\d{2}$/);
+  }
+  const ink = await tooltip.evaluate((node) => getComputedStyle(node).color);
+  await expect(tooltip.locator("dt").first()).toHaveCSS("color", ink);
+  const results = await new AxeBuilder({ page })
+    .include(".ds-chart__tooltip")
+    .withRules(["color-contrast"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+});
+
+/**
+ * GIVEN a chart whose caller converts its data, and one without a currency
+ * handler
+ * WHEN the investor picks US dollars in the first
+ * THEN the amounts are converted along with their label, and the second offers
+ * no currency selector.
+ */
+test("chart currency never relabels unconverted amounts", async ({ page }) => {
+  await openStory(page, "Patterns / Portfolio", "Chart ready");
+  const latestTotal = page.locator("tbody tr").last().locator("td").last();
+  const inEuro = await latestTotal.textContent();
+  await page.getByRole("combobox", { name: "Display currency" }).click();
+  await page.getByRole("option", { name: "USD" }).click();
+  await expect(latestTotal).toContainText("US$");
+  const digits = (text: string | null) => Number(text!.replace(/[^\d.]/g, ""));
+  expect(digits(await latestTotal.textContent())).toBeCloseTo(
+    digits(inEuro) * 1.1,
+    1
+  );
+
+  await openStory(page, "Patterns / Portfolio", "Chart fixed currency");
+  await expect(page.locator(".ds-chart")).toBeVisible();
+  await expect(page.locator(".ds-chart__currency")).toHaveCount(0);
+});
+
+/**
+ * GIVEN the Edit asset dialog
+ * WHEN the investor saves a new quantity and cost basis, typed with a comma,
+ * and reopens the dialog
+ * THEN both fields show what was saved.
+ */
+test("edit asset keeps the saved quantity and cost basis", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  const editButton = page
+    .getByRole("button", { name: "Edit VWCE" })
+    .locator("visible=true");
+  await editButton.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Quantity").fill("40");
+  await dialog.getByLabel("Basis cost / PMC").fill("101,5");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await editButton.click();
+  await expect(dialog.getByLabel("Quantity")).toHaveValue("40");
+  await expect(dialog.getByLabel("Basis cost / PMC")).toHaveValue("101.50");
+});
+
+/**
+ * GIVEN the Edit asset dialog
+ * WHEN the quantity is blank or the cost basis is not a number of zero or more
+ * THEN the field is marked invalid with a message and saving is blocked, while
+ * a blank cost basis is allowed.
+ */
+test("edit asset blocks saving unusable holding values", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  await page
+    .getByRole("button", { name: "Edit VWCE" })
+    .locator("visible=true")
+    .click();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  const quantity = dialog.getByLabel("Quantity");
+  const basis = dialog.getByLabel("Basis cost / PMC");
+
+  await quantity.fill("");
+  await expect(quantity).toHaveAttribute("aria-invalid", "true");
+  await expect(save).toBeDisabled();
+  await quantity.fill("3");
+
+  await basis.fill("-abc");
+  await expect(basis).toHaveAccessibleDescription(
+    /Enter a number of 0 or more\./
+  );
+  await expect(save).toBeDisabled();
+  await basis.fill("");
+  await expect(save).toBeEnabled();
+});
+
+/**
+ * GIVEN the Add asset form of a picked asset
+ * WHEN the investor types unusable values, then usable ones, and adds it
+ * THEN adding is blocked until the values are usable and the caller receives
+ * them, with no cost basis when the field was left blank.
+ */
+test("add asset validates and reports what was typed", async ({ page }) => {
+  await openStory(page, "Compositions / Add asset", "Reports Added Asset");
+  const dialog = page.getByRole("dialog");
+  const add = dialog.getByRole("button", {
+    name: "Add asset",
+    exact: true,
+  });
+  await dialog.getByLabel("Quantity").fill("-abc");
+  await dialog.getByLabel("Target weight").fill("900");
+  await expect(dialog.getByLabel("Quantity")).toHaveAttribute(
+    "aria-invalid",
+    "true"
+  );
+  await expect(dialog.getByLabel("Target weight")).toHaveAttribute(
+    "aria-invalid",
+    "true"
+  );
+  await expect(add).toBeDisabled();
+
+  await dialog.getByLabel("Quantity").fill("12,5");
+  await dialog.getByLabel("Target weight").fill("20");
+  await dialog.getByLabel("Basis cost / PMC").fill("");
+  await add.click();
+  await expect(page.getByLabel("Added asset")).toHaveText(
+    JSON.stringify({ assetId: "vwce", quantity: 12.5, targetWeight: 20 })
+  );
+});
+
+/**
+ * GIVEN the Edit asset dialog in Simple mode
+ * WHEN the target weight is blank or above 100
+ * THEN saving is blocked with a message, and the drift shows its status in
+ * words.
+ */
+test("edit asset blocks an unusable target weight", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  await page
+    .getByRole("button", { name: "Edit VWCE" })
+    .locator("visible=true")
+    .click();
+  const dialog = page.getByRole("dialog");
+  const target = dialog.getByLabel("Target weight");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  for (const unusable of ["", "900", "abc"]) {
+    await target.fill(unusable);
+    await expect(target).toHaveAccessibleDescription(
+      /Enter a number from 0 to 100/
+    );
+    await expect(save).toBeDisabled();
+  }
+  await target.fill("30");
+  await expect(save).toBeEnabled();
+  await expect(dialog.locator(".ds-drift-badge")).toContainText("On target");
+});
+
+/**
+ * GIVEN Portfolio settings with variable fees
+ * WHEN a fee is not a number, or the minimum exceeds the maximum
+ * THEN the field points at its message, saving is blocked and nothing claims
+ * the settings were saved.
+ */
+test("settings refuse unusable transaction fees", async ({ page }) => {
+  await openStory(page, "Compositions / Portfolio settings", "Settings Simple");
+  await page.locator("label", { hasText: "Variable" }).click();
+  const save = page
+    .getByRole("button", { name: "Save changes" })
+    .locator("visible=true");
+  const minimum = page.getByLabel("Min fee");
+  const impact = page.getByLabel("Maximum impact");
+  await minimum.fill("99");
+  await expect(minimum).toHaveAccessibleDescription(
+    /Minimum fee must not exceed maximum fee\./
+  );
+  await minimum.fill("1");
+  await impact.fill("abc");
+  await expect(impact).toHaveAttribute("aria-invalid", "true");
+  if (await save.count()) await expect(save.first()).toBeDisabled();
+  await expect(page.getByText("Portfolio settings saved")).toHaveCount(0);
+  await impact.fill("0.5");
+  await expect(impact).not.toHaveAttribute("aria-invalid", "true");
+});
+
+/**
+ * GIVEN the performance chart with its tooltip open
+ * WHEN the investor moves onto the tooltip, then presses Escape
+ * THEN it stays on the same month, never covers the legend, is announced, and
+ * closes.
+ */
+test("chart tooltip can be reached and dismissed", async ({ page }) => {
+  await openStory(page, "Patterns / Portfolio", "Chart ready");
+  const plot = page.locator(".ds-chart__plot-wrap .recharts-surface").first();
+  const box = (await plot.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 60);
+  const tooltip = page.locator(".ds-chart__tooltip");
+  await expect(tooltip).toBeVisible();
+  const month = await tooltip.locator("strong").textContent();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Total value" })
+  ).toContainText(month!);
+
+  const panel = (await tooltip.boundingBox())!;
+  const legend = (await page.locator(".ds-chart__legend").boundingBox())!;
+  expect(panel.y + panel.height).toBeLessThanOrEqual(legend.y);
+  await page.mouse.move(panel.x + panel.width / 2, panel.y + 20);
+  await page.mouse.move(panel.x + panel.width / 2 + 5, panel.y + 30);
+  await expect(tooltip.locator("strong")).toHaveText(
+    (await tooltip.locator("strong").textContent())!
+  );
+  await expect(tooltip).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+});
+
+/**
+ * GIVEN forced colours
+ * WHEN a segmented control has a selected option
+ * THEN that option is painted differently from the others.
+ */
+test("forced colours keep the selection visible", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await openStory(page, "Patterns / Portfolio", "Chart ready");
+  const fills = await page
+    .locator(".ds-chart__ranges .ds-segmented-control__option")
+    .evaluateAll((options) =>
+      options.map((option) => getComputedStyle(option).backgroundColor)
+    );
+  expect(new Set(fills).size).toBeGreaterThan(1);
+});
+
+/**
+ * GIVEN a proposal at a phone or desktop width
+ * WHEN it renders
+ * THEN exactly one of the table and the cards is mounted.
+ */
+test("proposed transactions mount one layout", async ({ page }) => {
+  await openStory(page, "Patterns / Invest", "Proposed transactions expanded");
+  await expect(
+    page.locator(".ds-transactions__cards, .ds-transactions__table")
+  ).toHaveCount(1);
+});
+
+/**
+ * GIVEN first use on a small tablet, and large text on a phone
+ * WHEN the overview renders
+ * THEN the page does not scroll sideways.
+ */
+test("narrow cards and large text do not widen the page", async ({ page }) => {
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await openStory(page, "Compositions / Portfolio overview", "First use");
+  await expect.poll(overflow).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openStory(
+    page,
+    "Compositions / Portfolio overview",
+    "Portfolio overview strategic"
+  );
+  await page.addStyleTag({ content: "html { font-size: 32px !important; }" });
+  await expect.poll(overflow).toBeLessThanOrEqual(0);
+});
+
+/**
+ * GIVEN the Add asset dialog on a desktop
+ * WHEN it shows a field error
+ * THEN the close button is at the dialog's edge and the message starts where
+ * its input does.
+ */
+test("add asset header and errors line up", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "storybook-mobile", "Desktop layout.");
+  await openStory(page, "Compositions / Add asset", "New Asset Edit");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Quantity").fill("abc");
+  const frame = (await dialog.boundingBox())!;
+  const close = (await dialog
+    .getByRole("button", { name: "Close dialog" })
+    .boundingBox())!;
+  expect(frame.x + frame.width - (close.x + close.width)).toBeLessThan(32);
+  const input = (await dialog.getByLabel("Quantity").boundingBox())!;
+  const message = (await dialog
+    .locator("#asset-quantity-error")
+    .boundingBox())!;
+  expect(Math.abs(message.x - input.x)).toBeLessThan(2);
 });

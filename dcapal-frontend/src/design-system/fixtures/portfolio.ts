@@ -1,5 +1,3 @@
-import { priceFractionDigits } from "../../utils/precision";
-
 export type AssetClass =
   "equities" | "bonds" | "cash" | "crypto" | "commodities" | "other";
 export type DriftStatus = "under" | "within" | "over";
@@ -41,72 +39,15 @@ export interface ChartPoint {
 /** The made-up investor whom stories show as signed in. */
 export const fixtureUserName = "Alex Morgan";
 
-/** Labels used in the investor-facing portfolio surfaces. */
-export const assetClassLabels: Record<AssetClass, string> = {
-  equities: "Equities",
-  bonds: "Bonds",
-  cash: "Cash",
-  crypto: "Crypto",
-  commodities: "Commodities",
-  other: "Other",
-};
-
-/** Builds the compact asset-class label shown in cards and tables. */
-export function formatAssetClass(
-  asset: Pick<PortfolioAsset, "assetClass" | "currency" | "region">
-): string {
-  if (asset.assetClass === "cash") {
-    return `${assetClassLabels.cash} · ${asset.currency ?? "EUR"}`;
-  }
-
-  return `${assetClassLabels[asset.assetClass]} · ${asset.region ?? "Global"}`;
-}
-
-/** Formats quote-currency values consistently across responsive presentations. */
-export function formatCurrency(value: number, currency = "EUR"): string {
-  return new Intl.NumberFormat("en-IE", {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
-}
-
-/**
- * Formats a unit price in a currency. Prices below 0.01 show enough digits to
- * stay readable instead of collapsing to 0.00.
- */
-export function formatUnitPrice(value: number, currency = "EUR"): string {
-  const abs = Math.abs(value);
-  if (!Number.isFinite(abs) || abs === 0 || abs >= 0.01) {
-    return formatCurrency(value, currency);
-  }
-  return new Intl.NumberFormat("en-IE", {
-    style: "currency",
-    currency,
-    ...priceFractionDigits(value),
-  }).format(value);
-}
-
-/** Formats percentages with tabular, presentation-ready precision. */
-export function formatPercent(value: number): string {
-  return `${value.toFixed(1)}%`;
-}
-
-/** Formats drift in percentage points while retaining the sign for positive values. */
-export function formatDrift(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(1)} pp`;
-}
-
 export const portfolioAssets: PortfolioAsset[] = [
   {
     id: "vwce",
     name: "Vanguard FTSE All-World UCITS ETF",
     ticker: "VWCE",
     assetClass: "equities",
-    quantity: 28.43,
+    quantity: 350.66,
     price: 123.84,
-    value: 3522.77,
+    value: 43425.73,
     targetWeight: 30,
     currentWeight: 34.8,
     driftPp: 4.8,
@@ -119,9 +60,9 @@ export const portfolioAssets: PortfolioAsset[] = [
     name: "iShares Core Global Aggregate Bond ETF",
     ticker: "AGGH",
     assetClass: "bonds",
-    quantity: 41.2,
+    quantity: 5876.07,
     price: 5.12,
-    value: 210.94,
+    value: 30085.48,
     targetWeight: 25,
     currentWeight: 24.1,
     driftPp: -0.9,
@@ -134,9 +75,9 @@ export const portfolioAssets: PortfolioAsset[] = [
     name: "iShares MSCI Europe ETF",
     ticker: "IEUR",
     assetClass: "equities",
-    quantity: 15.6,
+    quantity: 198.48,
     price: 94.35,
-    value: 1471.86,
+    value: 18726.59,
     targetWeight: 20,
     currentWeight: 15,
     driftPp: -5,
@@ -149,9 +90,9 @@ export const portfolioAssets: PortfolioAsset[] = [
     name: "Vanguard US Dividend Appreciation ETF",
     ticker: "VIG",
     assetClass: "equities",
-    quantity: 10.25,
+    quantity: 101.69,
     price: 173.25,
-    value: 1775.81,
+    value: 17617.79,
     targetWeight: 15,
     currentWeight: 14.1,
     driftPp: -0.9,
@@ -166,7 +107,7 @@ export const portfolioAssets: PortfolioAsset[] = [
     assetClass: "cash",
     quantity: 0,
     price: 1,
-    value: 3842.15,
+    value: 14825.16,
     targetWeight: 10,
     currentWeight: 11.9,
     driftPp: 1.9,

@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&display=swap");
+@import "@fontsource-variable/instrument-sans/wght.css";
 
 /*
  * DcaPal visual tokens.
@@ -53,7 +53,7 @@
   --dcapal-asset-commodities: oklch(65% 0.14 55);
   --dcapal-asset-other: oklch(62% 0.025 255);
 
-  --dcapal-font-sans: "Instrument Sans", ui-sans-serif, system-ui,
+  --dcapal-font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui,
     -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --dcapal-font-family: var(--dcapal-font-sans);
   --dcapal-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,

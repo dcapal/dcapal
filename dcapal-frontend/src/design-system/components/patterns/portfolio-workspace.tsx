@@ -100,7 +100,7 @@ const defaultGroups: PortfolioWorkspaceNavGroup[] = [
 export function PortfolioWorkspace({
   portfolioName,
   userName,
-  asOf = "As of 2 Aug 2026",
+  asOf,
   backHref = "/allocate",
   onBack,
   portfolioOptions = [],

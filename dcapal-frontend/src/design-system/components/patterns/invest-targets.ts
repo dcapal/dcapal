@@ -1,4 +1,5 @@
-import { assetClassLabels, type AssetClass } from "../../fixtures/portfolio";
+import { assetClassLabels } from "./portfolio-format";
+import type { AssetClass } from "../../fixtures/portfolio";
 import { formatTargetWeight } from "./invest-format";
 import type { AllocationMode } from "./invest-types";
 

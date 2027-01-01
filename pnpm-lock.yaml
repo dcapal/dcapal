@@ -30,6 +30,9 @@ catalogs:
     '@faker-js/faker':
       specifier: ^10.6.0
       version: 10.6.0
+    '@fontsource-variable/instrument-sans':
+      specifier: ^6.0.1
+      version: 6.0.1
     '@heroicons/react':
       specifier: ^2.2.0
       version: 2.2.0
@@ -284,6 +287,9 @@ importers:
       '@dcapal/api-client':
         specifier: workspace:*
         version: link:../packages/api-client
+      '@fontsource-variable/instrument-sans':
+        specifier: 'catalog:'
+        version: 6.0.1
       '@heroicons/react':
         specifier: 'catalog:'
         version: 2.2.0(react@19.3.1)
@@ -1439,6 +1445,9 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@fontsource-variable/instrument-sans@6.0.1':
+    resolution: {integrity: sha512-ocgEPLQhB7DOhRef2dcpiYK53HbBRkQHb7FAEpQFsJYyzqiFUzeKQoynfO0wMUUlgY9iRV3blS8AzhKXQWXacA==}
 
   '@gerrit0/mini-shiki@3.23.0':
     resolution: {integrity: sha512-bEMORlG0cqdjVyCEuU0cDQbORWX+kYCeo0kV1lbxF5bt4r7SID2l9bqsxJEM0zndaxpOUT7riCyIVEuqq/Ynxg==}
@@ -7113,6 +7122,8 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@floating-ui/utils@0.2.12': {}
+
+  '@fontsource-variable/instrument-sans@6.0.1': {}
 
   '@gerrit0/mini-shiki@3.23.0':
     dependencies:

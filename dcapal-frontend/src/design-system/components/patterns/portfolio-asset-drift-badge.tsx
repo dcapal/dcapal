@@ -70,7 +70,11 @@ export function PortfolioDriftBadge({
       <Icon aria-hidden />
       {formatDeviation(driftPp)}
       {showStatus ? (
-        <span aria-hidden> · {status.replace(" target", "")}</span>
+        <span aria-hidden>
+          {" · "}
+          {/* "On" alone reads as unfinished, so that status keeps both words. */}
+          {state === "on-target" ? status : status.replace(" target", "")}
+        </span>
       ) : null}
       <span className="ds-sr-only"> {status}</span>
     </Badge>

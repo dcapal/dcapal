@@ -6,9 +6,8 @@ import {
   formatCurrency,
   formatUnitPrice,
   formatPercent,
-  type AssetClass,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+} from "./portfolio-format";
+import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { cn } from "../../lib/cn";
 import { PortfolioDriftBadge } from "./portfolio-asset-drift-badge";
 import {

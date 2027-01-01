@@ -1,5 +1,4 @@
 import * as React from "react";
-import { formatPriceForInput } from "../../../utils/precision";
 import {
   Alert,
   AssetTickerChip,
@@ -16,15 +15,17 @@ import {
   assetClassLabels,
   formatAssetClass,
   formatPercent,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+} from "./portfolio-format";
+import type { PortfolioAsset } from "../../fixtures/portfolio";
 import type { AllocationMode } from "./invest-types";
-import { driftState } from "./portfolio-asset-groups";
+import { useHoldingFields, type HoldingEdit } from "./holdings";
+import { PortfolioDriftBadge } from "./portfolio-asset-drift-badge";
 import { ResponsiveOverlay } from "./responsive-overlay";
-import { weightInputA11y, WeightInputError } from "./weight-input-error";
+import { inputErrorA11y, InputError } from "./input-error";
 import {
   readWeightInput,
   previewShareChange,
+  targetWeightError,
   type StrategicAllocation,
 } from "./strategic-allocation";
 
@@ -32,6 +33,11 @@ import {
 export type EditedAssetWeight =
   | { method: "simple"; absoluteWeight: number }
   | { method: "strategic"; share: number };
+
+/** Everything the investor can change about a Portfolio Asset in the dialog. */
+export interface PortfolioAssetEdit extends HoldingEdit {
+  weight: EditedAssetWeight;
+}
 
 export interface EditPortfolioAssetDialogProps {
   open: boolean;
@@ -46,8 +52,8 @@ export interface EditPortfolioAssetDialogProps {
   feeSummary: React.ReactNode;
   /** Shows a Remove asset action when set. */
   onRemove?: () => void;
-  /** Called with the edited target weight when the investor saves. */
-  onSave: (weight: EditedAssetWeight) => void;
+  /** Called with the edited target weight and holding when the investor saves. */
+  onSave: (edit: PortfolioAssetEdit) => void;
   finalFocus?: React.ComponentProps<typeof ResponsiveOverlay>["finalFocus"];
 }
 
@@ -77,8 +83,12 @@ export function EditPortfolioAssetDialog({
   // a share such as 46.15 is not nudged by rounding.
   const initialText = String(Number(initial.toFixed(1)));
   const [draft, setDraft] = React.useState(initialText);
+  const holdingFields = useHoldingFields(asset);
   React.useEffect(() => {
-    if (open) setDraft(initialText);
+    if (open) {
+      setDraft(initialText);
+      holdingFields.reset();
+    }
     // Re-seed only when the dialog opens for an asset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, asset.id]);
@@ -88,6 +98,13 @@ export function EditPortfolioAssetDialog({
     draft === initialText
       ? { value: initial, error: null }
       : readWeightInput(draft);
+  // A share that counts as 0 can be saved; an unusable Simple target cannot.
+  const targetError =
+    strategic || draft === initialText ? null : targetWeightError(draft);
+  const isSaveBlocked =
+    holdingFields.quantity === undefined ||
+    holdingFields.basisError !== null ||
+    targetError !== null;
   const preview = strategic
     ? previewShareChange(assets, allocation, asset.id, weight)
     : null;
@@ -109,12 +126,16 @@ export function EditPortfolioAssetDialog({
             </Button>
           ) : null}
           <Button
+            disabled={isSaveBlocked}
             onClick={() => {
-              onSave(
-                strategic
+              if (holdingFields.quantity === undefined) return;
+              onSave({
+                weight: strategic
                   ? { method: "strategic", share: weight }
-                  : { method: "simple", absoluteWeight: weight }
-              );
+                  : { method: "simple", absoluteWeight: weight },
+                quantity: holdingFields.quantity,
+                averageCostBasis: holdingFields.averageCostBasis,
+              });
               onOpenChange(false);
             }}
           >
@@ -138,19 +159,36 @@ export function EditPortfolioAssetDialog({
       <FieldGroup>
         <Field orientation="inline">
           <FieldLabel htmlFor="edit-quantity">Quantity</FieldLabel>
-          <Input id="edit-quantity" defaultValue={String(asset.quantity)} />
+          <Input
+            id="edit-quantity"
+            inputMode="decimal"
+            value={holdingFields.quantityDraft}
+            onChange={(event) =>
+              holdingFields.setQuantityDraft(event.target.value)
+            }
+            {...inputErrorA11y(
+              holdingFields.quantityError,
+              "edit-quantity-error"
+            )}
+          />
+          <InputError
+            id="edit-quantity-error"
+            error={holdingFields.quantityError}
+          />
         </Field>
         <Field orientation="inline">
           <FieldLabel htmlFor="edit-basis">Basis cost / PMC</FieldLabel>
           <InputWithSuffix
             id="edit-basis"
-            defaultValue={
-              asset.averageCostBasis === undefined
-                ? "0.00"
-                : formatPriceForInput(asset.averageCostBasis)
+            inputMode="decimal"
+            value={holdingFields.basisDraft}
+            onChange={(event) =>
+              holdingFields.setBasisDraft(event.target.value)
             }
             suffix={asset.currency ?? "EUR"}
+            {...inputErrorA11y(holdingFields.basisError, "edit-basis-error")}
           />
+          <InputError id="edit-basis-error" error={holdingFields.basisError} />
         </Field>
         {strategic && preview ? (
           <section
@@ -174,9 +212,9 @@ export function EditPortfolioAssetDialog({
                 suffix="%"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                {...weightInputA11y(weightError, "edit-share-error")}
+                {...inputErrorA11y(weightError, "edit-share-error")}
               />
-              <WeightInputError id="edit-share-error" error={weightError} />
+              <InputError id="edit-share-error" error={weightError} />
             </div>
             <ul className="ds-weight-list ds-weight-list--shares">
               {preview.rows.map((row) => (
@@ -230,9 +268,9 @@ export function EditPortfolioAssetDialog({
               suffix="%"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              {...weightInputA11y(weightError, "edit-target-error")}
+              {...inputErrorA11y(targetError, "edit-target-error")}
             />
-            <WeightInputError id="edit-target-error" error={weightError} />
+            <InputError id="edit-target-error" error={targetError} />
           </Field>
         )}
         <Field orientation="inline">
@@ -243,17 +281,8 @@ export function EditPortfolioAssetDialog({
         </Field>
         <Field orientation="inline">
           <FieldLabel>Drift</FieldLabel>
-          <span
-            className={`ds-value-readonly ds-status-${
-              driftState(asset.driftPp) === "over"
-                ? "warning"
-                : driftState(asset.driftPp) === "under"
-                  ? "primary"
-                  : "success"
-            }`}
-          >
-            {asset.driftPp > 0 ? "+" : ""}
-            {asset.driftPp.toFixed(1)} pp
+          <span className="ds-value-readonly">
+            <PortfolioDriftBadge driftPp={asset.driftPp} showStatus />
           </span>
         </Field>
         <Field>
