@@ -1,10 +1,11 @@
 {
-  "description": "GIVEN 15 assets in 4 Asset Classes (37.43/28.91/21.07/12.59) where the three equity assets and the three bond assets are each weighted 33.3333 inside their class, so each class sums to 99.9999 (inside the 0.005 percentage point tolerance), a 9431.07 EUR budget and buy-and-sell. WHEN the portfolio is rebalanced. THEN the input is accepted, the weights are normalised so the echoed target weights sum to 100, the three equal assets of a class get identical target weights, and the cash books balance.",
+  "description": "GIVEN 15 assets in 4 Asset Classes (37.43/28.91/21.07/12.59) where the three equity assets and the three bond assets are each weighted 33.3333 inside their class, so each class sums to 99.9999 (inside the 0.005 percentage point tolerance), a 9431.07 EUR budget and buy-and-sell with a drift band of 0. WHEN the portfolio is rebalanced. THEN the input is accepted, the weights are normalised so the echoed target weights sum to 100, the three equal assets of a class get identical target weights, and the cash books balance.",
   "input": {
     "version": 1,
     "budget": 9431.07,
     "currency": "eur",
     "buyOnly": false,
+    "driftBand": 0,
     "useAllBudget": false,
     "targets": {
       "type": "strategic",
@@ -218,7 +219,9 @@
         "proposedQuantity": 129,
         "proposedValue": 10589.5842,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {

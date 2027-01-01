@@ -15,7 +15,7 @@ use crate::{
     PERCENTAGE_DECIMALS,
     optimize::{
         ReasonCode,
-        advanced::{Asset, Problem, Solution},
+        advanced::{Asset, Problem, Solution, SolutionState},
     },
 };
 
@@ -42,13 +42,12 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
 
     let options = validated.options;
     let (budget, current_total) = (options.budget, options.current_pfolio_amount);
-    let is_buy_only = options.is_buy_only;
     let solution = Problem::new(options).solve();
 
     let assets = solution
         .assets
         .values()
-        .map(|a| build_asset_result(a, validated.target_percent[&a.id], is_buy_only))
+        .map(|a| build_asset_result(a, validated.target_percent[&a.id]))
         .collect::<Vec<_>>();
 
     let status = if assets.iter().any(|a| a.status == AssetStatus::Blocked) {
@@ -62,6 +61,8 @@ pub fn solve_advanced(input: &AdvancedInput) -> AdvancedResult {
     let totals = build_totals(&solution, budget, current_total);
     let no_op_reason = (status == ResultStatus::NoOp).then_some(if is_on_target(&assets) {
         NoOpReason::OnTarget
+    } else if has_sales_held(&assets) {
+        NoOpReason::SalesHeld
     } else {
         NoOpReason::BudgetTooSmall
     });
@@ -90,6 +91,16 @@ fn is_on_target(assets: &[AssetResult]) -> bool {
         .all(|a| (a.proposed_weight - a.target_weight).abs() <= ON_TARGET_TOLERANCE)
 }
 
+/// Whether a row is an over-allocated asset that selling would have trimmed
+/// but for the drift band or its sell eligibility.
+fn has_sales_held(assets: &[AssetResult]) -> bool {
+    assets.iter().any(|a| {
+        a.reason_codes
+            .iter()
+            .any(|r| matches!(r, ReasonCode::WithinDriftBand | ReasonCode::SellNotEligible))
+    })
+}
+
 /// Portfolio-level totals of the solved allocation.
 fn build_totals(solution: &Solution, budget: Decimal, current_total: Decimal) -> AllocationTotals {
     let allocated: Decimal = solution
@@ -105,20 +116,19 @@ fn build_totals(solution: &Solution, budget: Decimal, current_total: Decimal) ->
         unallocated_cash: decimal_to_f64(solution.budget_left),
         total_fees: decimal_to_f64(fees),
         sale_proceeds: decimal_to_f64(solution.sale_proceeds),
+        purchase_budget: decimal_to_f64(budget + solution.sale_proceeds),
     }
 }
 
 /// Recommendation for one asset: its trade, resulting weights, action and status.
-fn build_asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> AssetResult {
+fn build_asset_result(a: &Asset, target_percent: Decimal) -> AssetResult {
     let trade_value = a.amount - a.current_amount;
     let trade_quantity = a.shares - a.current_shares;
-    let mut reason_codes = a.reasons.clone();
+    let reason_codes: Vec<ReasonCode> = a.reason().into_iter().collect();
 
-    // `SellUnitTooLarge` is informational: the asset is left slightly overbalanced
-    // (a hold), as `AboveTarget` does for buy-only. Other reasons are real blockers.
-    let blocked = reason_codes
-        .iter()
-        .any(|r| *r != ReasonCode::SellUnitTooLarge);
+    // Only some reasons block the asset. The others are informational: they say
+    // why the asset stays above its target, whether held or only partly sold.
+    let blocked = reason_codes.iter().any(|r| r.is_blocking());
     // The action follows the trade, so a blocked row that still changes quantity
     // is applied by the caller; the blocker is carried by the row status.
     let action = if blocked && trade_quantity.is_zero() {
@@ -131,16 +141,15 @@ fn build_asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> 
         AssetAction::Hold
     };
 
-    // Informational: buy-only leaves an over-allocated asset alone
-    if is_buy_only && a.current_amount > a.target_amount && trade_quantity.is_zero() {
-        reason_codes.push(ReasonCode::AboveTarget);
-    }
-
     let fee_impact = if trade_value.is_zero() {
         Decimal::ZERO
     } else {
         (a.fee / trade_value.abs()).round_dp(PERCENTAGE_DECIMALS)
     };
+
+    // Weights as they are reported, so the drift is exactly their difference
+    let proposed_weight = (a.weight * Decimal::ONE_HUNDRED).round_dp(PERCENTAGE_DECIMALS - 2);
+    let target_weight = target_percent.round_dp(PERCENTAGE_DECIMALS);
 
     AssetResult {
         id: a.id.clone(),
@@ -149,12 +158,13 @@ fn build_asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> 
         current_value: decimal_to_f64(a.current_amount),
         proposed_value: decimal_to_f64(a.amount),
         current_weight: fraction_to_percentage(a.current_weight),
-        proposed_weight: fraction_to_percentage(a.weight),
-        target_weight: decimal_to_f64(target_percent.round_dp(PERCENTAGE_DECIMALS)),
+        proposed_weight: decimal_to_f64(proposed_weight),
+        target_weight: decimal_to_f64(target_weight),
         trade_quantity: decimal_to_f64(trade_quantity),
         trade_value: decimal_to_f64(trade_value),
         fee: decimal_to_f64(a.fee),
         fee_impact: decimal_to_f64(fee_impact),
+        residual_drift: decimal_to_f64(proposed_weight - target_weight),
         action,
         status: if blocked {
             AssetStatus::Blocked
@@ -162,11 +172,14 @@ fn build_asset_result(a: &Asset, target_percent: Decimal, is_buy_only: bool) -> 
             AssetStatus::Ok
         },
         reason_codes,
-        fee_rejected_allocation: a.theo_alloc.as_ref().map(|t| FeeRejectedAllocation {
-            quantity: decimal_to_f64(t.shares - a.current_shares),
-            value: decimal_to_f64(t.amount - a.current_amount),
-            fee: decimal_to_f64(t.fees),
-        }),
+        fee_rejected_allocation: match &a.state {
+            SolutionState::FeesTooHigh(rejected) => Some(FeeRejectedAllocation {
+                quantity: decimal_to_f64(rejected.shares - a.current_shares),
+                value: decimal_to_f64(rejected.amount - a.current_amount),
+                fee: decimal_to_f64(rejected.fees),
+            }),
+            _ => None,
+        },
     }
 }
 

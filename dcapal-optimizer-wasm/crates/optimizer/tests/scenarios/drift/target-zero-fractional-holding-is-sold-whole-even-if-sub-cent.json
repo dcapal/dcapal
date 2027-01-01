@@ -1,0 +1,65 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio with a drift band of 0 where a fractional asset with a zero target holds 0.0049 EUR (below one cent) next to a 100 EUR asset targeting 100%. WHEN the portfolio is rebalanced. THEN the whole sub-cent holding is sold, and since 0.0049 EUR is too small to buy anything it stays as unallocated cash.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 0,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "quantity": 0.0049,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FULL"
+        },
+        "quantity": 100,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "action": "sell",
+        "tradeQuantity": -0.0049,
+        "proposedQuantity": 0,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FULL"
+        },
+        "action": "hold",
+        "tradeValue": 0
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0.0049,
+      "purchaseBudget": 0.0049,
+      "allocatedBudget": 0,
+      "unallocatedCash": 0.0049
+    },
+    "errors": []
+  }
+}

@@ -28,7 +28,12 @@ pub struct AdvancedResult {
 pub enum NoOpReason {
     /// The portfolio is already on target and there is no cash left to place.
     OnTarget,
-    /// Cash is available but too small to buy anything without overshooting a target.
+    /// The portfolio is off target and nothing is traded because over-allocated
+    /// assets are held back by the drift band or by their sell eligibility
+    /// (a row has `withinDriftBand` or `sellNotEligible`).
+    SalesHeld,
+    /// The portfolio is off target, but the budget and the other settings (unit
+    /// rules, fees, buy-only) allow no trade.
     BudgetTooSmall,
 }
 
@@ -54,12 +59,16 @@ pub struct AllocationTotals {
     pub projected_value: f64,
     /// Gross value of all recommended buys.
     pub allocated_budget: f64,
-    /// Cash left after all buys: budget plus sale proceeds minus sell fees minus buys.
+    /// Cash left after all buys: the purchase budget minus the buys.
     pub unallocated_cash: f64,
-    /// Fees of all recommended trades. Fees are reported, not reserved from the budget.
+    /// Fees of all recommended buys. Sells carry no fee. Fees are reported, not
+    /// reserved from the budget.
     pub total_fees: f64,
-    /// Gross value of all recommended sells (zero in buy-only mode).
+    /// Gross value of all recommended sells (zero when selling is off).
     pub sale_proceeds: f64,
+    /// Cash available to buy: the investment budget plus the gross sale proceeds.
+    /// Always `allocatedBudget + unallocatedCash`.
+    pub purchase_budget: f64,
 }
 
 /// What to do with an asset.
@@ -100,10 +109,13 @@ pub struct AssetResult {
     pub trade_quantity: f64,
     /// Signed value to trade: positive buys, negative sells.
     pub trade_value: f64,
-    /// Fee of the recommended trade. Zero without a trade.
+    /// Fee of the recommended trade. Zero without a trade and for sells.
     pub fee: f64,
     /// `fee / |tradeValue|` as a fraction. Zero without a trade.
     pub fee_impact: f64,
+    /// Signed distance from the target after the recommendation, in percentage
+    /// points: `proposedWeight - targetWeight`. Positive means still above target.
+    pub residual_drift: f64,
     pub action: AssetAction,
     pub status: AssetStatus,
     pub reason_codes: Vec<ReasonCode>,
@@ -151,7 +163,8 @@ pub enum ErrorCode {
     /// A class with a positive target has no assets to allocate it to.
     ClassWithoutAssets,
     NonPositiveProjectedValue,
-    DriftBandUnsupported,
+    /// The drift band is not a finite number in `[0, 100]`.
+    InvalidDriftBand,
 }
 
 /// A blocking problem with the input.

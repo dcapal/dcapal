@@ -97,6 +97,135 @@ fn rejects_malformed_shape() {
     assert!(Solver::build_problem(to_js(&input)).is_err());
 }
 
+/// Three assets worth 1000 EUR in total: OVER is 60 EUR above its target,
+/// EDGE exactly 50 EUR above it and UNDER 110 EUR below it.
+fn drifted_assets() -> Value {
+    json!([
+        { "id": { "provider": "p", "symbol": "OVER" }, "quantity": 360, "price": 1,
+          "unit": "fractional", "targetWeight": 30 },
+        { "id": { "provider": "p", "symbol": "EDGE" }, "quantity": 250, "price": 1,
+          "unit": "fractional", "targetWeight": 20 },
+        { "id": { "provider": "p", "symbol": "UNDER" }, "quantity": 390, "price": 1,
+          "unit": "fractional", "targetWeight": 50 },
+    ])
+}
+
+/// GIVEN a buy-and-sell input with a 5 point drift band, sent as plain JS
+/// objects, where one asset is beyond the band, one is exactly at it and one is
+/// below its target
+/// WHEN it is solved through the `Solver` wasm API
+/// THEN only the asset strictly beyond the band is sold, the one exactly at the
+/// band is held with `withinDriftBand`, the sale proceeds fund the purchase and
+/// the totals and residual drift come back as camelCase numbers.
+#[wasm_bindgen_test]
+fn rebalances_beyond_the_drift_band_with_mixed_rows() {
+    let mut input = advanced_input(0., drifted_assets());
+    input["buyOnly"] = json!(false);
+    input["driftBand"] = json!(5);
+    let result = solve(input);
+
+    assert_eq!(result["status"], "solved");
+    let rows = result["assets"].as_array().unwrap();
+    assert_eq!(rows[0]["id"]["symbol"], "EDGE");
+    assert_eq!(rows[0]["action"], "hold");
+    assert_eq!(rows[0]["reasonCodes"], json!(["withinDriftBand"]));
+    assert_eq!(rows[0]["residualDrift"], 5.);
+    assert_eq!(rows[1]["id"]["symbol"], "OVER");
+    assert_eq!(rows[1]["action"], "sell");
+    assert_eq!(rows[1]["tradeValue"], -60.);
+    assert_eq!(rows[1]["fee"], 0.);
+    assert_eq!(rows[2]["id"]["symbol"], "UNDER");
+    assert_eq!(rows[2]["action"], "buy");
+    assert_eq!(rows[2]["tradeValue"], 60.);
+    assert_eq!(result["totals"]["saleProceeds"], 60.);
+    assert_eq!(result["totals"]["purchaseBudget"], 60.);
+    assert_eq!(result["totals"]["unallocatedCash"], 0.);
+}
+
+/// GIVEN a buy-and-sell input with a 5 point drift band (50 EUR of 1000 EUR)
+/// where INELIG is 100 EUR above its target but marked `sellEligible: false`,
+/// WHOLE is a whole-unit asset (100 EUR a unit, 6.9 held) 190 EUR above its
+/// target, and UNDER is below its target, sent as plain JS objects
+/// WHEN it is solved through the `Solver` wasm API
+/// THEN INELIG is held with `sellNotEligible`, WHOLE sells one whole unit only
+/// and stays beyond the band with `sellUnitTooLarge` (the result stays
+/// `solved`: both reasons are informational), and the proceeds buy UNDER.
+#[wasm_bindgen_test]
+fn holds_ineligible_assets_and_reports_truncated_whole_unit_sales() {
+    let mut input = advanced_input(
+        0.,
+        json!([
+            { "id": { "provider": "p", "symbol": "INELIG" }, "quantity": 300, "price": 1,
+              "unit": "fractional", "targetWeight": 20, "sellEligible": false },
+            { "id": { "provider": "p", "symbol": "WHOLE" }, "quantity": 6.9, "price": 100,
+              "unit": "wholeOnly", "targetWeight": 50 },
+            { "id": { "provider": "p", "symbol": "UNDER" }, "quantity": 10, "price": 1,
+              "unit": "fractional", "targetWeight": 30 },
+        ]),
+    );
+    input["buyOnly"] = json!(false);
+    input["driftBand"] = json!(5);
+    let result = solve(input);
+
+    assert_eq!(result["status"], "solved");
+    let rows = result["assets"].as_array().unwrap();
+    assert_eq!(rows[0]["id"]["symbol"], "INELIG");
+    assert_eq!(rows[0]["action"], "hold");
+    assert_eq!(rows[0]["status"], "ok");
+    assert_eq!(rows[0]["reasonCodes"], json!(["sellNotEligible"]));
+    assert_eq!(rows[1]["id"]["symbol"], "UNDER");
+    assert_eq!(rows[1]["action"], "buy");
+    assert_eq!(rows[1]["tradeValue"], 100.);
+    assert_eq!(rows[2]["id"]["symbol"], "WHOLE");
+    assert_eq!(rows[2]["action"], "sell");
+    assert_eq!(rows[2]["tradeQuantity"], -1.);
+    assert_eq!(rows[2]["status"], "ok");
+    assert_eq!(rows[2]["reasonCodes"], json!(["sellUnitTooLarge"]));
+    assert_eq!(result["totals"]["saleProceeds"], 100.);
+    assert_eq!(result["totals"]["unallocatedCash"], 0.);
+}
+
+/// GIVEN a buy-and-sell input with a budget whose `driftBand` is omitted, or
+/// explicitly `null`
+/// WHEN it is solved through the `Solver` wasm API
+/// THEN selling is off: nothing is sold, the over-allocated assets are held
+/// with `aboveTarget` and the budget buys the under-allocated one.
+#[wasm_bindgen_test]
+fn null_drift_band_never_sells() {
+    let mut omitted = advanced_input(100., drifted_assets());
+    omitted["buyOnly"] = json!(false);
+    let mut null = omitted.clone();
+    null["driftBand"] = Value::Null;
+
+    for input in [omitted, null] {
+        let result = solve(input);
+
+        assert_eq!(result["status"], "solved");
+        let rows = result["assets"].as_array().unwrap();
+        assert_eq!(rows[0]["reasonCodes"], json!(["aboveTarget"]));
+        assert_eq!(rows[1]["reasonCodes"], json!(["aboveTarget"]));
+        assert_eq!(rows[2]["action"], "buy");
+        assert_eq!(result["totals"]["saleProceeds"], 0.);
+        assert_eq!(result["totals"]["purchaseBudget"], 100.);
+    }
+}
+
+/// GIVEN an input with a drift band of 101 percentage points
+/// WHEN it is solved through the `Solver` wasm API
+/// THEN no exception is thrown: the result is `invalidInput` with an
+/// `invalidDriftBand` error and no rows.
+#[wasm_bindgen_test]
+fn reports_an_invalid_drift_band_as_a_result() {
+    let mut input = advanced_input(0., drifted_assets());
+    input["buyOnly"] = json!(false);
+    input["driftBand"] = json!(101);
+    let result = solve(input);
+
+    assert_eq!(result["status"], "invalidInput");
+    assert_eq!(result["errors"][0]["code"], "invalidDriftBand");
+    assert_eq!(result["assets"], json!([]));
+}
+
 /// GIVEN an Analyze problem
 /// WHEN it is built and solved
 /// THEN the suggestion path still works next to the advanced contract.

@@ -1,10 +1,11 @@
 {
-  "description": "GIVEN 30 assets in 4 Asset Classes with absolute target weights summing to exactly 100, awkward prices and holdings where eleven assets are far above target, no budget, buy-and-sell and no fees. WHEN the portfolio is rebalanced with sales alone. THEN the over-allocated assets are sold down to their targets (whole units for whole-unit assets), the proceeds are spent on under-allocated assets, holdings never go negative, and the cash books balance.",
+  "description": "GIVEN 30 assets in 4 Asset Classes with absolute target weights summing to exactly 100, awkward prices and holdings where eleven assets are far above target, no budget, buy-and-sell with a drift band of 0 and no fees. WHEN the portfolio is rebalanced with sales alone. THEN the over-allocated assets are sold down to their targets (whole units for whole-unit assets), the proceeds are spent on under-allocated assets, holdings never go negative, and the cash books balance.",
   "input": {
     "version": 1,
     "budget": 0,
     "currency": "eur",
     "buyOnly": false,
+    "driftBand": 0,
     "useAllBudget": false,
     "targets": {
       "type": "absolute"
@@ -392,7 +393,9 @@
         "proposedQuantity": 21,
         "proposedValue": 4444.1922,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {
@@ -407,7 +410,9 @@
         "proposedQuantity": 6.8837,
         "proposedValue": 2442.8881,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {
@@ -422,7 +427,9 @@
         "proposedQuantity": 134,
         "proposedValue": 6236.3868,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {
@@ -437,7 +444,9 @@
         "proposedQuantity": 105,
         "proposedValue": 2132.2455,
         "fee": 0,
-        "reasonCodes": []
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {

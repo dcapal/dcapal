@@ -1,0 +1,94 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with no budget and a 5 point drift band (50 EUR), where OVER is 60 EUR above its target, EDGE is exactly 50 EUR above its target and UNDER is 110 EUR below its target. WHEN the portfolio is rebalanced. THEN OVER, which is strictly beyond the band, is sold down to its target, EDGE, which is exactly at the band, is held with withinDriftBand and is not bought either, and the 60 EUR of proceeds buy UNDER.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 5,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "quantity": 360,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "quantity": 250,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 20
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "quantity": 390,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "action": "sell",
+        "tradeValue": -60,
+        "proposedValue": 300,
+        "residualDrift": 0,
+        "reasonCodes": [],
+        "fee": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "proposedValue": 250,
+        "residualDrift": 5,
+        "reasonCodes": [
+          "withinDriftBand"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "action": "buy",
+        "tradeValue": 60,
+        "proposedValue": 450,
+        "residualDrift": -5,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 60,
+      "purchaseBudget": 60,
+      "allocatedBudget": 60,
+      "unallocatedCash": 0,
+      "projectedValue": 1000
+    },
+    "errors": []
+  }
+}

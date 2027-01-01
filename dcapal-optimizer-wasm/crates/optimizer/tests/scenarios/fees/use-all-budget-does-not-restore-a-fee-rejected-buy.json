@@ -1,0 +1,38 @@
+{
+  "description": "GIVEN a buy-only portfolio holding 10.83 units of a single whole-unit asset priced 1 EUR with a 100% target, a budget of 1 EUR, use all budget on, a fixed fee of 0.5 EUR and a 2% maximum fee impact. WHEN the budget is allocated. THEN buying the one affordable unit would pay a 50% fee impact, so the asset is blocked with feeImpactTooHigh, and using all the budget does not buy it back: the 1 EUR is left unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 1,
+    "currency": "eur",
+    "buyOnly": true,
+    "useAllBudget": true,
+    "targets": { "type": "absolute" },
+    "fees": {
+      "maxFeeImpact": 0.02,
+      "feeStructure": { "type": "fixed", "feeAmount": 0.5 }
+    },
+    "assets": [
+      {
+        "id": { "provider": "t", "symbol": "A" },
+        "quantity": 10.83,
+        "price": 1,
+        "unit": "wholeOnly",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "assets": [
+      {
+        "id": { "provider": "t", "symbol": "A" },
+        "action": "blocked",
+        "status": "blocked",
+        "tradeQuantity": 0,
+        "reasonCodes": ["feeImpactTooHigh"]
+      }
+    ],
+    "totals": { "allocatedBudget": 0, "unallocatedCash": 1 },
+    "errors": []
+  }
+}

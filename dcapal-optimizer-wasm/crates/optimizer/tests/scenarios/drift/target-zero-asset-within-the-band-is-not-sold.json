@@ -1,0 +1,67 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with a 5 point drift band where a whole-unit asset with a zero target holds 30 EUR (3% of the portfolio) next to an asset targeting 100%. WHEN the portfolio is rebalanced. THEN the zero-target asset is within the band, so it is not sold: it is held with withinDriftBand and the result is noOp with the reason salesHeld (the portfolio is off target only because the band holds the sale back).",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 5,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "quantity": 3,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FULL"
+        },
+        "quantity": 97,
+        "price": 10,
+        "unit": "fractional",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "noOp",
+    "noOpReason": "salesHeld",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": [
+          "withinDriftBand"
+        ],
+        "residualDrift": 3
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FULL"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0,
+      "purchaseBudget": 0
+    },
+    "errors": []
+  }
+}

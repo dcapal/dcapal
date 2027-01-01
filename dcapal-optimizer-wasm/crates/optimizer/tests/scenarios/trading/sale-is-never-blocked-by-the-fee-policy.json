@@ -1,0 +1,86 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio with a 10 EUR fixed fee per trade and a 50% maximum fee impact, where an asset is 2 EUR above its target (100 units at 1 EUR, 98% target), a drift band of 0 and no budget. WHEN the portfolio is rebalanced. THEN the 2 EUR sale is made anyway, with no fee and no fee impact, because sales are never charged or blocked by the fee policy; the 2 EUR purchase of the other asset would cost a 10 EUR fee, so it is blocked with feeImpactTooHigh and its fee-rejected allocation, the status is partial, and the sale proceeds stay unallocated.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 0,
+    "fees": {
+      "maxFeeImpact": 0.5,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 10
+      }
+    },
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "quantity": 100,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 98
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SMALL"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 2
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "errors": [],
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "action": "sell",
+        "status": "ok",
+        "reasonCodes": [],
+        "tradeQuantity": -2,
+        "tradeValue": -2,
+        "fee": 0,
+        "feeImpact": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SMALL"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ],
+        "tradeQuantity": 0,
+        "fee": 0,
+        "feeRejectedAllocation": {
+          "quantity": 2,
+          "value": 2,
+          "fee": 10
+        }
+      }
+    ],
+    "totals": {
+      "saleProceeds": 2,
+      "purchaseBudget": 2,
+      "allocatedBudget": 0,
+      "unallocatedCash": 2,
+      "totalFees": 0
+    }
+  }
+}

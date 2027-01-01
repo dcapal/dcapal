@@ -1,4 +1,5 @@
 pub mod advanced;
+mod selling;
 pub mod suggestions;
 
 use rust_decimal::Decimal;
@@ -22,12 +23,36 @@ pub struct AssetId {
 pub enum ReasonCode {
     /// A whole-unit asset costs more than the budget available to it.
     PriceTooHigh,
-    /// The fee impact of the candidate trade exceeds the accepted maximum.
+    /// The fee impact of the candidate buy exceeds the accepted maximum.
     FeeImpactTooHigh,
-    /// The asset is over-allocated but a single whole unit is more than the excess.
+    /// A whole-unit asset with a positive target is still above target by more
+    /// than the drift band after the sale, because only whole units can be
+    /// sold: what is left above target is less than one unit.
     SellUnitTooLarge,
-    /// Buy-only: the asset is above its target weight and is left untouched.
+    /// A whole-unit asset with a zero target is left holding less than one
+    /// unit that cannot be sold, while still being beyond the drift band.
+    RemainderBelowOneUnit,
+    /// Selling is off (buy-only or no drift band): the asset is above its
+    /// target weight and is left untouched.
     AboveTarget,
+    /// Selling is on, but the asset is above target by no more than the drift
+    /// band, so it is left untouched.
+    WithinDriftBand,
+    /// Selling is on and the asset is beyond the drift band, but the caller
+    /// marked it as not sellable, so it is left untouched.
+    SellNotEligible,
+}
+
+impl ReasonCode {
+    /// Whether the reason blocks the asset. The other reasons are
+    /// informational: they explain why an over-allocated asset stays above its
+    /// target.
+    pub fn is_blocking(self) -> bool {
+        matches!(
+            self,
+            ReasonCode::PriceTooHigh | ReasonCode::FeeImpactTooHigh
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

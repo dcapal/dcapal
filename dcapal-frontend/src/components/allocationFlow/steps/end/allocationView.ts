@@ -43,9 +43,10 @@ export interface AllocationCard {
   targetWeight: number;
   /** Signed: positive buys, negative sells. */
   tradeQty: number;
-  fee: number;
-  /** Percent. */
-  feeImpact: number;
+  /** Null for a sale, whose fee the optimizer does not estimate. */
+  fee: number | null;
+  /** Percent. Null for a sale. */
+  feeImpact: number | null;
   action: AssetAction | null;
   status: AssetStatus;
   reasonCodes: ReasonCode[];
@@ -117,6 +118,9 @@ export const buildCards = (
         : row.proposedQuantity
     );
 
+    // Sales carry no optimizer fee, so the broker's fee on a sale is unknown
+    const isSell = row.tradeQuantity < 0;
+
     return {
       ...base,
       oldQty: row.currentQuantity,
@@ -134,8 +138,8 @@ export const buildCards = (
       amount,
       weight: isCash ? weightOf(amount) : row.proposedWeight,
       tradeQty: row.tradeQuantity,
-      fee: row.fee,
-      feeImpact: row.feeImpact * 100,
+      fee: isSell ? null : row.fee,
+      feeImpact: isSell ? null : row.feeImpact * 100,
       action: row.action,
       status: row.status,
       reasonCodes: row.reasonCodes,

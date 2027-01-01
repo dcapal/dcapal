@@ -1,0 +1,66 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio with a drift band of 0 where a whole-unit asset with a zero target holds 3 units at 1.00004 EUR (3.0001 EUR once rounded to 4 decimals) next to a fractional asset targeting 100%. WHEN the portfolio is rebalanced. THEN all 3 units are sold, not 2 as dividing the rounded value 3.0001 by the price would suggest, and the 3.0001 EUR of proceeds buy the other asset.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 0,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "quantity": 3,
+        "price": 1.00004,
+        "unit": "wholeOnly",
+        "targetWeight": 0
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FULL"
+        },
+        "quantity": 0,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 100
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "ZERO"
+        },
+        "action": "sell",
+        "tradeQuantity": -3,
+        "tradeValue": -3.0001,
+        "proposedQuantity": 0,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FULL"
+        },
+        "action": "buy",
+        "tradeValue": 3.0001,
+        "proposedValue": 3.0001
+      }
+    ],
+    "totals": {
+      "saleProceeds": 3.0001,
+      "purchaseBudget": 3.0001,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}

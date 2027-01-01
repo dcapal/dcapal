@@ -1,0 +1,89 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with a 100 EUR budget and no drift band, where OVER and EDGE are above their targets after the budget. WHEN the portfolio is rebalanced. THEN nothing is sold, as in buy-only: OVER and EDGE are held with aboveTarget, the whole budget buys UNDER, and the sale proceeds are 0.",
+  "input": {
+    "version": 1,
+    "budget": 100,
+    "currency": "eur",
+    "buyOnly": false,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "quantity": 360,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "quantity": 250,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 20
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "quantity": 390,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "action": "hold",
+        "tradeValue": 0,
+        "reasonCodes": [
+          "aboveTarget"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "action": "buy",
+        "tradeValue": 100,
+        "proposedValue": 490,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 0,
+      "purchaseBudget": 100,
+      "allocatedBudget": 100,
+      "unallocatedCash": 0,
+      "projectedValue": 1100
+    },
+    "errors": []
+  }
+}

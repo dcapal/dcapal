@@ -1,10 +1,11 @@
 {
-  "description": "GIVEN 21 assets in 4 Asset Classes whose class targets sum to 99.9962 and whose relative weights inside every class sum to 100.0049, both inside the 0.005 percentage point tolerance, awkward prices and holdings with six assets far above target, a 6288.45 EUR budget, buy-and-sell and a 0.27% variable fee (min 0.89, max 9.41 EUR). WHEN the portfolio is rebalanced. THEN the input is accepted, the weights are rescaled so the echoed target weights sum to 100, over-allocated assets are sold down to their rescaled targets and the cash books balance.",
+  "description": "GIVEN 21 assets in 4 Asset Classes whose class targets sum to 99.9962 and whose relative weights inside every class sum to 100.0049, both inside the 0.005 percentage point tolerance, awkward prices and holdings with six assets far above target, a 6288.45 EUR budget, buy-and-sell with a drift band of 0 and a 0.27% variable fee (min 0.89, max 9.41 EUR). WHEN the portfolio is rebalanced. THEN the input is accepted, the weights are rescaled so the echoed target weights sum to 100, over-allocated assets are sold down to their rescaled targets without any sell fee and the cash books balance.",
   "input": {
     "version": 1,
     "budget": 6288.45,
     "currency": "eur",
     "buyOnly": false,
+    "driftBand": 0,
     "useAllBudget": false,
     "targets": {
       "type": "strategic",
@@ -306,8 +307,10 @@
         "tradeValue": -265.3825,
         "proposedQuantity": 121,
         "proposedValue": 6422.2565,
-        "fee": 0.89,
-        "reasonCodes": []
+        "fee": 0,
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {
@@ -321,8 +324,10 @@
         "tradeValue": -10693.9665,
         "proposedQuantity": 53,
         "proposedValue": 5397.9069,
-        "fee": 9.41,
-        "reasonCodes": []
+        "fee": 0,
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
       },
       {
         "id": {
@@ -336,7 +341,7 @@
         "tradeValue": -20636.0281,
         "proposedQuantity": 136.49959502,
         "proposedValue": 9786.2975,
-        "fee": 9.41,
+        "fee": 0,
         "reasonCodes": []
       },
       {
@@ -351,7 +356,7 @@
         "tradeValue": -19605.8272,
         "proposedQuantity": 124.66021375,
         "proposedValue": 8195.4866,
-        "fee": 9.41,
+        "fee": 0,
         "reasonCodes": []
       }
     ]

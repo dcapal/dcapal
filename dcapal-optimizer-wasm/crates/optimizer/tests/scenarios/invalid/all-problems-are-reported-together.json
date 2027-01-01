@@ -1,11 +1,11 @@
 {
-  "description": "GIVEN an input with a negative budget, an empty currency, a duplicated asset, a zero price, a negative quantity, an inverted min/max fee and a reserved drift band. WHEN the optimizer is asked to allocate. THEN every problem is reported in the same invalidInput result, not only the first.",
+  "description": "GIVEN an input with a negative budget, an empty currency, a duplicated asset, a zero price, a negative quantity, an inverted min/max fee and a drift band above 100. WHEN the optimizer is asked to allocate. THEN every problem is reported in the same invalidInput result, not only the first.",
   "input": {
     "version": 1,
     "budget": -5,
     "currency": "",
     "buyOnly": true,
-    "driftBand": 2.5,
+    "driftBand": 150,
     "targets": {
       "type": "absolute"
     },
@@ -59,7 +59,7 @@
       "invalidPrice",
       "invalidQuantity",
       "invalidFee",
-      "driftBandUnsupported"
+      "invalidDriftBand"
     ]
   }
 }

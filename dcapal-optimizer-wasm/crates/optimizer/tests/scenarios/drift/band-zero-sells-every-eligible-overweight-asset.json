@@ -1,0 +1,87 @@
+{
+  "description": "GIVEN the same 1000 EUR portfolio as the 5 point band scenario but a drift band of 0. WHEN the portfolio is rebalanced. THEN every asset above its target is sold down to it, including EDGE (50 EUR) and OVER (60 EUR), which is what buy-and-sell did before drift bands, and the 110 EUR of proceeds buy UNDER up to its target.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 0,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "quantity": 360,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 30
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "quantity": 250,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 20
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "quantity": 390,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 50
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "OVER"
+        },
+        "action": "sell",
+        "tradeValue": -60,
+        "proposedValue": 300,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "EDGE"
+        },
+        "action": "sell",
+        "tradeValue": -50,
+        "proposedValue": 200,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "UNDER"
+        },
+        "action": "buy",
+        "tradeValue": 110,
+        "proposedValue": 500,
+        "reasonCodes": []
+      }
+    ],
+    "totals": {
+      "saleProceeds": 110,
+      "purchaseBudget": 110,
+      "allocatedBudget": 110,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}

@@ -46,12 +46,17 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
         ));
     }
 
-    if input.drift_band.is_some() {
-        errors.push(ContractError::new(
-            ErrorCode::DriftBandUnsupported,
-            "Drift bands are not supported yet",
-        ));
-    }
+    // Checked even in buy-only, so a bad band never goes unnoticed
+    let drift_band = input.drift_band.and_then(|band| {
+        let fraction = parse_percent(band).map(|b| b / dec!(100));
+        if fraction.is_none() {
+            errors.push(ContractError::new(
+                ErrorCode::InvalidDriftBand,
+                format!("Invalid drift band ({band}). Must be between 0 and 100"),
+            ));
+        }
+        fraction
+    });
 
     let budget = match parse_finite(input.budget).filter(|b| *b >= Decimal::ZERO) {
         Some(b) => b.round_dp(AMOUNT_DECIMALS),
@@ -161,8 +166,8 @@ pub(crate) fn validate(input: &AdvancedInput) -> Result<ValidatedProblem, Vec<Co
             assets,
             budget,
             fees: pfolio_fees,
-            is_buy_only: input.buy_only,
             use_all_budget: input.use_all_budget,
+            selling_band: drift_band.filter(|_| !input.buy_only),
         },
         target_percent,
     })
@@ -278,6 +283,7 @@ fn parse_asset(
                 target_weight: Decimal::ZERO,
                 is_whole_shares: a.unit.is_whole_only(),
                 fees,
+                sell_eligible: a.sell_eligible,
             },
         );
     }
@@ -336,9 +342,7 @@ fn resolve_strategic_targets(
     let mut classes: BTreeMap<&str, Decimal> = BTreeMap::new();
     let mut classes_ok = true;
     for ct in class_targets {
-        let w = match parse_finite(ct.target_weight)
-            .filter(|w| (Decimal::ZERO..=dec!(100)).contains(w))
-        {
+        let w = match parse_percent(ct.target_weight) {
             Some(w) => w.round_dp(PERCENTAGE_DECIMALS),
             None => {
                 classes_ok = false;
@@ -489,7 +493,7 @@ fn parse_target_percentage(
     what: &str,
     errors: &mut Vec<ContractError>,
 ) -> Option<Decimal> {
-    let parsed = parse_finite(w).filter(|w| (Decimal::ZERO..=dec!(100)).contains(w));
+    let parsed = parse_percent(w);
     if parsed.is_none() {
         errors.push(
             ContractError::new(
@@ -500,6 +504,11 @@ fn parse_target_percentage(
         );
     }
     parsed.map(|w| w.round_dp(PERCENTAGE_DECIMALS))
+}
+
+/// Parse a wire percentage, unrounded. `None` when not a number in `[0, 100]`.
+fn parse_percent(v: f64) -> Option<Decimal> {
+    parse_finite(v).filter(|v| (Decimal::ZERO..=dec!(100)).contains(v))
 }
 
 /// Parse a wire number. `None` when not finite or out of `Decimal` range.
@@ -685,5 +694,40 @@ mod tests {
         };
         assert_eq!(w("A"), Decimal::ZERO);
         assert_eq!(w("B"), dec!(0.000001));
+    }
+
+    /// GIVEN drift bands of 0 and 100 (the limits), of 2.5 (inside the range),
+    /// and of -0.1, 100.1, infinity and NaN (outside the range or not finite)
+    /// WHEN the input is validated, buy-only or not
+    /// THEN the limits and 2.5 are accepted, and become the selling band as
+    /// fractions of the portfolio unless buy-only turns selling off, and the
+    /// others are reported as invalidDriftBand.
+    #[test]
+    fn it_validates_the_drift_band_range() {
+        for buy_only in [true, false] {
+            for (band, accepted) in [
+                (0., Some(dec!(0))),
+                (100., Some(dec!(1))),
+                (2.5, Some(dec!(0.025))),
+                (-0.1, None),
+                (100.1, None),
+                (f64::INFINITY, None),
+                (f64::NAN, None),
+            ] {
+                let mut i = input(&[("A", 1.0, 50.0), ("B", 10.0, 50.0)]);
+                i.buy_only = buy_only;
+                i.drift_band = Some(band);
+                match (validate(&i), accepted) {
+                    (Ok(v), Some(fraction)) => {
+                        assert_eq!(v.options.selling_band, (!buy_only).then_some(fraction))
+                    }
+                    (Err(errors), None) => {
+                        assert_eq!(errors.len(), 1);
+                        assert_eq!(errors[0].code, ErrorCode::InvalidDriftBand);
+                    }
+                    (result, _) => panic!("band {band}: unexpected {:?}", result.err()),
+                }
+            }
+        }
     }
 }

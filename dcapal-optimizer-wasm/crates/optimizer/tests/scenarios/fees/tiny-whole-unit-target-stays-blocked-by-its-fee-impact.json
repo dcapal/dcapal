@@ -1,0 +1,91 @@
+{
+  "description": "GIVEN a buy-only portfolio with a budget of 800 EUR, a fixed fee of 2.95 EUR and a 1% maximum fee impact, and empty assets A (fractional, 50%), B (fractional, 49.9995%) and C (whole units priced 0.0000813 EUR, targeting 0.0005%, i.e. about 0.004 EUR). WHEN the budget is allocated. THEN A and B buy about 400 EUR each, and C, whose tiny buy would pay a 2.95 EUR fee, is dropped and stays blocked with feeImpactTooHigh (its reason is not lost when the allocation loop ends), so no purchase breaks the fee cap.",
+  "input": {
+    "version": 1,
+    "budget": 800,
+    "currency": "eur",
+    "buyOnly": true,
+    "targets": {
+      "type": "absolute"
+    },
+    "fees": {
+      "maxFeeImpact": 0.01,
+      "feeStructure": {
+        "type": "fixed",
+        "feeAmount": 2.95
+      }
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "A"
+        },
+        "quantity": 0,
+        "price": 900,
+        "unit": "fractional",
+        "targetWeight": 50
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "B"
+        },
+        "quantity": 0,
+        "price": 123456.789,
+        "unit": "fractional",
+        "targetWeight": 49.9995
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "C"
+        },
+        "quantity": 0,
+        "price": 8.13e-05,
+        "unit": "wholeOnly",
+        "targetWeight": 0.0005
+      }
+    ]
+  },
+  "expect": {
+    "status": "partial",
+    "assets": [
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "A"
+        },
+        "action": "buy",
+        "status": "ok",
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "B"
+        },
+        "action": "buy",
+        "status": "ok",
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "t",
+          "symbol": "C"
+        },
+        "action": "blocked",
+        "status": "blocked",
+        "tradeQuantity": 0,
+        "reasonCodes": [
+          "feeImpactTooHigh"
+        ]
+      }
+    ],
+    "totals": {
+      "allocatedBudget": 799.9951,
+      "unallocatedCash": 0.0049
+    },
+    "errors": []
+  }
+}

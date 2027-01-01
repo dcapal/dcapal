@@ -1,0 +1,95 @@
+{
+  "description": "GIVEN a buy-and-sell portfolio worth 1000 EUR with a 0.2 point drift band (2 EUR) and no budget, where a whole-unit asset priced at 10 EUR is 25 EUR above its target and another whole-unit asset priced at 10 EUR is 5 EUR above its target. WHEN the portfolio is rebalanced. THEN the first asset sells only 2 whole units (20 EUR), staying 5 EUR overweight and still beyond the band, which is reported with the informational sellUnitTooLarge, the second is beyond the band but a single unit exceeds its excess, so it is held with the informational sellUnitTooLarge (the result stays solved), and the 20 EUR of proceeds buy the fractional asset.",
+  "input": {
+    "version": 1,
+    "budget": 0,
+    "currency": "eur",
+    "buyOnly": false,
+    "driftBand": 0.2,
+    "targets": {
+      "type": "absolute"
+    },
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "quantity": 55,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 52.5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SMALL"
+        },
+        "quantity": 10,
+        "price": 10,
+        "unit": "wholeOnly",
+        "targetWeight": 9.5
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FRAC"
+        },
+        "quantity": 350,
+        "price": 1,
+        "unit": "fractional",
+        "targetWeight": 38
+      }
+    ]
+  },
+  "expect": {
+    "status": "solved",
+    "assets": [
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "BIG"
+        },
+        "action": "sell",
+        "tradeQuantity": -2,
+        "tradeValue": -20,
+        "proposedValue": 530,
+        "residualDrift": 0.5,
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "FRAC"
+        },
+        "action": "buy",
+        "tradeValue": 20,
+        "proposedValue": 370,
+        "residualDrift": -1,
+        "reasonCodes": []
+      },
+      {
+        "id": {
+          "provider": "test",
+          "symbol": "SMALL"
+        },
+        "action": "hold",
+        "tradeQuantity": 0,
+        "status": "ok",
+        "residualDrift": 0.5,
+        "reasonCodes": [
+          "sellUnitTooLarge"
+        ]
+      }
+    ],
+    "totals": {
+      "saleProceeds": 20,
+      "purchaseBudget": 20,
+      "allocatedBudget": 20,
+      "unallocatedCash": 0
+    },
+    "errors": []
+  }
+}
