@@ -156,7 +156,15 @@ jobs:
           tool: cargo-outdated
 
       - name: List outdated Cargo workspace dependencies
-        run: cargo outdated --workspace --root-deps-only
+        run: |
+          # Reserve exit code 42 for dependency findings so other errors remain visible.
+          exit_code=0
+          cargo outdated --workspace --root-deps-only --exit-code 42 || exit_code=$?
+          case "$exit_code" in
+            0) ;;
+            42) echo "::warning title=Outdated Cargo dependencies::Updates are available. See the report above." ;;
+            *) exit "$exit_code" ;;
+          esac
 
   optimizer-lint:
     name: check:lint:optimizer
@@ -326,9 +334,37 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: List outdated pnpm workspace dependencies
-        # pnpm exits with status 1 when it reports outdated packages.
-        continue-on-error: true
-        run: pnpm outdated --recursive
+        run: |
+          # pnpm can exit with status 1 for both findings and errors. Check the report before warning.
+          report_file="$RUNNER_TEMP/pnpm-outdated.json"
+          exit_code=0
+          pnpm outdated --recursive --format json > "$report_file" || exit_code=$?
+          node - "$report_file" "$exit_code" <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const reportText = readFileSync(process.argv[2], 'utf8');
+          let report;
+          try {
+            report = JSON.parse(reportText);
+          } catch (error) {
+            // pnpm can print registry errors to stdout instead of JSON.
+            console.error(reportText);
+            throw error;
+          }
+          const exitCode = Number(process.argv[3]);
+          const outdatedPackages = Object.entries(report);
+          if (exitCode > 1 || (exitCode === 1 && outdatedPackages.length === 0) ||
+              outdatedPackages.some(([, dependency]) => typeof dependency?.latest !== 'string')) {
+            throw new Error(`pnpm outdated failed with exit code ${exitCode}`);
+          }
+          if (outdatedPackages.length > 0) {
+            console.table(outdatedPackages.map(([name, dependency]) => ({
+              package: name, current: dependency.current, latest: dependency.latest,
+            })));
+            console.log(`::warning title=Outdated pnpm dependencies::Outdated packages found: ${outdatedPackages.length}. See the report above.`);
+          } else {
+            console.log('All pnpm workspace dependencies are up to date.');
+          }
+          NODE
 
   frontend-build-test:
     name: build:test:frontend
