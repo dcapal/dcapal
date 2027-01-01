@@ -52,10 +52,10 @@ pub(super) fn take_sellers(
         if asset.current_amount <= asset.target_amount {
             continue;
         }
-        asset.state = SolutionState::DoNotAllocate;
-        match hold_reason(asset, pfolio_amount, band) {
-            Some(reason) => asset.reasons.push(reason),
-            None => sellers.push(asset),
+        let reason = hold_reason(asset, pfolio_amount, band);
+        asset.state = SolutionState::DoNotAllocate(reason);
+        if reason.is_none() {
+            sellers.push(asset);
         }
     }
 
@@ -108,11 +108,12 @@ pub(super) fn sell_to_target(asset: &mut Asset, pfolio_amount: Decimal, band: De
     // A whole-unit asset may stay above the band by a fraction of a unit, which
     // cannot be sold: leaving it slightly overweight beats selling past target
     if asset.is_whole_shares && is_beyond_band(asset, asset.amount, pfolio_amount, band) {
-        asset.reasons.push(if asset.target_weight.is_zero() {
+        let reason = if asset.target_weight.is_zero() {
             ReasonCode::RemainderBelowOneUnit
         } else {
             ReasonCode::SellUnitTooLarge
-        });
+        };
+        asset.state = SolutionState::DoNotAllocate(Some(reason));
     }
 
     sold_amount

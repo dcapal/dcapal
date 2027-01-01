@@ -62,29 +62,30 @@ pub struct Asset {
     pub weight: Decimal,
     pub fees: Option<TransactionFees>,
     pub sell_eligible: bool,
-    pub theo_alloc: Option<TheoreticalAllocation>,
     pub state: SolutionState,
     /// Fee of the proposed buy. Zero when the asset is not bought: sells carry no fee.
     pub fee: Decimal,
-    /// Why the solver could not do (all of) what the targets ask for.
-    pub reasons: Vec<ReasonCode>,
 }
 
 /// A candidate buy excluded because its fee impact exceeds the accepted maximum.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TheoreticalAllocation {
     pub shares: Decimal,
     pub amount: Decimal,
     pub fees: Decimal,
 }
 
+/// Where an asset stands in the allocation, with what explains it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SolutionState {
     Open,
-    DoNotAllocate,
+    /// Over its target, or on it with selling off: never bought. Carries why it
+    /// was left overbalanced, if it was.
+    DoNotAllocate(Option<ReasonCode>),
     FullyAllocated,
     PriceTooHigh,
-    FeesTooHigh,
+    /// Its buy was dropped because of its fee impact.
+    FeesTooHigh(TheoreticalAllocation),
     TieBreaker,
 }
 
@@ -127,10 +128,8 @@ impl Asset {
             weight,
             fees,
             sell_eligible,
-            theo_alloc: None,
             state: SolutionState::Open,
             fee: Decimal::ZERO,
-            reasons: Vec::new(),
         }
     }
 
@@ -152,6 +151,22 @@ impl Asset {
 
     pub fn get_allocated_amount(&self) -> Decimal {
         self.amount - self.current_amount
+    }
+
+    /// Why the solver could not do (all of) what the targets ask for. Only
+    /// meaningful once solved.
+    pub fn reason(&self) -> Option<ReasonCode> {
+        match &self.state {
+            SolutionState::DoNotAllocate(reason) => *reason,
+            SolutionState::FeesTooHigh(_) => Some(ReasonCode::FeeImpactTooHigh),
+            // Only when nothing at all could be bought towards the target
+            SolutionState::PriceTooHigh
+                if self.get_allocated_amount().is_zero() && self.amount < self.target_amount =>
+            {
+                Some(ReasonCode::PriceTooHigh)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -234,22 +249,13 @@ impl Problem {
             Self::exhaust_budget_left(&mut solution.assets, &mut budget_left);
         }
 
-        // Reconcile solution weights, fees and blockers
+        // Reconcile solution weights and fees
         for asset in solution.assets.values_mut() {
             asset.weight = (asset.amount / pfolio_amount).round_dp(PERCENTAGE_DECIMALS);
 
             let allocated = asset.get_allocated_amount();
             if allocated > Decimal::ZERO {
                 asset.fee = asset.compute_fee(&allocated, &self.options.fees);
-            }
-
-            if asset.state == SolutionState::FeesTooHigh {
-                asset.reasons.push(ReasonCode::FeeImpactTooHigh);
-            } else if asset.state == SolutionState::PriceTooHigh
-                && allocated.is_zero()
-                && asset.amount < asset.target_amount
-            {
-                asset.reasons.push(ReasonCode::PriceTooHigh);
             }
         }
 
@@ -362,17 +368,11 @@ impl Problem {
     }
 
     fn exhaust_budget_left(assets: &mut BTreeMap<AssetId, Asset>, budget_left: &mut Decimal) {
-        static EXCLUDED_STATES: &[SolutionState] = &[
-            SolutionState::DoNotAllocate,
-            SolutionState::FeesTooHigh,
-            SolutionState::PriceTooHigh,
-        ];
-
         // For starters, allocate remaining budget to under-allocated assets,
         // prioritizing assets farther from their target allocation
         let mut candidates = assets
             .values_mut()
-            .filter(|a| !EXCLUDED_STATES.contains(&a.state))
+            .filter(|a| takes_leftover(a))
             .filter(|a| (a.target_amount - a.amount) > Decimal::ZERO)
             .collect::<Vec<_>>();
 
@@ -396,7 +396,7 @@ impl Problem {
         // Then, spread remaining budget by target weight
         let mut candidates = assets
             .values_mut()
-            .filter(|a| !EXCLUDED_STATES.contains(&a.state))
+            .filter(|a| takes_leftover(a))
             .collect::<Vec<_>>();
 
         let w_sum: Decimal = candidates.iter().map(|a| a.target_weight).sum();
@@ -429,6 +429,16 @@ impl Problem {
         }
         debug!("[Exhaust/3] After: budget_left={budget_left} candidates={candidates:?}");
     }
+}
+
+/// Whether the leftover budget may still be pushed into the asset.
+fn takes_leftover(asset: &Asset) -> bool {
+    !matches!(
+        asset.state,
+        SolutionState::DoNotAllocate(_)
+            | SolutionState::FeesTooHigh(_)
+            | SolutionState::PriceTooHigh
+    )
 }
 
 /// Rescale the target weights of `assets` so they sum to one. Yields zeros when
@@ -476,10 +486,9 @@ fn close_fully_allocated_assets(assets: &mut BTreeMap<AssetId, Asset>) {
     for asset in assets.values_mut() {
         match asset.current_amount.cmp(&asset.target_amount) {
             Ordering::Greater => {
-                asset.state = SolutionState::DoNotAllocate;
-                asset.reasons.push(ReasonCode::AboveTarget);
+                asset.state = SolutionState::DoNotAllocate(Some(ReasonCode::AboveTarget));
             }
-            Ordering::Equal => asset.state = SolutionState::DoNotAllocate,
+            Ordering::Equal => asset.state = SolutionState::DoNotAllocate(None),
             Ordering::Less => {}
         }
     }
@@ -617,16 +626,16 @@ fn reject_if_fee_too_high(asset: &mut Asset, general_fees: &TransactionFees) -> 
         return Decimal::ZERO;
     }
 
-    asset.theo_alloc.replace(TheoreticalAllocation {
+    let rejected = TheoreticalAllocation {
         shares: asset.shares,
         amount: asset.amount,
         fees,
-    });
+    };
 
     asset.amount = asset.current_amount;
     asset.shares = asset.current_shares;
 
-    asset.state = SolutionState::FeesTooHigh;
+    asset.state = SolutionState::FeesTooHigh(rejected);
 
     allocated
 }

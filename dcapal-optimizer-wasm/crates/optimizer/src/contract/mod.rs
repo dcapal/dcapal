@@ -15,7 +15,7 @@ use crate::{
     PERCENTAGE_DECIMALS,
     optimize::{
         ReasonCode,
-        advanced::{Asset, Problem, Solution},
+        advanced::{Asset, Problem, Solution, SolutionState},
     },
 };
 
@@ -124,7 +124,7 @@ fn build_totals(solution: &Solution, budget: Decimal, current_total: Decimal) ->
 fn build_asset_result(a: &Asset, target_percent: Decimal) -> AssetResult {
     let trade_value = a.amount - a.current_amount;
     let trade_quantity = a.shares - a.current_shares;
-    let reason_codes = a.reasons.clone();
+    let reason_codes: Vec<ReasonCode> = a.reason().into_iter().collect();
 
     // Only some reasons block the asset. The others are informational: the
     // asset is left overbalanced (a hold) and the reason says why.
@@ -172,11 +172,14 @@ fn build_asset_result(a: &Asset, target_percent: Decimal) -> AssetResult {
             AssetStatus::Ok
         },
         reason_codes,
-        fee_rejected_allocation: a.theo_alloc.as_ref().map(|t| FeeRejectedAllocation {
-            quantity: decimal_to_f64(t.shares - a.current_shares),
-            value: decimal_to_f64(t.amount - a.current_amount),
-            fee: decimal_to_f64(t.fees),
-        }),
+        fee_rejected_allocation: match &a.state {
+            SolutionState::FeesTooHigh(t) => Some(FeeRejectedAllocation {
+                quantity: decimal_to_f64(t.shares - a.current_shares),
+                value: decimal_to_f64(t.amount - a.current_amount),
+                fee: decimal_to_f64(t.fees),
+            }),
+            _ => None,
+        },
     }
 }
 
