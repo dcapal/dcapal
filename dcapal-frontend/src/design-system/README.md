@@ -52,7 +52,8 @@ desktop rail and mobile drawer. Portfolio identity uses the typed
 nodes or build a second picker inside a card.
 
 Use `InputWithSuffix` for currency and percentage fields so the unit remains
-inside the control. Keep trigger values human-readable (for example, `Default`,
+inside the control; the unit is also part of the input's accessible
+description, alongside any description and error. Keep trigger values human-readable (for example, `Default`,
 `Fixed`, or `±5 pp`); internal enum values never appear in the interface. Add
 asset is an overview action that opens a dialog on desktop and a full-height
 drawer on mobile. It is not a sidebar item. On mobile, the top bar's menu
@@ -116,6 +117,22 @@ floating menu, the table instead of cards, dialogs instead of drawers.
   added mobile`.
 
 Search results and unpriced results use the shared neutral `AssetTickerChip`.
+
+### Accessibility cues and announcements
+
+- The selected option of a segmented control has an inset bottom bar besides
+  its tint.
+- The current top navigation link carries `aria-current="page"`, inline and in
+  the phone menu.
+- Changes that only show visually are announced by a hidden, always-mounted
+  `role="status"` node: the asset search result count (setup wizard and Add
+  asset, worded by `resultCountText`) and the Invest proposal being calculated
+  and ready (`loadingAnnouncement`, `readyAnnouncement`). States that show an
+  alert are announced by the alert alone.
+- `PerformanceChart` shows a legend by asset class and a visible `caption`,
+  names its graphic (`chartLabel`), lists each class in a hidden data table,
+  announces `loadingLabel` while loading and picks the range with a
+  `SegmentedControl`.
 
 ### Portfolio asset collection
 
@@ -198,7 +215,8 @@ stacked `ds-table__asset-identity`.
   collection's `driftBandPp`) classifies drift everywhere: table, cards, class
   groups, badges and the Invest drift overview. Drift within the band
   (inclusive) is on target, so +4.8 pp reads "On target".
-- Drift is a badge with a signed value (`+2.5 pp`) plus a tooltip and
+- Drift is a badge with a decorative icon (up when over, down when under, a
+  check when on target), a signed value (`+2.5 pp`), a tooltip and
   screen-reader text (Over, Under or On target), so status never relies on
   colour alone.
 - Asset names sit on one line beside the ticker chip and truncate with a title

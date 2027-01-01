@@ -107,6 +107,7 @@ export function TopNavigation({
             key={link.href}
             className="ds-top-nav__link"
             data-active={link.active || undefined}
+            aria-current={link.active ? "page" : undefined}
             href={link.href}
           >
             {link.label}
@@ -154,6 +155,7 @@ export function TopNavigation({
                       key={link.href}
                       className="ds-top-nav__drawer-link"
                       data-active={link.active || undefined}
+                      aria-current={link.active ? "page" : undefined}
                       href={link.href}
                       onClick={() => setMenuOpen(false)}
                     >

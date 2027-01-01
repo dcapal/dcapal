@@ -104,6 +104,10 @@ export interface InvestmentProposalProps {
   onUseSuggested?: () => void;
   onTryAgain?: () => void;
   onBackToDrift?: () => void;
+  /** Announced, and naming the status, while the proposal is calculated. */
+  loadingAnnouncement?: string;
+  /** Announced once the proposed transactions are shown. */
+  readyAnnouncement?: string;
 }
 
 /** Describes where the money for the buys comes from in one sentence. */
@@ -190,6 +194,51 @@ function rulesItems(
  * their portfolio.
  */
 export function InvestmentProposal({
+  loadingAnnouncement = "Calculating your proposal",
+  readyAnnouncement = "Proposal ready",
+  ...props
+}: InvestmentProposalProps) {
+  const effective = effectiveState(props.state, props.proposal);
+  const loading = effective === "loading";
+  const message = loading
+    ? loadingAnnouncement
+    : effective === "ready"
+      ? readyAnnouncement
+      : // The other states show an alert, which announces itself.
+        "";
+  // Filled after mounting, because a live region only announces changes.
+  const [announcement, setAnnouncement] = React.useState("");
+  React.useEffect(() => setAnnouncement(message), [message]);
+
+  return (
+    <>
+      {/* One node for every state, so that it stays mounted between them. */}
+      <p
+        className="ds-sr-only"
+        role="status"
+        aria-label={loading ? loadingAnnouncement : undefined}
+      >
+        {announcement}
+      </p>
+      <ProposalBody {...props} />
+    </>
+  );
+}
+
+/** The state to show: one that needs a proposal is an error without it. */
+function effectiveState(
+  state: ProposalState,
+  proposal: InvestmentProposalModel | null
+): ProposalState {
+  const needsProposal =
+    state === "ready" ||
+    state === "fees-too-high" ||
+    state === "price-too-high";
+  return needsProposal && !proposal ? "error" : state;
+}
+
+/** The visible content of the current proposal state. */
+function ProposalBody({
   state,
   proposal,
   mode = "simple",
@@ -205,20 +254,14 @@ export function InvestmentProposal({
   onUseSuggested,
   onTryAgain,
   onBackToDrift,
-}: InvestmentProposalProps) {
-  const needsProposal =
-    state === "ready" ||
-    state === "fees-too-high" ||
-    state === "price-too-high";
-  const effective: ProposalState = needsProposal && !proposal ? "error" : state;
+}: Omit<InvestmentProposalProps, "loadingAnnouncement" | "readyAnnouncement">) {
+  const effective = effectiveState(state, proposal);
 
   if (effective === "loading") {
     return (
       <Card
         className="ds-proposal ds-proposal--loading ds-invest-flow"
-        role="status"
         aria-busy="true"
-        aria-label="Calculating your proposal"
       >
         <CardHeader>
           <CardTitle>Calculating your proposal&hellip;</CardTitle>
@@ -345,7 +388,8 @@ export function InvestmentProposal({
     <div className="ds-proposal ds-invest-flow">
       <MetricStrip label="Proposal summary" metrics={model.metrics} />
       {model.fundedBy ? (
-        <Alert variant="info">
+        // Not live: "ready" is the only announcement of this screen.
+        <Alert variant="info" role="note">
           <Info aria-hidden size={18} />
           <p className="ds-card__description">
             {fundedByText(

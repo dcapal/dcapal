@@ -51,6 +51,7 @@ import {
   TransactionFeeConfiguration,
   TransactionFeeConfigurationForm,
 } from "./transaction-fee-configuration";
+import { formatResultCount, type ResultCountText } from "./result-count";
 import {
   Alert,
   AssetTickerChip,
@@ -751,6 +752,8 @@ export interface AddAssetCompositionProps {
    * weight; Strategic asks for the asset's share of its class.
    */
   allocationMethod?: AllocationMode;
+  /** Announced when the asset search changes. Defaults to "N results". */
+  resultCountText?: ResultCountText;
 }
 
 const searchResults = [
@@ -793,6 +796,7 @@ export function AddAssetComposition({
   state = "entry",
   open = state !== "entry",
   allocationMethod = "simple",
+  resultCountText = formatResultCount,
 }: AddAssetCompositionProps) {
   const [portfolioId, setPortfolioId] = React.useState("core");
   const portfolio =
@@ -823,6 +827,15 @@ export function AddAssetComposition({
       .filter((asset) => asset.assetClass === assetClass)
       .reduce((sum, asset) => sum + asset.targetWeight, 0) || 100;
   const showResults = searchState === "search-results";
+  // How many assets the search pane lists; undefined when there is nothing to
+  // count, including states that announce themselves (loading, error).
+  const resultCount = showResults
+    ? searchResults.length
+    : searchState === "unpriced"
+      ? 1
+      : searchState === "empty"
+        ? 0
+        : undefined;
 
   React.useEffect(() => {
     setSearchState(state);
@@ -891,6 +904,10 @@ export function AddAssetComposition({
           />
         </div>
       </Field>
+      {/* Stays mounted so that each new result count is announced. */}
+      <p className="ds-sr-only" role="status">
+        {resultCount === undefined ? "" : resultCountText(resultCount)}
+      </p>
       {searchState === "loading" ? (
         <div
           aria-label="Searching assets"
