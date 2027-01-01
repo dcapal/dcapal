@@ -20,6 +20,17 @@ export const scenarios = Object.freeze({
   syncRefreshFailure: "sync-refresh-failure",
   syncSecond401: "sync-second-401",
   syncSignoutFailure: "sync-signout-failure",
+  v2SyncInvalid: "v2-sync-invalid",
+  v2SyncForbidden: "v2-sync-forbidden",
+  v2SyncConflict: "v2-sync-conflict",
+  v2SyncDeleted: "v2-sync-deleted",
+  v2SearchRateLimited: "v2-search-rate-limited",
+  v2SearchProviderError: "v2-search-provider-error",
+  v2SearchMalformed: "v2-search-malformed",
+  v2PricesPartial: "v2-prices-partial",
+  v2FxUnavailable: "v2-fx-unavailable",
+  v2MarketError: "v2-market-error",
+  v2ProviderUnavailable: "v2-provider-unavailable",
 } as const);
 
 /** The set of scenario values accepted by the Playwright fixture. */
