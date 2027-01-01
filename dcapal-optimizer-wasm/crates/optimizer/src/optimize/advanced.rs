@@ -275,7 +275,7 @@ impl Problem {
         pfolio_fees: &TransactionFees,
         max_steps: usize,
     ) {
-        // Get under allocated assets
+        // Assets still open to purchases
         let mut open_assets = assets
             .values_mut()
             .filter(|a| a.state == SolutionState::Open)
@@ -309,8 +309,8 @@ impl Problem {
             if !is_negligible(budget_left) {
                 // Allocate budget depending on target weight
                 for (asset, &w_i) in open_assets.iter_mut().zip(&adjusted_weights) {
-                    // Shares of the round's budget, capped at what the previous
-                    // assets left of it
+                    // The asset's part of the round's budget, capped at what the
+                    // previous assets left of it
                     let wanted = amount_to_allocate(asset, *budget_left, w_i);
                     if buy(asset, wanted, &mut budget_left_next) {
                         is_all_unallocated = false;
@@ -608,8 +608,8 @@ fn unblock_ties(open_assets: &mut Vec<&mut Asset>, fees: &TransactionFees) -> De
 }
 
 /// Drop the candidate buy of `asset` if its fee impact exceeds the accepted
-/// maximum, keeping it aside as its theoretical allocation. Returns the cash
-/// this frees, zero when the asset keeps its buy.
+/// maximum, keeping it as the fee-rejected allocation. Returns the cash this
+/// frees, zero when the asset keeps its buy.
 fn reject_if_fee_too_high(asset: &mut Asset, general_fees: &TransactionFees) -> Decimal {
     let allocated = asset.get_allocated_amount();
     if allocated <= Decimal::ZERO {

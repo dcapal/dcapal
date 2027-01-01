@@ -73,22 +73,16 @@ pub(super) fn take_sellers(
 /// [`ReasonCode::SellUnitTooLarge`] or [`ReasonCode::RemainderBelowOneUnit`].
 /// Returns the gross amount sold.
 pub(super) fn sell_to_target(asset: &mut Asset, pfolio_amount: Decimal, band: Decimal) -> Decimal {
-    let sell_shares = if asset.target_weight.is_zero() {
-        // Sell the whole holding, not what its rounded value converts to
-        round_to_unit(
-            asset,
-            asset.current_shares,
-            RoundingStrategy::MidpointNearestEven,
-        )
+    // A zero target sells the whole holding, not what its rounded value
+    // converts to
+    let wanted_shares = if asset.target_weight.is_zero() {
+        asset.current_shares
     } else {
-        // Never sell more than what is held
-        round_to_unit(
-            asset,
-            value_drift(asset) / asset.price,
-            RoundingStrategy::MidpointNearestEven,
-        )
-        .min(asset.current_shares)
+        value_drift(asset) / asset.price
     };
+    // Never sell more than what is held
+    let sell_shares = round_to_unit(asset, wanted_shares, RoundingStrategy::MidpointNearestEven)
+        .min(asset.current_shares);
     let sell_amount = (sell_shares * asset.price).round_dp(AMOUNT_DECIMALS);
 
     let sold_amount = if sell_shares.is_zero() {
@@ -106,7 +100,7 @@ pub(super) fn sell_to_target(asset: &mut Asset, pfolio_amount: Decimal, band: De
     };
 
     // A whole-unit asset may stay above the band by a fraction of a unit, which
-    // cannot be sold: leaving it slightly overweight beats selling past target
+    // cannot be sold
     if asset.is_whole_shares && is_beyond_band(asset, asset.amount, pfolio_amount, band) {
         let reason = if asset.target_weight.is_zero() {
             ReasonCode::RemainderBelowOneUnit
