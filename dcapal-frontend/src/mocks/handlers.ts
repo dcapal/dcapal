@@ -1,5 +1,6 @@
 import { delay, http, HttpResponse } from "msw";
 import { getDCAPalAPIsMock } from "@dcapal/api-client/mocks";
+import { v2Handlers } from "./v2/handlers";
 
 import assetsFiat from "./fixtures/assets-fiat.json";
 import assetsCrypto from "./fixtures/assets-crypto.json";
@@ -425,5 +426,6 @@ export const handlers = [
     return HttpResponse.json({});
   }),
 
+  ...v2Handlers,
   ...getDCAPalAPIsMock(),
 ];
