@@ -51,9 +51,9 @@ export function AllocationAfterList({
       aria-labelledby={headingId}
       className={cn("ds-allocation-after", className)}
     >
-      <h3 className="ds-allocation-after__title" id={headingId}>
+      <h2 className="ds-allocation-after__title" id={headingId}>
         {title}
-      </h3>
+      </h2>
       <p className="ds-allocation-after__hint">
         Shaded bar is today, solid bar is after, marker is your target.
       </p>
@@ -109,9 +109,9 @@ function ClassAllocationAfter({
         className
       )}
     >
-      <h3 className="ds-allocation-after__title" id={headingId}>
+      <h2 className="ds-allocation-after__title" id={headingId}>
         {title}
-      </h3>
+      </h2>
       <p className="ds-allocation-after__hint">
         Shaded bar is today, solid bar is after, marker is your class target.
       </p>

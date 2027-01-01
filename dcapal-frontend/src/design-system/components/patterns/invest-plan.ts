@@ -1,4 +1,8 @@
-import type { DriftRowModel, DriftSnapshot } from "./invest-types";
+import type {
+  DriftRowModel,
+  DriftSnapshot,
+  InvestmentStrategy,
+} from "./invest-types";
 
 /** Outcome of checking whether the investor may continue from the plan step. */
 export interface ContinueCheck {
@@ -10,13 +14,12 @@ export interface ContinueCheck {
 /**
  * Reads an investment budget typed by the investor.
  *
- * Accepts digits with comma or dot separators, ignores any other character
- * including minus signs, and keeps at most two decimals. Returns null when no
- * digit was typed.
+ * Accepts comma or dot separators and pasted currency symbols. Returns null
+ * for empty, signed, or non-numeric input. Keeps at most two decimals.
  */
 export function parseAmountInput(raw: string): number | null {
-  const cleaned = raw.replace(/[^0-9.,]/g, "");
-  if (!/[0-9]/.test(cleaned)) {
+  const cleaned = raw.replace(/[\s\p{Sc}]/gu, "");
+  if (!/^[0-9.,]+$/.test(cleaned) || !/[0-9]/.test(cleaned)) {
     return null;
   }
 
@@ -44,6 +47,13 @@ export function parseAmountInput(raw: string): number | null {
     }
   }
 
+  if (
+    /[.,]/.test(integerPart) &&
+    !/^[0-9]{1,3}([.,])[0-9]{3}(?:\1[0-9]{3})*$/.test(integerPart)
+  ) {
+    return null;
+  }
+
   const digits = integerPart.replace(/[.,]/g, "") || "0";
   const value = Number(`${digits}.${decimalPart.slice(0, 2) || "0"}`);
   return Number.isFinite(value) ? value : null;
@@ -52,13 +62,26 @@ export function parseAmountInput(raw: string): number | null {
 /**
  * Decides whether the investor may leave the plan step.
  *
- * Continuing needs the investment budget plus the Portfolio value to be above
- * zero; otherwise there is nothing to invest or rebalance.
+ * With plan context, reject an invalid entry and require a positive budget
+ * for Add money. Rebalancing can proceed with current holdings alone.
  */
 export function canContinue(
   amount: number | null,
-  portfolioValue: number
+  portfolioValue: number,
+  plan?: { strategy: InvestmentStrategy; amountText: string }
 ): ContinueCheck {
+  if (plan && amount === null && plan.amountText.trim()) {
+    return {
+      allowed: false,
+      reason:
+        plan.strategy === "add-money"
+          ? "Enter an amount greater than zero."
+          : "Enter zero or a positive amount.",
+    };
+  }
+  if (plan?.strategy === "add-money" && !(amount !== null && amount > 0)) {
+    return { allowed: false, reason: "Enter an amount greater than zero." };
+  }
   const budget = amount !== null && amount > 0 ? amount : 0;
   const value = portfolioValue > 0 ? portfolioValue : 0;
 

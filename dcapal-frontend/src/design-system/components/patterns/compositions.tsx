@@ -1,6 +1,6 @@
 import * as React from "react";
-import { formatPriceForInput } from "../../../utils/precision";
 import { cn } from "../../lib/cn";
+import { buildSamplePortfolioValueHistory } from "../../fixtures/portfolio-value-history";
 import {
   ArrowLeft,
   ArrowRight,
@@ -23,6 +23,13 @@ import type { AllocationMode } from "./invest-types";
 import { SetClassWeightsDialog } from "./set-class-weights-dialog";
 import { useReturnFocus } from "./use-return-focus";
 import { useEditedHoldings } from "./holdings";
+import {
+  assetClassLabels,
+  formatAssetClass,
+  formatCurrency,
+  formatDrift,
+  formatPercent,
+} from "./portfolio-format";
 import { AddAssetDetails, type AddedPortfolioAsset } from "./add-asset-details";
 import { checkTransactionFees } from "./transaction-fee-validation";
 import {
@@ -33,10 +40,12 @@ import { classTargetsFromAssets } from "./strategic-allocation";
 import { useNarrowViewport } from "./use-narrow-viewport";
 import { usePortfolioAllocation } from "./use-portfolio-allocation";
 import type { ClassWeights } from "./strategic-allocation";
-import { MetricCard } from "./metric-card";
+import { AssetClassDot } from "./portfolio-asset-identity";
 import { PageHeader } from "./page-header";
 import { PortfolioAssetCollection } from "./portfolio-asset-collection";
+import { ResponsiveOverlay } from "./responsive-overlay";
 import { PortfolioSetupWizard } from "./portfolio-setup";
+import { PortfolioValueHistory } from "./portfolio-value-history";
 import {
   emptySetupWizardValues,
   setupAssetOptions,
@@ -68,37 +77,26 @@ import {
   DialogCloseButton,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   Drawer,
   DrawerClose,
   DrawerContent,
   DrawerDescription,
-  DrawerFooter,
   DrawerTitle,
   EmptyState,
   Field,
-  FieldGroup,
   FieldLabel,
   IconButton,
   Input,
-  InputWithSuffix,
   RadioCardGroup,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Separator,
   Skeleton,
 } from "../ui";
-import {
-  assetClassLabels,
-  formatAssetClass,
-  formatCurrency,
-} from "./portfolio-format";
 import {
   fixtureUserName,
   portfolioAssets,
@@ -217,35 +215,24 @@ const compositionPortfolioOptions = [
   {
     label: "Core portfolio",
     value: "core",
-    dayChange: "+€612.18 (+0.49%)",
+    dayChangeRate: 0.0049,
     assets: portfolioAssets,
   },
   {
     label: "Long-term growth",
     value: "growth",
-    dayChange: "+€342.56 (+0.69%)",
+    dayChangeRate: 0.0069,
     assets: portfolioAssets.slice(0, 3),
   },
   {
     label: "Emergency fund",
     value: "emergency",
-    dayChange: "+€12.50 (+0.08%)",
+    dayChangeRate: 0.0008,
     assets: portfolioAssets.slice(4),
   },
 ] as const;
 
 type CompositionPortfolio = (typeof compositionPortfolioOptions)[number];
-
-/** The value of the holdings, or of the cash among them, as shown in the overview. */
-function formatHoldingsValue(
-  assets: readonly PortfolioAsset[],
-  assetClass?: AssetClass
-): string {
-  const counted = assetClass
-    ? assets.filter((asset) => asset.assetClass === assetClass)
-    : assets;
-  return formatCurrency(counted.reduce((sum, asset) => sum + asset.value, 0));
-}
 
 function primaryPortfolioAsset(
   portfolio: CompositionPortfolio
@@ -253,21 +240,15 @@ function primaryPortfolioAsset(
   return portfolio.assets[0] ?? portfolioAssets[0];
 }
 
-function portfolioDailyChangeRate(portfolio: CompositionPortfolio) {
-  // Money labels may write a loss with the typographic minus sign.
-  const match = portfolio.dayChange
-    .replace(/−/g, "-")
-    .match(/\(([+-]?\d+(?:\.\d+)?)%\)/);
-  return match ? Number(match[1]) / 100 : 0;
-}
-
-function firstHoldingDailyChange(
-  asset: PortfolioAsset,
-  portfolio: CompositionPortfolio
-) {
-  return (
-    Math.round(asset.value * portfolioDailyChangeRate(portfolio) * 100) / 100
-  );
+/** Describes the value change implied by the demo portfolio's daily rate. */
+function formatOverviewDayChange(
+  value: number,
+  dailyRate: number,
+  currency: string
+): string {
+  const change = value - value / (1 + dailyRate);
+  const sign = dailyRate >= 0 ? "+" : "−";
+  return `${sign}${formatCurrency(Math.abs(change), currency)} (${sign}${(Math.abs(dailyRate) * 100).toFixed(2)}%)`;
 }
 
 /** Selects one of the sample portfolios shared by the journey compositions. */
@@ -353,10 +334,6 @@ function setupStart(stage: PortfolioFirstUseStage) {
   };
 }
 
-function CloseDialogButton() {
-  return <DialogCloseButton />;
-}
-
 export interface PortfolioOverviewCompositionProps {
   state?: "empty" | "populated";
   /** Selected portfolio can be shared with an overlay composition. */
@@ -374,6 +351,18 @@ export interface PortfolioOverviewCompositionProps {
   /** Opens the Invest journey. */
   onInvest?: () => void;
   onEditAsset?: (assetId: string) => void;
+  /** Opens the asset editor provided by the surrounding journey. */
+  onOpenAssetEditor?: (assetId: string) => void;
+  /** Shares target edits with a surrounding journey. */
+  allocationState?: ReturnType<typeof usePortfolioAllocation>;
+  /** Omits holdings removed during the surrounding journey. */
+  removedAssetIds?: readonly string[];
+  /** Hides page actions when the surrounding journey has no actions to offer. */
+  showPageActions?: boolean;
+  /** Shows the asset menu control when this journey supplies its actions. */
+  showAssetMenu?: boolean;
+  /** Shows a journey status message within the overview workspace. */
+  notice?: React.ReactNode;
   /** The Portfolio's allocation method; it fixes the asset table's mode. */
   allocationMethod?: AllocationMode;
   /** Opens the Portfolio settings page. */
@@ -398,9 +387,15 @@ export function PortfolioOverviewComposition({
   headerActions,
   onAddAsset = () => undefined,
   onInvest = () => undefined,
-  onEditAsset = () => undefined,
+  onEditAsset,
+  onOpenAssetEditor,
+  allocationState,
+  removedAssetIds = [],
+  showPageActions = true,
+  showAssetMenu = true,
+  notice,
   allocationMethod = "simple",
-  onOpenSettings = () => undefined,
+  onOpenSettings,
   defaultEditClass,
   defaultEditAssetId,
   onAssetMenu = () => undefined,
@@ -420,7 +415,11 @@ export function PortfolioOverviewComposition({
     onPortfolioChange?.(nextPortfolioId);
   };
   const holdings = useEditedHoldings(portfolioAssets);
-  const allocation = usePortfolioAllocation(holdings.assets, allocationMethod);
+  const localAllocation = usePortfolioAllocation(
+    holdings.assets,
+    allocationMethod
+  );
+  const allocation = allocationState ?? localAllocation;
   const { switchToSimple, switchToStrategic } = allocation;
   // Switching by prop uses the class targets the current weights imply, so
   // Simple edits carry over to Strategic.
@@ -438,8 +437,10 @@ export function PortfolioOverviewComposition({
   }, [allocationMethod, switchToSimple, switchToStrategic]);
   const strategic = allocation.method === "strategic";
   const portfolioAssetIds = portfolio.assets.map((asset) => asset.id);
-  const portfolioAllocationAssets = allocation.assets.filter((asset) =>
-    portfolioAssetIds.includes(asset.id)
+  const portfolioAllocationAssets = allocation.assets.filter(
+    (asset) =>
+      portfolioAssetIds.includes(asset.id) &&
+      !removedAssetIds.includes(asset.id)
   );
   const [editClass, setEditClass] = React.useState<AssetClass | null>(
     defaultEditClass ?? null
@@ -457,6 +458,7 @@ export function PortfolioOverviewComposition({
     allocation.assets.find((asset) => asset.id === editAssetId) ??
     allocation.assets[0];
   const headerId = React.useId();
+  const holdingsRef = React.useRef<HTMLDivElement>(null);
   const start = setupStart(firstUseStage);
   const setup = usePortfolioSetup({
     ...start,
@@ -472,7 +474,9 @@ export function PortfolioOverviewComposition({
   });
 
   const isFirstUse = state === "empty";
-  const hasFirstAsset = !isFirstUse || setup.completedCount >= 2 || setup.done;
+  const hasFirstAsset = isFirstUse
+    ? setup.completedCount >= 2 || setup.done
+    : portfolioAllocationAssets.length > 0;
   const firstAsset =
     allocation.assets.find((asset) => asset.id === setup.values.assetId) ??
     portfolioAllocationAssets[0];
@@ -481,49 +485,54 @@ export function PortfolioOverviewComposition({
       ? [firstAsset]
       : []
     : portfolioAllocationAssets;
-  const driftAsset = overviewAssets[0] ?? primaryPortfolioAsset(portfolio);
-  // Strategic describes the largest class gap, matching the class rows below;
-  // Simple describes the first asset.
-  const classGaps = strategic
-    ? buildPortfolioAssetSummary(
-        portfolioAllocationAssets,
-        allocation.allocation
-      ).groups
-    : [];
-  const largestClassGap = classGaps.reduce<(typeof classGaps)[number] | null>(
+  const largestDriftAsset =
+    overviewAssets.reduce<PortfolioAsset | null>(
+      (largestGap, asset) =>
+        !largestGap || Math.abs(asset.driftPp) > Math.abs(largestGap.driftPp)
+          ? asset
+          : largestGap,
+      null
+    ) ?? primaryPortfolioAsset(portfolio);
+  const {
+    groups: classGroups,
+    totalValue: portfolioValue,
+    currency,
+  } = buildPortfolioAssetSummary(
+    portfolioAllocationAssets,
+    strategic ? allocation.allocation : undefined
+  );
+  const cashBalance =
+    classGroups.find((group) => group.assetClass === "cash")?.value ?? 0;
+  // Strategic diagnostics use class targets, while Simple uses asset targets.
+  const largestClassGap = (strategic ? classGroups : []).reduce<
+    (typeof classGroups)[number] | null
+  >(
     (best, group) =>
       !best || Math.abs(group.driftPp) > Math.abs(best.driftPp) ? group : best,
     null
   );
   const diagnosticDrift = largestClassGap
     ? largestClassGap.driftPp
-    : driftAsset.driftPp;
+    : largestDriftAsset.driftPp;
   const diagnosticState = driftState(diagnosticDrift);
   const diagnostic = {
-    name: largestClassGap
-      ? largestClassGap.label
-      : assetClassLabels[driftAsset.assetClass],
+    name: largestClassGap ? largestClassGap.label : largestDriftAsset.name,
     driftPp: diagnosticDrift,
     status:
       diagnosticState === "on-target" ? ("within" as const) : diagnosticState,
   };
   const firstHolding = overviewAssets[0];
-  const firstHoldingChange = firstHolding
-    ? firstHoldingDailyChange(firstHolding, portfolio)
-    : 0;
-  const firstHoldingChangePercent = portfolioDailyChangeRate(portfolio) * 100;
-  const firstHoldingChangeLabel = firstHolding
-    ? `${firstHoldingChange >= 0 ? "+" : "−"}${formatCurrency(
-        Math.abs(firstHoldingChange),
-        firstHolding.currency
-      )} (${firstHoldingChangePercent >= 0 ? "+" : ""}${firstHoldingChangePercent.toFixed(2)}%)`
-    : "—";
-  // Gain or loss direction of the day change shown by the overview summaries.
-  const dayChangeSign = Math.sign(
-    isFirstUse ? firstHoldingChange : portfolioDailyChangeRate(portfolio)
-  );
   const dayChangeTrend =
-    dayChangeSign > 0 ? "positive" : dayChangeSign < 0 ? "negative" : "neutral";
+    portfolio.dayChangeRate > 0
+      ? "positive"
+      : portfolio.dayChangeRate < 0
+        ? "negative"
+        : "neutral";
+  const displayedValue =
+    isFirstUse && firstHolding ? firstHolding.value : portfolioValue;
+  const displayedCurrency = isFirstUse
+    ? (firstHolding?.currency ?? currency)
+    : currency;
 
   // The table follows the Portfolio's allocation method; it has no mode switch.
   const collectionProps = {
@@ -537,12 +546,19 @@ export function PortfolioOverviewComposition({
         }
       : undefined,
     onEdit: (asset: PortfolioAsset) => {
+      if (onOpenAssetEditor) {
+        onOpenAssetEditor(asset.id);
+        onEditAsset?.(asset.id);
+        return;
+      }
       assetFocus.remember();
       setEditAssetId(asset.id);
       setEditAssetOpen(true);
-      onEditAsset(asset.id);
+      onEditAsset?.(asset.id);
     },
-    onMenu: (asset: PortfolioAsset) => onAssetMenu(asset.id),
+    onMenu: showAssetMenu
+      ? (asset: PortfolioAsset) => onAssetMenu(asset.id)
+      : undefined,
   };
 
   return (
@@ -551,25 +567,34 @@ export function PortfolioOverviewComposition({
       onPortfolioChange={handlePortfolioChange}
       selectedItem="overview"
       onSelectItem={(item) => {
+        if (!showPageActions) return false;
         if (item.id === "invest") {
           onInvest();
           return true;
         }
+        if (item.id === "settings" && onOpenSettings) {
+          onOpenSettings();
+          return true;
+        }
         return false;
       }}
-      pageActions={[
-        {
-          label: "Add asset",
-          icon: <Plus aria-hidden />,
-          primary: true,
-          onClick: onAddAsset,
-        },
-        {
-          label: "Invest",
-          icon: <TrendingUp aria-hidden />,
-          onClick: onInvest,
-        },
-      ]}
+      pageActions={
+        showPageActions
+          ? [
+              {
+                label: "Add asset",
+                icon: <Plus aria-hidden />,
+                primary: true,
+                onClick: onAddAsset,
+              },
+              {
+                label: "Invest",
+                icon: <TrendingUp aria-hidden />,
+                onClick: onInvest,
+              },
+            ]
+          : undefined
+      }
     >
       <PageHeader
         id={headerId}
@@ -584,110 +609,129 @@ export function PortfolioOverviewComposition({
         }
         actions={
           <div className="ds-overview-header-actions">
-            <div className="ds-overview-header-actions__desktop">
-              {headerActions ?? (
-                <>
-                  <Button variant="ghost" onClick={onAddAsset}>
-                    Add asset
-                  </Button>
-                  <Button variant="ghost" onClick={onInvest}>
-                    Invest
-                  </Button>
-                </>
-              )}
-            </div>
-            <IconButton
-              label="Open portfolio settings"
-              variant="ghost"
-              onClick={onOpenSettings}
-            >
-              <Settings size={18} aria-hidden />
-            </IconButton>
+            {showPageActions ? (
+              <div className="ds-overview-header-actions__desktop">
+                {headerActions ?? (
+                  <>
+                    <Button onClick={onAddAsset}>Add asset</Button>
+                    <Button variant="outline" onClick={onInvest}>
+                      Invest
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : null}
+            {onOpenSettings ? (
+              <IconButton
+                label="Open portfolio settings"
+                variant="ghost"
+                onClick={onOpenSettings}
+              >
+                <Settings size={18} aria-hidden />
+              </IconButton>
+            ) : null}
           </div>
         }
       />
-      <div className="ds-overview-metrics">
-        <div className="ds-metric-grid">
-          <MetricCard
-            density="compact"
-            metric={{
-              label: "Current value",
-              value: hasFirstAsset
-                ? isFirstUse && firstHolding
-                  ? formatCurrency(firstHolding.value, firstHolding.currency)
-                  : formatHoldingsValue(portfolioAllocationAssets)
-                : "—",
-              context: hasFirstAsset
-                ? isFirstUse
-                  ? "Value of your first holding"
-                  : "As of 2 Aug 2026"
-                : "Add an asset to see your portfolio value",
-            }}
-            placeholder={!hasFirstAsset}
-          />
-          <MetricCard
-            density="compact"
-            metric={{
-              label: "Day change",
-              value: hasFirstAsset
-                ? isFirstUse
-                  ? firstHoldingChangeLabel
-                  : portfolio.dayChange
-                : "—",
-              context: hasFirstAsset
-                ? isFirstUse
-                  ? "Since previous close · fixture estimate"
-                  : "Since previous close"
-                : "Available after your first asset",
-              trend: hasFirstAsset ? dayChangeTrend : undefined,
-            }}
-            placeholder={!hasFirstAsset}
-          />
-          {!isFirstUse ? (
-            <MetricCard
-              density="compact"
-              metric={{
-                label: "Cash balance",
-                value: formatHoldingsValue(portfolioAllocationAssets, "cash"),
-                context: "Available to invest",
-              }}
-            />
+      {notice}
+      <section
+        className="ds-overview-summary"
+        aria-label="Portfolio value"
+        data-placeholder={!hasFirstAsset || undefined}
+      >
+        <div className="ds-overview-summary__current">
+          <span>Current value</span>
+          <strong>
+            {hasFirstAsset
+              ? formatCurrency(displayedValue, displayedCurrency)
+              : "—"}
+          </strong>
+          {!hasFirstAsset ? (
+            <small>Add an asset to see your portfolio value</small>
           ) : null}
         </div>
-        <Card className="ds-overview-mobile-summary">
-          <CardContent>
-            <span className="ds-metric-card__label">Current value</span>
-            <strong className="ds-overview-mobile-summary__value">
-              {hasFirstAsset
-                ? isFirstUse && firstHolding
-                  ? formatCurrency(firstHolding.value, firstHolding.currency)
-                  : formatHoldingsValue(portfolioAllocationAssets)
-                : "—"}
-            </strong>
-            <span
-              className={cn(
-                "ds-overview-mobile-summary__change",
-                hasFirstAsset &&
-                  `ds-overview-mobile-summary__change--${dayChangeTrend}`
-              )}
-            >
-              {hasFirstAsset
-                ? isFirstUse
-                  ? firstHoldingChangeLabel
-                  : portfolio.dayChange
-                : "Add an asset to see change"}
-            </span>
-            {!isFirstUse ? (
-              <div className="ds-overview-mobile-summary__cash">
-                <span>Cash balance</span>
-                <strong>
-                  {formatHoldingsValue(portfolioAllocationAssets, "cash")}
-                </strong>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      </div>
+        <div className="ds-overview-summary__figure">
+          <span>Day change</span>
+          <strong
+            className={cn(
+              hasFirstAsset &&
+                dayChangeTrend === "positive" &&
+                "ds-overview-summary__positive",
+              hasFirstAsset &&
+                dayChangeTrend === "negative" &&
+                "ds-overview-summary__negative"
+            )}
+          >
+            {hasFirstAsset
+              ? formatOverviewDayChange(
+                  displayedValue,
+                  portfolio.dayChangeRate,
+                  displayedCurrency
+                )
+              : "—"}
+          </strong>
+          {!hasFirstAsset ? (
+            <small>Available after your first asset</small>
+          ) : null}
+        </div>
+        {!isFirstUse && hasFirstAsset ? (
+          <div className="ds-overview-summary__figure">
+            <span>Cash balance</span>
+            <strong>{formatCurrency(cashBalance, currency)}</strong>
+          </div>
+        ) : null}
+      </section>
+      {!isFirstUse && hasFirstAsset ? (
+        <PortfolioValueHistory
+          key={portfolio.value}
+          observations={buildSamplePortfolioValueHistory(
+            portfolio.value,
+            portfolioValue
+          )}
+          currency={currency}
+          caption="Sample history for this demo portfolio."
+        />
+      ) : null}
+      {!isFirstUse && hasFirstAsset && strategic ? (
+        <section
+          className="ds-overview-allocation"
+          aria-label="Current vs class target"
+        >
+          <h2>Current vs class target</h2>
+          <div className="ds-overview-allocation__groups">
+            {classGroups.map((group) => {
+              const status = driftState(group.driftPp);
+              return (
+                <div
+                  className="ds-overview-allocation__group"
+                  data-asset-class={group.assetClass}
+                  key={group.assetClass}
+                >
+                  <span className="ds-overview-allocation__label">
+                    <AssetClassDot /> {group.label}
+                  </span>
+                  <strong>
+                    {formatPercent(group.currentWeight)} →{" "}
+                    {formatPercent(group.targetWeight)}
+                  </strong>
+                  <span className="ds-overview-allocation__drift">
+                    {formatDrift(group.driftPp)}
+                    {status === "on-target" ? (
+                      <span className="ds-sr-only">, within target</span>
+                    ) : (
+                      <span>
+                        {status === "over"
+                          ? " · Above target"
+                          : " · Below target"}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
       {state === "empty" ? (
         <>
           <PortfolioSetupWizard
@@ -704,17 +748,36 @@ export function PortfolioOverviewComposition({
         </>
       ) : (
         <>
-          <DriftDiagnostic
-            assetName={diagnostic.name}
-            driftPp={diagnostic.driftPp}
-            status={diagnostic.status}
-            onReview={() => undefined}
-          />
-          <PortfolioAssetCollection
-            assets={overviewAssets}
-            presentation="overview"
-            {...collectionProps}
-          />
+          {hasFirstAsset ? (
+            <div
+              className={cn(
+                "ds-overview-diagnostic",
+                diagnostic.status === "within" &&
+                  "ds-overview-diagnostic--within"
+              )}
+            >
+              <DriftDiagnostic
+                assetName={diagnostic.name}
+                driftPp={diagnostic.driftPp}
+                status={diagnostic.status}
+                onReview={() => {
+                  const investmentsHeading =
+                    holdingsRef.current?.querySelector<HTMLElement>(
+                      "[data-focus-fallback]"
+                    );
+                  investmentsHeading?.focus({ preventScroll: true });
+                  investmentsHeading?.scrollIntoView({ block: "start" });
+                }}
+              />
+            </div>
+          ) : null}
+          <div ref={holdingsRef}>
+            <PortfolioAssetCollection
+              assets={overviewAssets}
+              presentation="overview"
+              {...collectionProps}
+            />
+          </div>
         </>
       )}
       <EditAssetClassDialog
@@ -787,11 +850,29 @@ export interface AddAssetCompositionProps {
   onAssetAdded?: (added: AddedPortfolioAsset) => void;
 }
 
-const searchResults = [
-  portfolioAssets[0],
-  portfolioAssets[1],
-  portfolioAssets[2],
-];
+const searchableAssets = portfolioAssets.filter(
+  (asset) => asset.assetClass !== "cash"
+);
+
+/** Search the Storybook asset catalogue by name or ticker. */
+function findMatchingAssetFixtures(query: string) {
+  const searchTerm = query.trim().toLowerCase();
+  return searchTerm
+    ? searchableAssets.filter(
+        (asset) =>
+          asset.name.toLowerCase().includes(searchTerm) ||
+          asset.ticker.toLowerCase().includes(searchTerm)
+      )
+    : [];
+}
+
+/** Provide representative queries for the search state stories. */
+function initialAssetSearchQuery(state: AddAssetState): string {
+  if (state === "search-results") return "e";
+  if (state === "empty") return "unknown";
+  if (state === "error") return "VW";
+  return "";
+}
 
 function SearchResultCard({
   asset,
@@ -805,14 +886,14 @@ function SearchResultCard({
   return (
     <Button
       type="button"
-      variant={selected ? "secondary" : "outline"}
+      variant="ghost"
       className="ds-search-result"
       pressed={selected}
       onClick={onSelect}
     >
       <span className="ds-search-result__copy">
         <AssetTickerChip ticker={asset.ticker} />
-        <span>{asset.name}</span>
+        <strong>{asset.name}</strong>
         <small>{formatAssetClass(asset)}</small>
       </span>
       <span className="ds-search-result__price">
@@ -839,8 +920,8 @@ export function AddAssetComposition({
   const [searchState, setSearchState] = React.useState<AddAssetState>(state);
   const [overlayOpen, setOverlayOpen] = React.useState(open);
   const isMobile = useNarrowViewport();
-  const [searchValue, setSearchValue] = React.useState(
-    state === "search-results" ? "VW" : ""
+  const [searchValue, setSearchValue] = React.useState(() =>
+    initialAssetSearchQuery(state)
   );
   const [selectedAssetId, setSelectedAssetId] = React.useState<string | null>(
     state === "edit" ? (portfolio.assets[0]?.id ?? portfolioAssets[0].id) : null
@@ -850,6 +931,8 @@ export function AddAssetComposition({
   const [feeOverlayOpen, setFeeOverlayOpen] = React.useState(false);
   const feeTriggerRef = React.useRef<HTMLButtonElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const assetHeadingRef = React.useRef<HTMLHeadingElement>(null);
+  const pendingFocus = React.useRef<"search" | "details" | null>(null);
   const portfolioAsset =
     portfolio.assets.find((asset) => asset.id === selectedAssetId) ??
     portfolioAssets.find((asset) => asset.id === selectedAssetId) ??
@@ -859,14 +942,19 @@ export function AddAssetComposition({
     portfolioAssets
       .filter((asset) => asset.assetClass === assetClass)
       .reduce((sum, asset) => sum + asset.targetWeight, 0) || 100;
-  const showResults = searchState === "search-results";
+  const matchingAssets = findMatchingAssetFixtures(searchValue);
+  const showResults =
+    searchState === "search-results" && matchingAssets.length > 0;
+  const hasNoResults =
+    searchState === "empty" ||
+    (searchState === "search-results" && matchingAssets.length === 0);
   // How many assets the search pane lists; undefined when there is nothing to
   // count: entry, edit, loading and error, which announces itself.
   const resultCount = showResults
-    ? searchResults.length
+    ? matchingAssets.length
     : searchState === "unpriced"
       ? 1
-      : searchState === "empty"
+      : hasNoResults
         ? 0
         : undefined;
 
@@ -879,7 +967,7 @@ export function AddAssetComposition({
 
   React.useEffect(() => {
     setSearchState(state);
-    setSearchValue(state === "search-results" ? "VW" : "");
+    setSearchValue(initialAssetSearchQuery(state));
     setSelectedAssetId(
       state === "edit"
         ? (portfolio.assets[0]?.id ?? portfolioAssets[0].id)
@@ -890,6 +978,17 @@ export function AddAssetComposition({
   React.useEffect(() => {
     setOverlayOpen(open);
   }, [open]);
+
+  React.useEffect(() => {
+    if (pendingFocus.current === "details" && isEdit) {
+      assetHeadingRef.current?.focus();
+    } else if (pendingFocus.current === "search" && !isEdit) {
+      searchInputRef.current?.focus();
+    } else {
+      return;
+    }
+    pendingFocus.current = null;
+  }, [isEdit]);
 
   const handleOverlayOpenChange = (nextOpen: boolean) => {
     setOverlayOpen(nextOpen);
@@ -918,6 +1017,7 @@ export function AddAssetComposition({
   };
 
   const handleSelectResult = (assetId: string) => {
+    pendingFocus.current = "details";
     setSelectedAssetId(assetId);
     setSearchState("edit");
   };
@@ -927,10 +1027,6 @@ export function AddAssetComposition({
       className="ds-add-asset-overlay__search"
       aria-label="Search assets"
     >
-      <div className="ds-add-asset-overlay__search-heading">
-        <h2>Find an asset</h2>
-        <p>Search by name or ticker, then review it before adding.</p>
-      </div>
       <Field>
         <FieldLabel htmlFor="asset-search">Search by name or ticker</FieldLabel>
         <div className="ds-input-with-icon">
@@ -960,7 +1056,7 @@ export function AddAssetComposition({
           className="ds-search-results"
           aria-label="Asset search results"
         >
-          {searchResults.map((asset) => (
+          {matchingAssets.map((asset) => (
             <SearchResultCard
               key={asset.id}
               asset={asset}
@@ -970,10 +1066,10 @@ export function AddAssetComposition({
           ))}
         </section>
       ) : null}
-      {searchState === "empty" ? (
+      {hasNoResults ? (
         <EmptyState
           title="No assets found"
-          description="Try a different name or ticker."
+          description="Check the name or ticker and try another search."
         />
       ) : null}
       {searchState === "error" ? (
@@ -981,7 +1077,16 @@ export function AddAssetComposition({
           <CircleAlert size={18} aria-hidden />
           <div>
             <strong>Search could not be completed</strong>
-            <p>Try again or check your connection.</p>
+            <p>Your search is still available.</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                searchInputRef.current?.focus();
+                setSearchState(searchValue.trim() ? "search-results" : "entry");
+              }}
+            >
+              Retry search
+            </Button>
           </div>
         </Alert>
       ) : null}
@@ -999,47 +1104,42 @@ export function AddAssetComposition({
     </section>
   );
 
-  const assetPreview = (
+  const assetDetails = (
     <section
       className="ds-add-asset-overlay__details"
-      aria-label={isEdit ? "Asset details" : "Asset preview"}
+      aria-label="Asset details"
     >
-      {isEdit ? (
-        <AddAssetDetails
-          key={portfolioAsset.id}
-          asset={portfolioAsset}
-          allocationMethod={allocationMethod}
-          initialTargetWeight={
-            allocationMethod === "strategic"
-              ? (portfolioAsset.targetWeight /
-                  classTargetFor(portfolioAsset.assetClass)) *
-                100
-              : portfolioAsset.targetWeight
-          }
-          feeSummary={
-            <FeeConfigurationSummary
-              policy={feePolicy}
-              values={feeValues}
-              portfolioValues={defaultFeeValues}
-              onEdit={() => setFeeOverlayOpen(true)}
-              buttonRef={feeTriggerRef}
-            />
-          }
-          onBack={() => {
-            setSelectedAssetId(null);
-            setSearchState("search-results");
-          }}
-          onAdd={(added) => {
-            onAssetAdded?.(added);
-            handleOverlayOpenChange(false);
-          }}
-        />
-      ) : (
-        <EmptyState
-          title="Select an asset"
-          description="Choose a search result to review its price and set your target weight."
-        />
-      )}
+      <AddAssetDetails
+        key={portfolioAsset.id}
+        asset={portfolioAsset}
+        headingRef={assetHeadingRef}
+        allocationMethod={allocationMethod}
+        initialTargetWeight={
+          allocationMethod === "strategic"
+            ? (portfolioAsset.targetWeight /
+                classTargetFor(portfolioAsset.assetClass)) *
+              100
+            : portfolioAsset.targetWeight
+        }
+        feeSummary={
+          <FeeConfigurationSummary
+            policy={feePolicy}
+            values={feeValues}
+            portfolioValues={defaultFeeValues}
+            onEdit={() => setFeeOverlayOpen(true)}
+            buttonRef={feeTriggerRef}
+          />
+        }
+        onBack={() => {
+          pendingFocus.current = "search";
+          setSelectedAssetId(null);
+          setSearchState(searchValue.trim() ? "search-results" : "entry");
+        }}
+        onAdd={(added) => {
+          onAssetAdded?.(added);
+          handleOverlayOpenChange(false);
+        }}
+      />
     </section>
   );
 
@@ -1059,7 +1159,9 @@ export function AddAssetComposition({
               <div>
                 <DrawerTitle>Add an asset</DrawerTitle>
                 <DrawerDescription>
-                  Search for an investment to add to {portfolio.label}.
+                  {isEdit
+                    ? `Review the asset and set its target weight in ${portfolio.label}.`
+                    : `Search for an investment to add to ${portfolio.label}.`}
                 </DrawerDescription>
               </div>
               <DrawerClose
@@ -1070,27 +1172,33 @@ export function AddAssetComposition({
                 }
               />
             </div>
-            <div className="ds-add-asset-overlay__body">
-              {searchPane}
-              {isEdit ? assetPreview : null}
+            <div
+              className="ds-add-asset-overlay__body"
+              data-editing={isEdit || undefined}
+            >
+              {isEdit ? assetDetails : searchPane}
             </div>
           </DrawerContent>
         </Drawer>
       ) : (
         <Dialog open={overlayOpen} onOpenChange={handleOverlayOpenChange}>
           <DialogContent className="ds-add-asset-dialog">
-            <DialogHeader>
+            <DialogHeader className="ds-add-asset-overlay__header">
               <div>
                 <DialogTitle>Add an asset</DialogTitle>
                 <DialogDescription>
-                  Search for an investment to add to {portfolio.label}.
+                  {isEdit
+                    ? `Review the asset and set its target weight in ${portfolio.label}.`
+                    : `Search for an investment to add to ${portfolio.label}.`}
                 </DialogDescription>
               </div>
               <DialogCloseButton />
             </DialogHeader>
-            <div className="ds-add-asset-overlay__body">
-              {searchPane}
-              {isEdit ? assetPreview : null}
+            <div
+              className="ds-add-asset-overlay__body"
+              data-editing={isEdit || undefined}
+            >
+              {isEdit ? assetDetails : searchPane}
             </div>
           </DialogContent>
         </Dialog>
@@ -1135,47 +1243,39 @@ export interface EditRemoveAssetCompositionProps {
 
 function RemoveAssetDialog({
   asset,
-  defaultOpen = false,
   open,
   onOpenChange,
-  includeTrigger = false,
+  onRemove,
+  finalFocus,
 }: {
   asset: PortfolioAsset;
-  defaultOpen?: boolean;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  includeTrigger?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRemove: () => void;
+  finalFocus: React.ComponentProps<typeof ResponsiveOverlay>["finalFocus"];
 }) {
   return (
-    <Dialog open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
-      {includeTrigger ? (
-        <DialogTrigger
-          render={<Button variant="destructive">Remove asset</Button>}
-        />
-      ) : null}
-      <DialogContent className="ds-remove-dialog">
-        <DialogHeader>
-          <div className="ds-remove-dialog__body">
-            <div className="ds-remove-dialog__icon" aria-hidden>
-              <CircleAlert size={28} />
-            </div>
-            <DialogTitle>
-              Remove {asset.ticker} from this portfolio?
-            </DialogTitle>
-            <DialogDescription>
-              This asset has a target weight of {asset.targetWeight.toFixed(1)}%
-              and a current holding value of{" "}
-              {formatCurrency(asset.value, asset.currency)}. All holding data,
-              allocation, and historical performance will be removed.
-            </DialogDescription>
-          </div>
-          <CloseDialogButton />
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="destructive">Remove asset</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ResponsiveOverlay
+      open={open}
+      onOpenChange={onOpenChange}
+      className="ds-remove-dialog"
+      layer="nested"
+      finalFocus={finalFocus}
+      closeLabel="remove asset confirmation"
+      title={`Remove ${asset.ticker} from this portfolio?`}
+      description={`This asset has a target weight of ${asset.targetWeight.toFixed(1)}% and a current holding value of ${formatCurrency(asset.value, asset.currency)}. Removing it also removes its holding details and target weight from this portfolio.`}
+      footer={
+        <Button variant="destructive" onClick={onRemove}>
+          Remove asset
+        </Button>
+      }
+    >
+      <div className="ds-remove-dialog__identity">
+        <CircleAlert size={18} aria-hidden />
+        <span>{asset.name}</span>
+        <AssetTickerChip ticker={asset.ticker} />
+      </div>
+    </ResponsiveOverlay>
   );
 }
 
@@ -1189,17 +1289,17 @@ export function EditRemoveAssetComposition({
   const { portfolio, setPortfolioId } = useCompositionPortfolio();
   const holdings = useEditedHoldings(portfolioAssets);
   const allocation = usePortfolioAllocation(holdings.assets, allocationMethod);
-  const strategic = allocation.method === "strategic";
-  const visibleAssets = allocation.assets.filter((asset) =>
-    portfolio.assets.some((candidate) => candidate.id === asset.id)
-  );
   const primaryId = primaryPortfolioAsset(portfolio).id;
   const [editingId, setEditingId] = React.useState(primaryId);
   const portfolioAsset =
     allocation.assets.find((asset) => asset.id === editingId) ??
     allocation.assets[0];
-  const showRemove = state === "remove-confirmation" || stage === "remove";
   const [saved, setSaved] = React.useState(state === "saved");
+  const [removedAssetIds, setRemovedAssetIds] = React.useState<
+    Record<string, string[]>
+  >({});
+  const portfolioRemovedAssetIds = removedAssetIds[portfolio.value] ?? [];
+  const [removedTicker, setRemovedTicker] = React.useState<string | null>(null);
   const [editOpen, setEditOpen] = React.useState(stage === "details" && open);
   const [removeOpen, setRemoveOpen] = React.useState(
     state === "remove-confirmation" || stage === "remove"
@@ -1207,8 +1307,12 @@ export function EditRemoveAssetComposition({
   const fees = useAssetFeeEditor(stage === "fees");
   const { setOverlayOpen: setFeeOverlayOpen } = fees;
   const editFocus = useReturnFocus();
-  const portfolioAllocationAssets = allocation.assets.filter((asset) =>
-    portfolio.assets.some((candidate) => candidate.id === asset.id)
+  const removeFocus = useReturnFocus();
+  const removalConfirmed = React.useRef(false);
+  const portfolioAllocationAssets = allocation.assets.filter(
+    (asset) =>
+      portfolio.assets.some((candidate) => candidate.id === asset.id) &&
+      !portfolioRemovedAssetIds.includes(asset.id)
   );
   React.useEffect(() => {
     setEditOpen(stage === "details" && open);
@@ -1222,20 +1326,23 @@ export function EditRemoveAssetComposition({
 
   const openEditDialog = (assetId: string) => {
     editFocus.remember();
+    setRemovedTicker(null);
+    setSaved(false);
     setEditingId(assetId);
     setEditOpen(true);
   };
-  return (
-    <PortfolioCompositionShell
-      portfolio={portfolio}
-      onPortfolioChange={setPortfolioId}
-      selectedItem="overview"
-    >
-      <PageHeader title={portfolio.label} />
+  const notice = (
+    <>
       {state === "saved" || saved ? (
         <Alert variant="success" className="ds-edit-remove-asset__save-alert">
           <Check size={18} aria-hidden />
           <strong>Asset changes saved</strong>
+        </Alert>
+      ) : null}
+      {removedTicker ? (
+        <Alert variant="success" className="ds-edit-remove-asset__save-alert">
+          <Check size={18} aria-hidden />
+          <strong>{removedTicker} removed from the portfolio</strong>
         </Alert>
       ) : null}
       {state === "error" ? (
@@ -1244,15 +1351,30 @@ export function EditRemoveAssetComposition({
           className="ds-edit-remove-asset__save-alert"
         >
           <CircleAlert size={18} aria-hidden />
-          <strong>Could not save asset changes</strong>
+          <div>
+            <strong>Could not save asset changes</strong>
+            <p>Open the asset editor and try saving again.</p>
+          </div>
         </Alert>
       ) : null}
-      <PortfolioAssetCollection
-        assets={strategic ? visibleAssets : [portfolioAsset]}
-        mode={allocation.method}
-        showModeToggle={false}
-        targets={strategic ? allocation.allocation : undefined}
-        onEdit={(asset) => openEditDialog(asset.id)}
+    </>
+  );
+  return (
+    <>
+      <PortfolioOverviewComposition
+        portfolioId={portfolio.value}
+        onPortfolioChange={(value) => {
+          setPortfolioId(value);
+          setRemovedTicker(null);
+          setSaved(false);
+        }}
+        allocationMethod={allocation.method}
+        allocationState={allocation}
+        removedAssetIds={portfolioRemovedAssetIds}
+        onOpenAssetEditor={openEditDialog}
+        showPageActions={false}
+        showAssetMenu={false}
+        notice={notice}
       />
       <EditPortfolioAssetDialog
         open={editOpen}
@@ -1263,7 +1385,11 @@ export function EditRemoveAssetComposition({
         method={allocation.method}
         allocation={allocation.allocation}
         feeSummary={fees.summary}
-        onRemove={() => setRemoveOpen(true)}
+        onRemove={() => {
+          removeFocus.remember();
+          removalConfirmed.current = false;
+          setRemoveOpen(true);
+        }}
         onSave={({ weight, ...holding }) => {
           holdings.saveHoldingEdit(portfolioAsset.id, holding);
           if (weight.method === "strategic") {
@@ -1280,11 +1406,28 @@ export function EditRemoveAssetComposition({
       {fees.overlay}
       <RemoveAssetDialog
         asset={portfolioAsset}
-        defaultOpen={showRemove}
         open={removeOpen}
         onOpenChange={setRemoveOpen}
+        finalFocus={() =>
+          removalConfirmed.current
+            ? editFocus.finalFocus()
+            : removeFocus.finalFocus()
+        }
+        onRemove={() => {
+          removalConfirmed.current = true;
+          setRemoveOpen(false);
+          setEditOpen(false);
+          setRemovedAssetIds((current) => ({
+            ...current,
+            [portfolio.value]: [
+              ...(current[portfolio.value] ?? []),
+              portfolioAsset.id,
+            ],
+          }));
+          setRemovedTicker(portfolioAsset.ticker);
+        }}
       />
-    </PortfolioCompositionShell>
+    </>
   );
 }
 
@@ -1318,6 +1461,7 @@ export function PortfolioSettingsComposition({
   onGoToPortfolio = () => undefined,
 }: PortfolioSettingsCompositionProps) {
   const { portfolio, setPortfolioId } = useCompositionPortfolio();
+  const settingsHeadingId = React.useId();
   const allocation = usePortfolioAllocation(portfolioAssets, allocationMethod);
   const [selected, setSelected] = React.useState<AllocationMode>(
     initialSelection ?? allocationMethod
@@ -1386,7 +1530,7 @@ export function PortfolioSettingsComposition({
       <PageHeader
         className="ds-settings-page__header"
         title="Portfolio settings"
-        description={`Configure how ${portfolio.label} is built and how allocation suggestions work.`}
+        description={`Set target weights, the drift band and transaction fees for ${portfolio.label}.`}
         actions={
           <Button variant="outline" onClick={onGoToPortfolio}>
             <ArrowLeft size={16} aria-hidden /> Back to {portfolio.label}
@@ -1402,117 +1546,172 @@ export function PortfolioSettingsComposition({
       {visibleSaveState === "error" ? (
         <Alert variant="destructive">
           <CircleAlert size={18} aria-hidden />
-          <strong>Could not save portfolio settings</strong>
+          <div>
+            <strong>Could not save portfolio settings</strong>
+            <p>Try saving your changes again.</p>
+          </div>
         </Alert>
       ) : null}
-      <Card className="ds-settings-page">
+      <Card className="ds-settings-page" variant="ghost">
         <CardContent>
-          <FieldGroup>
-            <div className="ds-field">
-              <RadioCardGroup
-                label="Allocation method"
-                value={selected}
-                onValueChange={(value) => setSelected(value as AllocationMode)}
-                options={[
-                  {
-                    value: "simple",
-                    title: "Simple",
-                    description:
-                      "One target weight per asset. Weights across all assets total 100%.",
-                  },
-                  {
-                    value: "strategic",
-                    title: "Strategic",
-                    description:
-                      "Targets per asset class, then each asset's share inside its class.",
-                  },
-                ]}
-              />
-              {selected === "strategic" && allocation.method === "strategic" ? (
-                <Alert variant="info">
-                  <Info size={18} aria-hidden />
-                  <span>
-                    Class weights and asset shares are edited from the Portfolio
-                    page. Use the edit icon on a class row.{" "}
-                    <Button variant="link" onClick={onGoToPortfolio}>
-                      Go to Portfolio
-                    </Button>
-                  </span>
-                </Alert>
-              ) : null}
-              {selected === "strategic" && allocation.method === "simple" ? (
-                <Alert variant="info">
-                  <Info size={18} aria-hidden />
-                  <span>
-                    Saving opens a dialog to set all class weights at once.
-                    Later edits happen on the Portfolio page.
-                  </span>
-                </Alert>
-              ) : null}
-              {selected === "simple" && allocation.method === "strategic" ? (
-                <Alert variant="info">
-                  <Info size={18} aria-hidden />
-                  <span>
-                    Switching to Simple keeps each asset&apos;s current absolute
-                    weight (class target × share) as its target. You can switch
-                    back at any time.
-                  </span>
-                </Alert>
-              ) : null}
-            </div>
-            <Field>
-              <FieldLabel>Drift band</FieldLabel>
-              <p className="ds-description">
-                One range for the whole portfolio. Drift inside it counts as on
-                target.
-              </p>
-              <Select
-                value={driftBand}
-                onValueChange={(value) => setDriftBand(String(value))}
-              >
-                <SelectTrigger aria-label="Drift band">
-                  <SelectValue>{(value) => String(value ?? "")}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {driftBandOptions.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {option}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel>Portfolio-level transaction fees</FieldLabel>
-              <TransactionFeeConfigurationForm
-                currency={compositionCurrency}
-                policy={settingsFeePolicy}
-                onPolicyChange={(value) =>
-                  setSettingsFeePolicy(value as "zero" | "fixed" | "variable")
-                }
-                {...settingsFeeValues}
-                onMaximumImpactChange={(maximumImpact) =>
-                  setSettingsFeeValues((current) => ({
-                    ...current,
-                    maximumImpact,
-                  }))
-                }
-                onAmountChange={(amount) =>
-                  setSettingsFeeValues((current) => ({ ...current, amount }))
-                }
-                onFeeRateChange={(feeRate) =>
-                  setSettingsFeeValues((current) => ({ ...current, feeRate }))
-                }
-                onMinFeeChange={(minFee) =>
-                  setSettingsFeeValues((current) => ({ ...current, minFee }))
-                }
-                onMaxFeeChange={(maxFee) =>
-                  setSettingsFeeValues((current) => ({ ...current, maxFee }))
-                }
-                idPrefix="portfolio-fee"
-              />
-            </Field>
-          </FieldGroup>
+          <div className="ds-settings-page__sections">
+            <section
+              className="ds-settings-page__section"
+              aria-labelledby={`${settingsHeadingId}-allocation`}
+            >
+              <div className="ds-settings-page__intro">
+                <h2 id={`${settingsHeadingId}-allocation`}>
+                  Allocation method
+                </h2>
+                <p>Choose how this portfolio sets target weights.</p>
+              </div>
+              <div className="ds-settings-page__controls">
+                <RadioCardGroup
+                  label="Allocation method"
+                  value={selected}
+                  onValueChange={(value) =>
+                    setSelected(value as AllocationMode)
+                  }
+                  options={[
+                    {
+                      value: "simple",
+                      title: "Simple",
+                      description:
+                        "One target weight per asset. Weights across all assets total 100%.",
+                    },
+                    {
+                      value: "strategic",
+                      title: "Strategic",
+                      description:
+                        "Targets per asset class, then each asset's share inside its class.",
+                    },
+                  ]}
+                />
+                {selected === "strategic" &&
+                allocation.method === "strategic" ? (
+                  <Alert variant="info">
+                    <Info size={18} aria-hidden />
+                    <span>
+                      Class weights and asset shares are edited from the
+                      Portfolio page. Use the edit icon on a class row.{" "}
+                      <Button variant="link" onClick={onGoToPortfolio}>
+                        Go to Portfolio
+                      </Button>
+                    </span>
+                  </Alert>
+                ) : null}
+                {selected === "strategic" && allocation.method === "simple" ? (
+                  <Alert variant="info">
+                    <Info size={18} aria-hidden />
+                    <span>
+                      Saving opens a dialog to set all class weights at once.
+                      Later edits happen on the Portfolio page.
+                    </span>
+                  </Alert>
+                ) : null}
+                {selected === "simple" && allocation.method === "strategic" ? (
+                  <Alert variant="info">
+                    <Info size={18} aria-hidden />
+                    <span>
+                      Switching to Simple keeps each asset&apos;s current
+                      absolute weight (class target × share) as its target. You
+                      can switch back at any time.
+                    </span>
+                  </Alert>
+                ) : null}
+              </div>
+            </section>
+            <section className="ds-settings-page__section">
+              <div className="ds-settings-page__intro">
+                <h2>Drift band</h2>
+                <p id={`${settingsHeadingId}-drift`}>
+                  One range applies to the whole portfolio.
+                </p>
+              </div>
+              <div className="ds-settings-page__controls">
+                <Field>
+                  <FieldLabel className="ds-sr-only">Drift band</FieldLabel>
+                  <Select
+                    value={driftBand}
+                    onValueChange={(value) => setDriftBand(String(value))}
+                  >
+                    <SelectTrigger
+                      aria-label="Drift band"
+                      aria-describedby={`${settingsHeadingId}-drift`}
+                    >
+                      <SelectValue>
+                        {(value) => String(value ?? "")}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {driftBandOptions.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+            </section>
+            <section
+              className="ds-settings-page__section"
+              aria-labelledby={`${settingsHeadingId}-fees`}
+            >
+              <div className="ds-settings-page__intro">
+                <h2 id={`${settingsHeadingId}-fees`}>Transaction fees</h2>
+                <p>Set the portfolio-level fee policy.</p>
+              </div>
+              <div className="ds-settings-page__controls">
+                <Field>
+                  <FieldLabel className="ds-sr-only">
+                    Portfolio-level transaction fees
+                  </FieldLabel>
+                  <TransactionFeeConfigurationForm
+                    currency={compositionCurrency}
+                    policy={settingsFeePolicy}
+                    onPolicyChange={(value) =>
+                      setSettingsFeePolicy(
+                        value as "zero" | "fixed" | "variable"
+                      )
+                    }
+                    {...settingsFeeValues}
+                    onMaximumImpactChange={(maximumImpact) =>
+                      setSettingsFeeValues((current) => ({
+                        ...current,
+                        maximumImpact,
+                      }))
+                    }
+                    onAmountChange={(amount) =>
+                      setSettingsFeeValues((current) => ({
+                        ...current,
+                        amount,
+                      }))
+                    }
+                    onFeeRateChange={(feeRate) =>
+                      setSettingsFeeValues((current) => ({
+                        ...current,
+                        feeRate,
+                      }))
+                    }
+                    onMinFeeChange={(minFee) =>
+                      setSettingsFeeValues((current) => ({
+                        ...current,
+                        minFee,
+                      }))
+                    }
+                    onMaxFeeChange={(maxFee) =>
+                      setSettingsFeeValues((current) => ({
+                        ...current,
+                        maxFee,
+                      }))
+                    }
+                    idPrefix="portfolio-fee"
+                  />
+                </Field>
+              </div>
+            </section>
+          </div>
           <div className="ds-settings-page__footer">
             <Button disabled={hasFeeErrors} onClick={handleSave}>
               Save changes

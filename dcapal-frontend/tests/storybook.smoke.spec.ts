@@ -96,7 +96,7 @@ async function findDocs(page: Page, title: string): Promise<string> {
 
 /**
  * Phones open the portfolio navigation from the top bar's menu button; on
- * desktop the button does not exist and the navigation rail is always shown.
+ * desktop the navigation row is always shown.
  */
 async function checkNavigationMenu(page: Page, isMobile: boolean) {
   const menuButton = page.getByRole("button", { name: "Open navigation menu" });
@@ -118,6 +118,17 @@ async function checkNavigationMenu(page: Page, isMobile: boolean) {
     ).toBeHidden();
   } else {
     await expect(menuButton).toBeHidden();
+    const navigation = page.getByRole("navigation", {
+      name: "Portfolio navigation",
+    });
+    for (const label of [
+      "Overview",
+      "Invest",
+      "Portfolio settings",
+      "Strategic guidance",
+    ]) {
+      await expect(navigation.getByRole("link", { name: label })).toBeVisible();
+    }
   }
 }
 
@@ -232,6 +243,11 @@ test.describe("Storybook journey smoke", () => {
             name: "Asset details",
           })
         ).toBeVisible();
+        await expect(
+          page
+            .getByRole("region", { name: "Asset details" })
+            .getByRole("heading")
+        ).toBeFocused();
         await expect(
           page.getByRole("textbox", { name: "Target weight" })
         ).toBeVisible();
@@ -518,28 +534,113 @@ test("drift band select keeps labels and popup geometry aligned", async ({
   expect(results.violations).toEqual([]);
 });
 
-test("overview keeps the retired performance chart out of the workspace", async ({
+/**
+ * GIVEN the populated Strategic overview has sample history
+ * WHEN the investor selects each history range
+ * THEN the starting observation changes and the latest value stays the same.
+ */
+test("portfolio value history changes the displayed period", async ({
   page,
-}) => {
+}, testInfo) => {
   const storyId = await findStory(
     page,
     "Compositions / Portfolio overview",
-    "Populated"
+    testInfo.project.name === "storybook-mobile"
+      ? "Portfolio overview strategic mobile"
+      : "Portfolio overview strategic"
   );
-  await page.goto(`/iframe.html?id=${encodeURIComponent(storyId)}`);
-  await page.waitForLoadState("networkidle");
+  await page.goto(`/iframe.html?id=${encodeURIComponent(storyId)}`, {
+    waitUntil: "domcontentloaded",
+  });
 
-  await expect(page.locator(".ds-chart__currency")).toHaveCount(0);
+  const history = page.getByRole("region", {
+    name: "Portfolio value over time",
+  });
+  const ranges = history.getByRole("radiogroup", {
+    name: "Portfolio value history range",
+  });
+  await expect(ranges.getByRole("radio", { name: "6M" })).toBeChecked();
   await expect(
-    page.getByRole("heading", { name: "Investments" })
+    history.getByText("Sample history for this demo portfolio.")
   ).toBeVisible();
+
+  for (const [label, firstObservation] of [
+    ["1M", "Jul 5, 2026"],
+    ["3M", "May 3, 2026"],
+    ["6M", "Feb 8, 2026"],
+    ["12M", "Aug 2, 2025"],
+  ]) {
+    await ranges
+      .locator("label")
+      .filter({ hasText: new RegExp(`^${label}$`) })
+      .click();
+    await expect(ranges.getByRole("radio", { name: label })).toBeChecked();
+    await expect(history.getByRole("status")).toHaveText(
+      `${firstObservation} to Aug 2, 2026 · Latest value €124,680.75`
+    );
+  }
+});
+
+/**
+ * GIVEN a history with a corrected observation and fewer than two dates in
+ * the default range, WHEN the investor selects a longer range, THEN the
+ * chart uses the corrected latest value and distinguishes ticks for large,
+ * closely spaced values.
+ */
+test("sparse value history recovers with a longer range", async ({ page }) => {
+  await openStory(page, "Patterns / Portfolio value history", "Sparse history");
+  const history = page.getByRole("region", {
+    name: "Portfolio value over time",
+  });
+  const status = history.getByRole("status");
+  await expect(status).toHaveText(
+    "Latest value €11,000,001,000.00 on Aug 2, 2026. Choose a longer range to see earlier values."
+  );
+  await expect(history.getByRole("application")).toHaveCount(0);
+  const ranges = history.getByRole("radiogroup", {
+    name: "Portfolio value history range",
+  });
+  await ranges.locator("label").filter({ hasText: /^12M$/ }).click();
+  const chart = history.getByRole("application", {
+    name: "Portfolio value over 12 months",
+  });
+  await expect(chart).toBeVisible();
+  const verticalTicks = chart
+    .locator(".recharts-cartesian-axis-tick-value")
+    .filter({ hasText: /^€/ });
+  await expect.poll(() => verticalTicks.count()).toBeGreaterThan(1);
+  const tickLabels = await verticalTicks.allTextContents();
+  expect(new Set(tickLabels).size).toBe(tickLabels.length);
+  await expect(status).toHaveText(
+    "Jan 2, 2026 to Aug 2, 2026 · Latest value €11,000,001,000.00"
+  );
+  await expectNoHorizontalOverflow(page);
+});
+
+/**
+ * GIVEN there are no recorded portfolio values, WHEN history opens, THEN it
+ * explains the empty state without presenting unused range controls.
+ */
+test("empty value history omits range controls", async ({ page }) => {
+  await openStory(
+    page,
+    "Patterns / Portfolio value history",
+    "No recorded values"
+  );
+  const history = page.getByRole("region", {
+    name: "Portfolio value over time",
+  });
+  await expect(history.getByRole("status")).toHaveText(
+    "No portfolio values are available yet."
+  );
+  await expect(history.getByRole("radiogroup")).toHaveCount(0);
 });
 
 /**
  * GIVEN a portfolio in first use, then with its first asset chosen, then with
  * the setup finished
  * WHEN the overview renders each stage
- * THEN the empty stage shows two placeholder metrics (no cash balance yet) and
+ * THEN the empty stage shows a placeholder summary (no cash balance yet) and
  * the wizard on its first step, the asset stage shows no placeholders and the
  * wizard on its last step with two steps completed, and the finished stage
  * shows the portfolio without any setup card.
@@ -549,11 +650,16 @@ test("first-use overview stages expose placeholders and setup progress", async (
 }) => {
   await openStory(page, "Compositions / Portfolio overview", "First use");
   await expect(
-    page.locator('.ds-metric-card[data-placeholder="true"]')
-  ).toHaveCount(2);
-  // First use has no cash balance to show, so no placeholder card is offered.
+    page.getByRole("region", { name: "Portfolio value over time" })
+  ).toHaveCount(0);
   await expect(
-    page.locator(".ds-metric-card:visible", { hasText: "Cash balance" })
+    page.getByRole("region", { name: "Portfolio value" })
+  ).toHaveAttribute("data-placeholder", "true");
+  // Cash is unavailable until the portfolio is populated.
+  await expect(
+    page
+      .getByRole("region", { name: "Portfolio value" })
+      .getByText("Cash balance")
   ).toHaveCount(0);
   const wizard = page.getByRole("region", { name: "Set up your portfolio" });
   await expect(wizard).toBeVisible();
@@ -568,8 +674,8 @@ test("first-use overview stages expose placeholders and setup progress", async (
     "First use asset added"
   );
   await expect(
-    page.locator('.ds-metric-card[data-placeholder="true"]')
-  ).toHaveCount(0);
+    page.getByRole("region", { name: "Portfolio value" })
+  ).not.toHaveAttribute("data-placeholder", "true");
   await expect(
     page.locator('.ds-setup-wizard__segment[data-state="complete"]')
   ).toHaveCount(2);
@@ -611,8 +717,15 @@ test("portfolio selector keeps overview content and navigation synchronized", as
     page.getByRole("heading", { name: "Emergency fund" })
   ).toBeVisible();
   await expect(
-    page.locator(".ds-portfolio-workspace-sidebar__heading strong")
-  ).toHaveText("Emergency fund");
+    page
+      .getByRole("region", { name: "Portfolio value over time" })
+      .getByRole("status")
+  ).toContainText("Latest value €14,825.16");
+  await expect(
+    page.getByRole("button", {
+      name: /Select portfolio, current portfolio Emergency fund/i,
+    })
+  ).toBeVisible();
   const assetNames = page.locator(
     testInfo.project.name === "storybook-mobile"
       ? ".ds-asset-card__name"
@@ -1009,7 +1122,9 @@ test.describe("Invest journey", () => {
         visibleText(page, formatCurrency(transaction.amount))
       ).toBeVisible();
     }
-    await expect(page.getByText(/Funded by/)).toContainText(
+    const funding = page.getByLabel("Funding and costs");
+    await expect(funding).toContainText("New money");
+    await expect(funding).toContainText(
       formatCurrency(addMoneyProposal.fundedBy?.newMoney ?? 0)
     );
 
@@ -1056,42 +1171,52 @@ test.describe("Invest journey", () => {
     }
     const fundedBy = rebalanceProposal.fundedBy;
     expect(fundedBy).not.toBeNull();
-    const note = page.getByText(/Funded by/);
-    await expect(note).toContainText(
+    const funding = page.getByLabel("Funding and costs");
+    await expect(funding).toContainText("Sale proceeds");
+    await expect(funding).toContainText(
       formatCurrency(fundedBy?.saleProceeds ?? 0)
     );
-    await expect(note).toContainText(formatCurrency(fundedBy?.cashUsed ?? 0));
-    await expect(note).toContainText("Sale commissions are not estimated.");
+    await expect(funding).toContainText("Cash used");
+    await expect(funding).toContainText(
+      formatCurrency(fundedBy?.cashUsed ?? 0)
+    );
+    await expect(
+      page.getByRole("region", { name: "Proposal review" })
+    ).toContainText("Sale commissions are not estimated.");
   });
 
-  // GIVEN the plan step, WHEN the investor types negative or non-numeric
-  // input, THEN only the digits are kept, and WHEN they accept the suggested
-  // amount, THEN the field is filled with it.
-  test("plan ignores invalid input and fills the suggested amount", async ({
-    page,
-  }) => {
+  // GIVEN the Add money plan, WHEN the investor enters a negative, invalid,
+  // or zero amount, THEN Continue is blocked and the field explains how to
+  // recover. Accepting the suggested amount makes the plan valid again.
+  test("add money requires a valid positive budget", async ({ page }) => {
     await openInvest(page, "Plan add money");
     const amount = page.getByLabel("Amount to invest");
     const suggested = suggestedAmountStates.amount;
     if (suggested.status !== "amount") throw new Error("fixture changed");
 
-    await amount.fill("-5abc00");
-    await expect(amount).toHaveValue("500");
-    await amount.fill("abc");
-    await expect(amount).toHaveValue("");
+    const continueButton = page.getByRole("button", { name: "Continue" });
+    for (const invalidAmount of ["-500", "5abc00", "1,2,3", "0", ""]) {
+      await amount.fill(invalidAmount);
+      await expect(amount).toHaveValue(invalidAmount);
+      await expect(amount).toHaveAttribute("aria-invalid", "true");
+      await expect(amount).toHaveAccessibleDescription(
+        /Enter an amount greater than zero/
+      );
+      await expect(continueButton).toBeDisabled();
+    }
 
     await page.getByRole("button", { name: "Use suggested" }).click();
     await expect(amount).toHaveValue(String(suggested.amount));
-    await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await expect(continueButton).toBeEnabled();
   });
 
-  // GIVEN the plan step, WHEN the investor opens the commissions editor and
+  // GIVEN the plan step, WHEN the investor opens the transaction fee editor and
   // presses Escape, THEN it closes and focus returns to the Edit button.
-  test("commissions editor closes with Escape and restores focus", async ({
+  test("transaction fee editor closes with Escape and restores focus", async ({
     page,
   }) => {
     await openInvest(page, "Plan add money");
-    const edit = page.getByRole("button", { name: "Edit commissions" });
+    const edit = page.getByRole("button", { name: "Edit transaction fees" });
     await edit.click();
     await expect(page.locator(".ds-fee-configuration:visible")).toHaveCount(1);
     await page.keyboard.press("Escape");
@@ -1104,7 +1229,7 @@ test.describe("Invest journey", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator(".ds-fee-configuration:visible")).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Edit commissions" })
+      page.getByRole("button", { name: "Edit transaction fees" })
     ).toBeFocused();
   });
 
@@ -1150,10 +1275,10 @@ test.describe("Invest journey", () => {
     }
   });
 
-  // GIVEN the drift, plan and proposal screens beside the portfolio sidebar,
+  // GIVEN the drift, plan and proposal screens in the portfolio workspace,
   // WHEN the viewport is 1024 or 1180 pixels wide, THEN the page does not
   // scroll sideways, no metric value is clipped by its card, the plan's path
-  // switch spans the card content, and the drift screen shows Add money
+  // switch spans the budget and rules section, and the drift screen shows Add money
   // (primary) and Rebalance (secondary) outside any card, in the first viewport.
   for (const width of [1024, 1180]) {
     test(`invest screens fit the main column at ${width}px`, async ({
@@ -1190,14 +1315,12 @@ test.describe("Invest journey", () => {
       const strategy = page.getByRole("radiogroup", {
         name: "Investment path",
       });
-      const content = page
-        .locator(".ds-plan-form__rules .ds-card__content")
-        .first();
+      const rules = page.getByRole("region", { name: "Budget and rules" });
       const switchBox = await strategy.boundingBox();
-      const contentBox = await content.boundingBox();
+      const rulesBox = await rules.boundingBox();
       expect(switchBox).not.toBeNull();
-      expect(contentBox).not.toBeNull();
-      expect(switchBox!.width).toBeGreaterThanOrEqual(contentBox!.width - 48);
+      expect(rulesBox).not.toBeNull();
+      expect(switchBox!.width).toBeCloseTo(rulesBox!.width, 0);
 
       await openInvest(page, "Drift overview");
       const addMoney = page.getByRole("button", { name: "Add money" });
@@ -2043,7 +2166,7 @@ test("page-actions menu is absent on desktop", async ({ page }, testInfo) => {
 });
 
 /**
- * GIVEN a table wider than its container (single-asset edit story and the
+ * GIVEN a table wider than its container (edit story on a tablet and the
  * narrow Strategic story) on desktop
  * WHEN the wrapper is scrolled fully to the right and back
  * THEN the Edit / More actions cells stay inside the visible wrapper edge and
@@ -2059,6 +2182,11 @@ test("sticky actions column stays visible while the table scrolls", async ({
     ["Patterns / Portfolio", "Assets Strategic Narrow"],
   ];
   for (const [title, name] of stories) {
+    // The overview table fits on a desktop, so use a tablet width to scroll it.
+    await page.setViewportSize({
+      width: title === "Compositions / Edit and remove asset" ? 820 : 1280,
+      height: 900,
+    });
     await openStory(page, title, name);
     const wrap = page.locator(".ds-table-wrap").first();
     await expect(wrap).toHaveAttribute("data-overflow-end", "true");
@@ -2108,14 +2236,12 @@ test("sticky actions column stays visible while the table scrolls", async ({
 });
 
 /**
- * GIVEN the Edit and remove asset journey, whose collection holds only VWCE
+ * GIVEN the Edit and remove asset journey's shared portfolio collection
  * WHEN it renders
  * THEN the collection shows the stored 34.8% current weight, the same figure
  * the drift diagnostic and edit form use, not a recomputed 100%.
  */
-test("single-asset collection shows the stored fixture weight", async ({
-  page,
-}) => {
+test("the edit journey shows the stored fixture weight", async ({ page }) => {
   const storyId = await findStory(
     page,
     "Compositions / Edit and remove asset",
@@ -2137,6 +2263,34 @@ test("single-asset collection shows the stored fixture weight", async ({
     expect(truncated).toBe(false);
     expect((await name.boundingBox())?.width ?? 0).toBeGreaterThan(200);
   }
+});
+
+/**
+ * GIVEN an asset editor with an unsaved target weight
+ * WHEN the investor opens and dismisses removal, then confirms removal
+ * THEN the draft and focus return to the editor on dismissal and the holding
+ * disappears from the portfolio on confirmation.
+ */
+test("removal preserves the edit draft until confirmed", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  await page.getByRole("button", { name: "Edit VWCE" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit VWCE" });
+  await editor.getByLabel("Target weight").fill("42");
+  const remove = editor.getByRole("button", { name: "Remove asset" });
+  await remove.click();
+  await expect(
+    page.getByRole("heading", { name: "Remove VWCE from this portfolio?" })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeFocused();
+  await expect(editor.getByLabel("Target weight")).toHaveValue("42");
+  await remove.click();
+  await page
+    .getByRole("dialog", { name: "Remove VWCE from this portfolio?" })
+    .getByRole("button", { name: "Remove asset", exact: true })
+    .click();
+  await expect(page.getByText("VWCE removed from the portfolio")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit VWCE" })).toHaveCount(0);
 });
 
 /**
@@ -2274,7 +2428,8 @@ test.describe("Invest journey in Strategic allocation", () => {
    * GIVEN the plan and result steps in Strategic allocation
    * WHEN they are shown
    * THEN "Where you are today" and "Updated quantities" list classes before
-   * their assets, with the class-level drift in the plan badge.
+   * their assets, with class-level drift in the plan badge and one visible
+   * result collection suited to the screen width.
    */
   test("plan and result list classes before assets", async ({
     page,
@@ -2289,6 +2444,11 @@ test.describe("Invest journey in Strategic allocation", () => {
 
     await openInvest(page, "Updated strategic", { mobileVariant });
     const result = mobileVariant ? ".ds-result__cards" : ".ds-result__table";
+    await expect(
+      page.getByTestId(
+        mobileVariant ? "result-asset-table" : "result-asset-cards"
+      )
+    ).toBeHidden();
     const kinds = await rowKinds(page, result);
     expect(kinds[0]).toBe("class");
     expect(kinds).toContain("asset");
@@ -2473,7 +2633,7 @@ test.describe("Allocation method and weight editing", () => {
    * GIVEN the Strategic Portfolio overview
    * WHEN it renders
    * THEN the table's own Simple / Strategic switch is hidden, classes are
-   * grouped, and the settings gear is available.
+   * grouped, and portfolio settings is available in workspace navigation.
    */
   test("product compositions hide the table mode toggle", async ({
     page,
@@ -2483,15 +2643,20 @@ test.describe("Allocation method and weight editing", () => {
     await expect(page.getByRole("group", { name: "Table mode" })).toHaveCount(
       0
     );
-    await expect(
-      page.getByRole("button", { name: "Open portfolio settings" })
-    ).toBeVisible();
+    const settingsLink = page
+      .getByRole("navigation", { name: "Portfolio navigation" })
+      .getByRole("link", { name: "Portfolio settings" });
     if (testInfo.project.name === "storybook-mobile") {
+      await page.getByRole("button", { name: "Open navigation menu" }).click();
+      await expect(settingsLink).toBeVisible();
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Table options" }).click();
       await expect(page.getByRole("radio", { name: "Strategic" })).toHaveCount(
         0
       );
       await page.keyboard.press("Escape");
+    } else {
+      await expect(settingsLink).toBeVisible();
     }
     await openStory(page, OVERVIEW, "Populated");
     await expect(page.getByRole("radio", { name: "Strategic" })).toHaveCount(0);
@@ -3106,8 +3271,8 @@ test.describe("accessibility cues and announcements", () => {
    * GIVEN the Add asset search showing its results
    * WHEN the investor clears the search and types again
    * THEN the same status node goes empty and announces the count again;
-   * AND GIVEN a search that found nothing
-   * THEN the status reads 0 results.
+   * AND GIVEN a search with no matching assets
+   * THEN the status reads 0 results and suggests another search.
    */
   test("add asset search announces its result count", async ({ page }) => {
     const status = page
@@ -3118,12 +3283,12 @@ test.describe("accessibility cues and announcements", () => {
     });
 
     await openStory(page, "Compositions / Add asset", "Search results");
-    await expect(status).toHaveText("3 results");
+    await expect(status).toHaveText("4 results");
     const statusNode = await status.elementHandle();
     await search.fill("");
     await expect(status).toHaveText("");
     await search.fill("VW");
-    await expect(status).toHaveText("3 results");
+    await expect(status).toHaveText("1 result");
     expect(
       await status.evaluate(
         (element, previous) => element === previous,
@@ -3131,8 +3296,37 @@ test.describe("accessibility cues and announcements", () => {
       )
     ).toBe(true);
 
+    await search.fill("no matching asset");
+    await expect(status).toHaveText("0 results");
+    await expect(page.getByText("No assets found")).toBeVisible();
+    await search.fill("VIG");
+    await expect(status).toHaveText("1 result");
+    await expect(page.getByRole("button", { name: /VIG/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /VWCE/ })).toHaveCount(0);
+
     await openStory(page, "Compositions / Add asset", "Empty result");
     await expect(status).toHaveText("0 results");
+  });
+
+  /**
+   * GIVEN an asset search that failed with a query entered
+   * WHEN the investor retries
+   * THEN the query is retained, focus returns to search, and matching results
+   * are shown.
+   */
+  test("retrying an asset search preserves the query", async ({ page }) => {
+    await openStory(page, "Compositions / Add asset", "Search error");
+    const search = page.getByRole("textbox", {
+      name: "Search by name or ticker",
+    });
+    await expect(search).toHaveValue("VW");
+    await page.getByRole("button", { name: "Retry search" }).click();
+    await expect(search).toHaveValue("VW");
+    await expect(search).toBeFocused();
+    await expect(page.getByRole("button", { name: /VWCE/ })).toBeVisible();
+    await expect(page.getByText("Search could not be completed")).toHaveCount(
+      0
+    );
   });
 
   /**
@@ -3428,10 +3622,10 @@ test.describe("layout width", () => {
    * THEN only the table wrapper scrolls sideways, never the page, and the
    * wrapper's hidden-columns flag follows its scroll position.
    */
-  // The overview table only outgrows its wrapper on a narrower desktop.
-  for (const [title, name, width] of [
-    ["Compositions / Edit and remove asset", "Edit details", 1280],
-    ["Compositions / Portfolio overview", "Populated", 800],
+  // Both journeys use the overview table, which overflows at a narrow desktop width.
+  for (const [title, name] of [
+    ["Compositions / Edit and remove asset", "Edit details"],
+    ["Compositions / Portfolio overview", "Populated"],
   ] as const) {
     test(`holdings table never scrolls the page sideways: ${name}`, async ({
       page,
@@ -3440,7 +3634,7 @@ test.describe("layout width", () => {
         testInfo.project.name === "storybook-mobile",
         "Desktop only: phones show cards."
       );
-      await page.setViewportSize({ width, height: 720 });
+      await page.setViewportSize({ width: 800, height: 720 });
       await openStory(page, title, name);
       const wrap = page.locator(".ds-table-wrap").first();
       await expect(wrap).toBeVisible();
@@ -3850,13 +4044,13 @@ test("edit asset keeps the saved quantity and cost basis", async ({ page }) => {
   await editButton.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Quantity").fill("40");
-  await dialog.getByLabel("Basis cost / PMC").fill("101,5");
+  await dialog.getByLabel("Average cost basis").fill("101,5");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog).toHaveCount(0);
 
   await editButton.click();
   await expect(dialog.getByLabel("Quantity")).toHaveValue("40");
-  await expect(dialog.getByLabel("Basis cost / PMC")).toHaveValue("101.50");
+  await expect(dialog.getByLabel("Average cost basis")).toHaveValue("101.50");
 });
 
 /**
@@ -3874,7 +4068,7 @@ test("edit asset blocks saving unusable holding values", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   const save = dialog.getByRole("button", { name: "Save changes" });
   const quantity = dialog.getByLabel("Quantity");
-  const basis = dialog.getByLabel("Basis cost / PMC");
+  const basis = dialog.getByLabel("Average cost basis");
 
   await quantity.fill("");
   await expect(quantity).toHaveAttribute("aria-invalid", "true");
@@ -3917,7 +4111,7 @@ test("add asset validates and reports what was typed", async ({ page }) => {
 
   await dialog.getByLabel("Quantity").fill("12,5");
   await dialog.getByLabel("Target weight").fill("20");
-  await dialog.getByLabel("Basis cost / PMC").fill("");
+  await dialog.getByLabel("Average cost basis").fill("");
   await add.click();
   await expect(page.getByLabel("Added asset")).toHaveText(
     JSON.stringify({ assetId: "vwce", quantity: 12.5, targetWeight: 20 })

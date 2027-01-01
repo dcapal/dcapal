@@ -227,27 +227,48 @@ export const SignedOutShell: Story = {
   tags: ["!autodocs"],
 };
 
-export const MyPortfoliosEmpty: Story = {
-  render: () => (
+/** Shares portfolio-entry chrome across the list and setup examples. */
+function PortfolioEntryStoryShell({
+  children,
+  showSiteLinks = false,
+}: {
+  children: React.ReactNode;
+  showSiteLinks?: boolean;
+}) {
+  return (
     <AppShell
+      className="ds-app-shell--portfolio"
       navigation={
         <TopNavigation
           userName={fixtureUserName}
           showPortfolioSelector={false}
-          links={[
-            { label: "My portfolios", href: "/allocate", active: true },
-            { label: "Documentation", href: "/docs" },
-            { label: "About", href: "/about" },
-          ]}
+          showMenu={showSiteLinks}
+          links={
+            showSiteLinks
+              ? [
+                  { label: "My portfolios", href: "/allocate", active: true },
+                  { label: "Documentation", href: "/docs" },
+                  { label: "About", href: "/about" },
+                ]
+              : undefined
+          }
         />
       }
-      footer={<PortfolioFooter />}
+      footer={<PortfolioFooter variant="compact" />}
     >
+      {children}
+    </AppShell>
+  );
+}
+
+export const MyPortfoliosEmpty: Story = {
+  render: () => (
+    <PortfolioEntryStoryShell showSiteLinks>
       <PortfolioIndex
         onCreatePortfolio={() => undefined}
         onImportPortfolio={() => undefined}
       />
-    </AppShell>
+    </PortfolioEntryStoryShell>
   ),
 };
 
@@ -256,21 +277,12 @@ export const MyPortfoliosEmptyMobile: Story = {
     docs: { story: { inline: false, iframeHeight: 1200 } },
   },
   render: () => (
-    <AppShell
-      navigation={
-        <TopNavigation
-          userName={fixtureUserName}
-          showPortfolioSelector={false}
-          showMenu={false}
-        />
-      }
-      footer={<PortfolioFooter />}
-    >
+    <PortfolioEntryStoryShell>
       <PortfolioIndex
         onCreatePortfolio={() => undefined}
         onImportPortfolio={() => undefined}
       />
-    </AppShell>
+    </PortfolioEntryStoryShell>
   ),
   tags: ["!autodocs"],
   globals: {
@@ -287,20 +299,7 @@ export const MyPortfoliosPopulated: Story = {
       portfolioSummaryFixtures
     );
     return (
-      <AppShell
-        navigation={
-          <TopNavigation
-            userName={fixtureUserName}
-            showPortfolioSelector={false}
-            links={[
-              { label: "My portfolios", href: "/allocate", active: true },
-              { label: "Documentation", href: "/docs" },
-              { label: "About", href: "/about" },
-            ]}
-          />
-        }
-        footer={<PortfolioFooter />}
-      >
+      <PortfolioEntryStoryShell showSiteLinks>
         <PortfolioIndex
           portfolios={portfolios}
           onSelectPortfolio={() => undefined}
@@ -314,7 +313,7 @@ export const MyPortfoliosPopulated: Story = {
             )
           }
         />
-      </AppShell>
+      </PortfolioEntryStoryShell>
     );
   },
 };
@@ -322,15 +321,7 @@ export const MyPortfoliosPopulated: Story = {
 /** Gains and losses side by side: each figure takes the colour of its own sign. */
 export const MyPortfoliosWithLoss: Story = {
   render: () => (
-    <AppShell
-      navigation={
-        <TopNavigation
-          userName={fixtureUserName}
-          showPortfolioSelector={false}
-        />
-      }
-      footer={<PortfolioFooter />}
-    >
+    <PortfolioEntryStoryShell>
       <PortfolioIndex
         portfolios={[
           {
@@ -356,22 +347,13 @@ export const MyPortfoliosWithLoss: Story = {
         onCreatePortfolio={() => undefined}
         onImportPortfolio={() => undefined}
       />
-    </AppShell>
+    </PortfolioEntryStoryShell>
   ),
 };
 
 export const MyPortfoliosPopulatedMobile: Story = {
   render: () => (
-    <AppShell
-      navigation={
-        <TopNavigation
-          userName={fixtureUserName}
-          showPortfolioSelector={false}
-          showMenu={false}
-        />
-      }
-      footer={<PortfolioFooter />}
-    >
+    <PortfolioEntryStoryShell>
       <PortfolioIndex
         portfolios={portfolioSummaryFixtures}
         onSelectPortfolio={() => undefined}
@@ -379,7 +361,7 @@ export const MyPortfoliosPopulatedMobile: Story = {
         onImportPortfolio={() => undefined}
         onPortfolioIconChange={() => undefined}
       />
-    </AppShell>
+    </PortfolioEntryStoryShell>
   ),
   tags: ["!autodocs"],
   globals: {
@@ -407,18 +389,9 @@ export const PortfolioIconCustomization: Story = {
 
 export const PortfolioSetup: Story = {
   render: () => (
-    <AppShell
-      navigation={
-        <TopNavigation
-          userName={fixtureUserName}
-          showPortfolioSelector={false}
-          showMenu={false}
-        />
-      }
-      footer={<PortfolioFooter />}
-    >
+    <PortfolioEntryStoryShell>
       <PortfolioSetupPage />
-    </AppShell>
+    </PortfolioEntryStoryShell>
   ),
   parameters: { docs: { story: { inline: false, iframeHeight: 1100 } } },
 };
@@ -428,18 +401,9 @@ export const PortfolioSetupMobile: Story = {
     docs: { story: { inline: false, iframeHeight: 1200 } },
   },
   render: () => (
-    <AppShell
-      navigation={
-        <TopNavigation
-          userName={fixtureUserName}
-          showPortfolioSelector={false}
-          showMenu={false}
-        />
-      }
-      footer={<PortfolioFooter />}
-    >
+    <PortfolioEntryStoryShell>
       <PortfolioSetupPage />
-    </AppShell>
+    </PortfolioEntryStoryShell>
   ),
   tags: ["!autodocs"],
   globals: {

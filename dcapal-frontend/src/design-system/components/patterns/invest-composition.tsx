@@ -198,25 +198,25 @@ function scenarioFor(
 
 const screenCopy: Record<
   InvestScreen,
-  { eyebrow: string; description: string }
+  { progressLabel: string; description: string }
 > = {
   drift: {
-    eyebrow: "Step 1 of 3 · Drift",
+    progressLabel: "Step 1 of 3 · Drift",
     description:
       "See how far your portfolio sits from its targets, then choose how to invest.",
   },
   plan: {
-    eyebrow: "Step 2 of 3 · Plan",
-    description: "Set an amount and your rules. Nothing changes yet.",
+    progressLabel: "Step 2 of 3 · Plan",
+    description: "Set your budget and investment rules.",
   },
   proposal: {
-    eyebrow: "Step 3 of 3 · Proposal",
+    progressLabel: "Step 3 of 3 · Proposal",
     description:
       "Review the proposed transactions. DcaPal does not place trades for you.",
   },
   updated: {
-    eyebrow: "Done",
-    description: "Your holdings now match the proposal.",
+    progressLabel: "",
+    description: "",
   },
 };
 
@@ -297,6 +297,7 @@ export function InvestComposition({
       firstRender.current = false;
       return;
     }
+    window.scrollTo({ top: 0, behavior: "instant" });
     content.current?.focus({ preventScroll: true });
   }, [currentScreen]);
 
@@ -335,8 +336,7 @@ export function InvestComposition({
   };
 
   const handleAmountText = (text: string) => {
-    // Only digits and separators are kept, so negative amounts cannot be typed.
-    setAmountText(text.replace(/[^0-9.,]/g, ""));
+    setAmountText(text);
     setAmountEdited(true);
   };
 
@@ -349,7 +349,13 @@ export function InvestComposition({
   const goToDrift = () => setCurrentScreen("drift");
 
   const proceed = () => {
-    if (!canContinue(amount, investDrift.portfolioValue).allowed) return;
+    if (
+      !canContinue(amount, investDrift.portfolioValue, {
+        strategy: plan.strategy,
+        amountText,
+      }).allowed
+    )
+      return;
     setCurrentScreen("proposal");
     calculate();
   };
@@ -426,9 +432,13 @@ export function InvestComposition({
         data-screen={currentScreen}
       >
         <PageHeader
-          eyebrow={copy.eyebrow}
           title="Invest"
-          description={`${portfolio.label} · ${copy.description}`}
+          description={
+            copy.description
+              ? `${portfolio.label} · ${copy.description}`
+              : portfolio.label
+          }
+          meta={copy.progressLabel}
           actions={
             currentScreen === "drift" ? (
               <InvestmentPathActions

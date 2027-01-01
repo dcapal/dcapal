@@ -2,6 +2,7 @@ import * as React from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/cn";
 
+/** A destination in the portfolio workspace navigation. */
 export interface PortfolioWorkspaceNavItem {
   id: string;
   label: string;
@@ -9,20 +10,23 @@ export interface PortfolioWorkspaceNavItem {
   href?: string;
 }
 
+/** A named group of portfolio destinations. */
 export interface PortfolioWorkspaceNavGroup {
   label: string;
   items: ReadonlyArray<PortfolioWorkspaceNavItem>;
 }
 
-export interface PortfolioWorkspaceSidebarProps {
+/** Navigation content and behavior for both workspace layouts. */
+export interface PortfolioWorkspaceNavigationProps {
   portfolioName: string;
   asOf?: string;
   groups: ReadonlyArray<PortfolioWorkspaceNavGroup>;
   selectedItem: string;
   /** Return false when the link should follow its href instead of being handled locally. */
   onSelectItem?: (item: PortfolioWorkspaceNavItem) => boolean | void;
+  /** Runs when a destination is selected without a modified link click. */
   onNavigate?: () => void;
-  mode?: "rail" | "drawer";
+  mode?: "tabs" | "drawer";
   className?: string;
 }
 
@@ -31,17 +35,17 @@ function WorkspaceNavigation({
   selectedItem,
   onSelectItem,
   onNavigate,
-  mobile,
+  isDrawer,
 }: {
   groups: ReadonlyArray<PortfolioWorkspaceNavGroup>;
   selectedItem: string;
   onSelectItem?: (item: PortfolioWorkspaceNavItem) => boolean | void;
   onNavigate?: () => void;
-  mobile: boolean;
+  isDrawer: boolean;
 }) {
   return (
     <nav
-      className={cn("ds-workspace-nav", mobile && "ds-workspace-nav--mobile")}
+      className={cn("ds-workspace-nav", isDrawer && "ds-workspace-nav--mobile")}
       aria-label="Portfolio navigation"
     >
       {groups.map((group, index) => (
@@ -51,12 +55,26 @@ function WorkspaceNavigation({
             {group.items.map((item) => {
               const content = (
                 <>
-                  {item.icon}
+                  {isDrawer && item.icon ? (
+                    <span aria-hidden>{item.icon}</span>
+                  ) : null}
                   <span>{item.label}</span>
-                  {mobile ? <ChevronRight aria-hidden /> : null}
+                  {isDrawer ? <ChevronRight aria-hidden /> : null}
                 </>
               );
-              const activate = (event: React.MouseEvent<HTMLElement>) => {
+              const handleNavigationItemClick = (
+                event: React.MouseEvent<HTMLElement>
+              ) => {
+                // Modified link clicks retain the browser's new-tab behavior.
+                if (
+                  item.href &&
+                  (event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    event.button !== 0)
+                )
+                  return;
                 const handled = onSelectItem?.(item);
                 if (onSelectItem && handled !== false) event.preventDefault();
                 onNavigate?.();
@@ -69,7 +87,7 @@ function WorkspaceNavigation({
                   aria-current={selectedItem === item.id ? "page" : undefined}
                   href={item.href}
                   key={item.id}
-                  onClick={activate}
+                  onClick={handleNavigationItemClick}
                 >
                   {content}
                 </a>
@@ -78,9 +96,10 @@ function WorkspaceNavigation({
                   type="button"
                   className="ds-workspace-nav__item"
                   data-active={selectedItem === item.id ? "true" : undefined}
-                  aria-pressed={selectedItem === item.id}
+                  aria-current={selectedItem === item.id ? "page" : undefined}
+                  disabled={!onSelectItem}
                   key={item.id}
-                  onClick={activate}
+                  onClick={handleNavigationItemClick}
                 >
                   {content}
                 </button>
@@ -96,38 +115,42 @@ function WorkspaceNavigation({
   );
 }
 
-/** Canonical portfolio navigation for the desktop rail and mobile drawer. */
-export function PortfolioWorkspaceSidebar({
+/** Portfolio navigation shared by the desktop tab row and mobile drawer. */
+export function PortfolioWorkspaceNavigation({
   portfolioName,
   asOf,
   groups,
   selectedItem,
   onSelectItem,
   onNavigate,
-  mode = "rail",
+  mode = "tabs",
   className,
-}: PortfolioWorkspaceSidebarProps) {
-  const mobile = mode === "drawer";
+}: PortfolioWorkspaceNavigationProps) {
+  const isDrawer = mode === "drawer";
 
   return (
-    <aside
+    <div
       className={cn(
-        "ds-portfolio-workspace-sidebar",
-        `ds-portfolio-workspace-sidebar--${mode}`,
+        "ds-portfolio-navigation",
+        isDrawer
+          ? "ds-portfolio-navigation--drawer"
+          : "ds-portfolio-navigation--tabs",
         className
       )}
     >
-      <div className="ds-portfolio-workspace-sidebar__heading">
-        <strong>{portfolioName}</strong>
-        {asOf ? <span>{asOf}</span> : null}
-      </div>
+      {isDrawer ? (
+        <div className="ds-portfolio-navigation__heading">
+          <strong>{portfolioName}</strong>
+          {asOf ? <span>{asOf}</span> : null}
+        </div>
+      ) : null}
       <WorkspaceNavigation
         groups={groups}
         selectedItem={selectedItem}
         onSelectItem={onSelectItem}
         onNavigate={onNavigate}
-        mobile={mobile}
+        isDrawer={isDrawer}
       />
-    </aside>
+    </div>
   );
 }

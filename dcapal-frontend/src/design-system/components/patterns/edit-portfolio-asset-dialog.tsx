@@ -177,7 +177,7 @@ export function EditPortfolioAssetDialog({
           />
         </Field>
         <Field orientation="inline">
-          <FieldLabel htmlFor="edit-basis">Basis cost / PMC</FieldLabel>
+          <FieldLabel htmlFor="edit-basis">Average cost basis</FieldLabel>
           <InputWithSuffix
             id="edit-basis"
             inputMode="decimal"

@@ -535,7 +535,7 @@ export const proposalStateMessages: Record<
   "fees-too-high": {
     title: "Transaction fees are too high",
     description:
-      "Every proposed buy costs more in commissions than your maximum fee impact allows. Raise the limit or invest a larger amount.",
+      "The fee impact of every proposed buy exceeds your limit. Raise the limit or invest a larger amount.",
   },
   "price-too-high": {
     title: "Your amount is too small for whole units",
@@ -544,7 +544,6 @@ export const proposalStateMessages: Record<
   },
   error: {
     title: "We could not calculate your transactions",
-    description:
-      "Something went wrong while preparing the proposal. Try again.",
+    description: "Try calculating the proposal again.",
   },
 };

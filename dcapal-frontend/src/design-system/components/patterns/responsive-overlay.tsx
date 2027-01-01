@@ -31,6 +31,8 @@ export interface ResponsiveOverlayProps {
   closeLabel: string;
   /** Width class for the desktop dialog. */
   className?: string;
+  /** Raises a confirmation above its parent overlay when needed. */
+  layer?: "default" | "nested";
   children: React.ReactNode;
   footer?: React.ReactNode;
   /** Forwarded to the popup so callers can restore focus on close. */
@@ -51,6 +53,7 @@ export function ResponsiveOverlay({
   eyebrow,
   closeLabel,
   className,
+  layer,
   children,
   footer,
   finalFocus,
@@ -61,6 +64,7 @@ export function ResponsiveOverlay({
       <Drawer open={open} onOpenChange={onOpenChange}>
         <DrawerContent
           className={cn("ds-edit-asset-sheet ds-responsive-sheet", className)}
+          layer={layer}
           finalFocus={finalFocus}
         >
           <div className="ds-edit-asset-sheet__header">
@@ -93,6 +97,7 @@ export function ResponsiveOverlay({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn("ds-responsive-dialog", className)}
+        layer={layer}
         finalFocus={finalFocus}
       >
         <DialogHeader>

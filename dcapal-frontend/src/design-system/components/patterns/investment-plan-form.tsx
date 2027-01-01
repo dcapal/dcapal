@@ -5,14 +5,12 @@ import {
   Alert,
   Badge,
   Button,
-  Card,
-  CardContent,
   CardDescription,
-  CardHeader,
   CardTitle,
   CheckboxCard,
   Field,
   FieldDescription,
+  FieldError,
   FieldLabel,
   InputWithSuffix,
   SegmentedControl,
@@ -56,6 +54,10 @@ export interface SuggestedAmountFieldProps {
   onUseSuggested?: () => void;
   /** Helper text shown under the input in addition to the suggestion. */
   hint?: string;
+  /** Explains a budget problem immediately below the amount input. */
+  error?: string;
+  /** Links the blocked Continue action to the amount error. */
+  errorId?: string;
 }
 
 /**
@@ -71,9 +73,11 @@ export function SuggestedAmountField({
   suggested,
   onUseSuggested,
   hint,
+  error,
+  errorId,
 }: SuggestedAmountFieldProps) {
   return (
-    <Field className="ds-suggested-amount">
+    <Field className="ds-suggested-amount" invalid={Boolean(error)}>
       <FieldLabel>{label}</FieldLabel>
       <InputWithSuffix
         suffix={currency}
@@ -82,6 +86,11 @@ export function SuggestedAmountField({
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
       />
+      {error ? (
+        <FieldError id={errorId} match aria-live="polite">
+          {error}
+        </FieldError>
+      ) : null}
       {hint ? <FieldDescription>{hint}</FieldDescription> : null}
       <div className="ds-suggested-amount__hint" aria-live="polite">
         {suggested.status === "loading" ? (
@@ -127,14 +136,14 @@ export function CommissionSummaryRow({
   return (
     <div className="ds-fee-summary">
       <span className="ds-fee-summary__copy">
-        <strong>Commissions</strong>
+        <strong>Transaction fees</strong>
         <span>{summary}</span>
       </span>
       <Button
         ref={editRef}
         variant="link"
         size="sm"
-        aria-label="Edit commissions"
+        aria-label="Edit transaction fees"
         onClick={onEdit}
       >
         Edit
@@ -187,8 +196,7 @@ const strategyCopy: Record<
   { description: string; amountLabel: string }
 > = {
   "add-money": {
-    description:
-      "Add money only buys. Your holdings are never sold, which also keeps it tax efficient.",
+    description: "Use new money to buy assets below their targets.",
     amountLabel: "Amount to invest",
   },
   rebalance: {
@@ -229,12 +237,17 @@ export function InvestmentPlanForm({
   const [localFeesOpen, setLocalFeesOpen] = React.useState(false);
   const editRef = React.useRef<HTMLButtonElement>(null);
   const reasonId = React.useId();
+  const budgetHeadingId = React.useId();
+  const todayHeadingId = React.useId();
   const open = feesOpen ?? localFeesOpen;
   const setOpen = (next: boolean) => {
     setLocalFeesOpen(next);
     onFeesOpenChange?.(next);
   };
-  const check = canContinue(amount, drift.portfolioValue);
+  const check = canContinue(amount, drift.portfolioValue, {
+    strategy: plan.strategy,
+    amountText,
+  });
   const copy = strategyCopy[plan.strategy];
   const { summary, ...feeProps } = commissions;
   const rebalancing = plan.strategy === "rebalance";
@@ -266,9 +279,12 @@ export function InvestmentPlanForm({
   return (
     <div className="ds-plan-form ds-invest-flow">
       <div className="ds-plan-form__layout">
-        <Card className="ds-plan-form__rules">
-          <CardHeader>
-            <CardTitle>Budget and rules</CardTitle>
+        <section
+          className="ds-plan-form__rules"
+          aria-labelledby={budgetHeadingId}
+        >
+          <div className="ds-plan-form__heading">
+            <CardTitle id={budgetHeadingId}>Budget and rules</CardTitle>
             <SegmentedControl
               size="md"
               block
@@ -284,8 +300,8 @@ export function InvestmentPlanForm({
               ]}
             />
             <CardDescription>{copy.description}</CardDescription>
-          </CardHeader>
-          <CardContent className="ds-plan-form__fields">
+          </div>
+          <div className="ds-plan-form__fields">
             <SuggestedAmountField
               label={copy.amountLabel}
               value={amountText}
@@ -293,6 +309,8 @@ export function InvestmentPlanForm({
               currency={drift.currency}
               suggested={suggested}
               onUseSuggested={onUseSuggested}
+              error={check.reason ?? undefined}
+              errorId={reasonId}
             />
             <CheckboxCard
               title="Allocate the full budget"
@@ -319,11 +337,6 @@ export function InvestmentPlanForm({
               editRef={editRef}
               onEdit={() => setOpen(true)}
             />
-            {check.reason ? (
-              <p className="ds-plan-form__reason" id={reasonId}>
-                <Info aria-hidden size={16} /> {check.reason}
-              </p>
-            ) : null}
             <StickyActionBar
               label="Plan actions"
               secondary={
@@ -341,21 +354,24 @@ export function InvestmentPlanForm({
                 </Button>
               }
             />
-          </CardContent>
-        </Card>
-        <Card className="ds-plan-form__today">
-          <CardHeader>
+          </div>
+        </section>
+        <section
+          className="ds-plan-form__today"
+          aria-labelledby={todayHeadingId}
+        >
+          <div className="ds-plan-form__heading">
             <div className="ds-plan-form__today-heading">
-              <CardTitle>Where you are today</CardTitle>
+              <CardTitle id={todayHeadingId}>Where you are today</CardTitle>
               <Badge variant={totalDrift > 0 ? "warning" : "success"}>
                 {formatPoints(totalDrift)} drift
               </Badge>
             </div>
             <CardDescription>
-              Your proposal appears after you continue.
+              Compare current weights with their targets before you continue.
             </CardDescription>
-          </CardHeader>
-          <CardContent className="ds-plan-form__today-body">
+          </div>
+          <div className="ds-plan-form__today-body">
             {/* The aside is too narrow for the table at any viewport width. */}
             <PortfolioAssetCollection
               assets={assets}
@@ -369,7 +385,7 @@ export function InvestmentPlanForm({
               defaultSort={largestGapPortfolioAssetSort}
               surface="invest-plan"
             />
-            {rebalancing ? (
+            {rebalancing && above.length > 0 ? (
               <Alert variant="warning">
                 <TriangleAlert aria-hidden size={16} />
                 <p className="ds-card__description">
@@ -378,18 +394,18 @@ export function InvestmentPlanForm({
                   have tax implications. Sale commissions are not estimated.
                 </p>
               </Alert>
-            ) : (
+            ) : !rebalancing && below.length > 0 ? (
               <Alert variant="info">
                 <Info aria-hidden size={16} />
                 <p className="ds-card__description">
-                  With add money, {strategic ? "classes" : "assets"} above
-                  target ({above.map(tickerOf).join(", ")}) keep their units.
-                  Only {joinTickers(below.map(tickerOf))} are candidates to buy.
+                  The proposal can buy to move{" "}
+                  {joinTickers(below.map(tickerOf))} closer to target. Existing
+                  holdings stay in place.
                 </p>
               </Alert>
-            )}
-          </CardContent>
-        </Card>
+            ) : null}
+          </div>
+        </section>
       </div>
       <TransactionFeeConfiguration
         {...feeProps}

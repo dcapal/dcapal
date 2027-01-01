@@ -19,7 +19,7 @@ export * from "./portfolio-setup";
 export * from "./portfolio-setup-wizard";
 export * from "./use-portfolio-setup";
 export * from "./portfolio-workspace";
-export * from "./portfolio-workspace-sidebar";
+export * from "./portfolio-workspace-navigation";
 export * from "./transaction-fee-configuration";
 export * from "./compositions";
 export * from "./invest-composition";

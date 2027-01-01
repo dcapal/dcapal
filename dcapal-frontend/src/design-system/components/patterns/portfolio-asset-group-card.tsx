@@ -4,6 +4,7 @@ import { IconButton } from "../ui";
 import { formatCurrency, formatPercent } from "./portfolio-format";
 import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { PortfolioAssetCard } from "./portfolio-asset-card";
+import { AssetClassDot } from "./portfolio-asset-identity";
 import { PortfolioDriftBadge } from "./portfolio-asset-drift-badge";
 import {
   assetCountLabel,
@@ -85,6 +86,7 @@ export function PortfolioAssetGroupCard({
             onClick={onToggle}
           >
             <ChevronDown size={16} aria-hidden />
+            <AssetClassDot />
             <span className="ds-asset-group-card__name">
               {group.label}
             </span>{" "}

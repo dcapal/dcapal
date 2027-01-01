@@ -1,7 +1,7 @@
 import * as React from "react";
 import { formatCurrency } from "./portfolio-format";
 import { cn } from "../../lib/cn";
-import { Badge, Card, CardContent } from "../ui";
+import { Badge } from "../ui";
 import {
   formatDeviation,
   formatPoints,
@@ -69,7 +69,7 @@ export interface DriftOverviewProps {
   targets?: StrategicTargets;
   /** Allocation mode: Strategic groups rows by asset class. Defaults to simple. */
   mode?: AllocationMode;
-  /** Heading of the comparison card. */
+  /** Heading of the holdings comparison. */
   title?: string;
   className?: string;
 }
@@ -99,6 +99,7 @@ export function DriftOverview({
   return (
     <div className={cn("ds-drift-overview", className)}>
       <MetricStrip
+        className="ds-invest-metrics"
         label="Portfolio drift summary"
         metrics={[
           {
@@ -123,34 +124,32 @@ export function DriftOverview({
           },
         ]}
       />
-      <Card>
-        <CardContent>
-          {strategic ? (
-            <div className="ds-drift-overview__mode">
-              <Badge variant="primary">Strategic allocation</Badge>
-              <span>
-                Class targets: {describeClassTargets(classGroups, targets)}
-              </span>
-            </div>
-          ) : null}
-          <PortfolioAssetCollection
-            assets={assets}
-            presentation="overview"
-            mode={mode}
-            showModeToggle={false}
-            title={title}
-            subtitle={
-              strategic
-                ? "Biggest class gap first · target and drift per row"
-                : "Biggest gap first · target and drift per row"
-            }
-            targets={strategic ? targets : undefined}
-            driftBandPp={bandPp}
-            defaultSort={largestGapPortfolioAssetSort}
-            surface="invest-drift"
-          />
-        </CardContent>
-      </Card>
+      <div className="ds-drift-overview__holdings">
+        {strategic ? (
+          <div className="ds-drift-overview__mode">
+            <Badge variant="primary">Strategic allocation</Badge>
+            <span>
+              Class targets: {describeClassTargets(classGroups, targets)}
+            </span>
+          </div>
+        ) : null}
+        <PortfolioAssetCollection
+          assets={assets}
+          presentation="overview"
+          mode={mode}
+          showModeToggle={false}
+          title={title}
+          subtitle={
+            strategic
+              ? "Biggest class gap first · target and drift per row"
+              : "Biggest gap first · target and drift per row"
+          }
+          targets={strategic ? targets : undefined}
+          driftBandPp={bandPp}
+          defaultSort={largestGapPortfolioAssetSort}
+          surface="invest-drift"
+        />
+      </div>
     </div>
   );
 }

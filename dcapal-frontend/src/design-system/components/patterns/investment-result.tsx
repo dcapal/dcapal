@@ -14,8 +14,6 @@ import {
   Alert,
   Badge,
   Button,
-  Card,
-  CardContent,
   Table,
   TableBody,
   TableCell,
@@ -37,6 +35,7 @@ import type {
 } from "./invest-types";
 import { MetricStrip } from "./metric-card";
 import {
+  AssetClassDot,
   PortfolioAssetIdentity,
   PortfolioClassIdentity,
 } from "./portfolio-asset-identity";
@@ -162,213 +161,209 @@ export function InvestmentResult({
   onPlanAnother,
 }: InvestmentResultProps) {
   const headingId = React.useId();
-  // A table where there is room for its columns, cards otherwise.
+  // Render the layout that fits the available width.
   const layout = useMinWidth(38);
   const strategic = mode === "strategic";
   const groups = groupResultByClass(result);
 
   return (
-    <div className="ds-result ds-invest-flow" ref={layout.ref}>
-      <Card aria-labelledby={headingId}>
-        <CardContent className="ds-result__body">
-          <span className="ds-result__icon" aria-hidden>
-            <Check strokeWidth={2.5} />
-          </span>
+    <section
+      className="ds-result ds-invest-flow"
+      aria-labelledby={headingId}
+      ref={layout.ref}
+    >
+      <header className="ds-result__heading">
+        <span className="ds-result__icon" aria-hidden>
+          <Check strokeWidth={2.5} />
+        </span>
+        <div>
           <h2 className="ds-result__title" id={headingId}>
             Portfolio updated
           </h2>
           <p className="ds-result__lead">
             We saved the new quantities and cleared your budget.
           </p>
-          {layout.isWide ? null : strategic ? (
-            <ul
-              className="ds-result__cards ds-result__cards--classes"
-              data-testid="result-asset-cards"
-              aria-label="Updated quantities by asset class"
-            >
-              {groups.map((group) => {
-                const standing = classStanding(
-                  group.weightNow,
-                  group.targetWeight
-                );
-                const classOnly = collapsesToClassRow(
-                  group.assetClass,
-                  group.changes.length
-                );
-                return (
-                  <li
-                    className="ds-asset-group-card"
-                    key={group.assetClass}
-                    data-asset-class={group.assetClass}
-                    data-row-kind="class"
-                  >
-                    <AssetGroupCardHeader
-                      title={
-                        <span className="ds-asset-group-card__name">
-                          {group.label}
-                        </span>
-                      }
-                      trailing={
-                        classOnly ? (
-                          <ChangeBadge change={group.changes[0]} />
-                        ) : (
-                          <span className="ds-asset-group-card__count">
-                            {assetCountLabel(group.changes.length)}
-                          </span>
-                        )
-                      }
-                    >
-                      {standing ? (
-                        <span className="ds-asset-card__meta">{standing}</span>
-                      ) : null}
-                      {classOnly ? (
-                        <span className="ds-asset-card__meta">
-                          {quantityText(group.changes[0])}
-                        </span>
-                      ) : null}
-                    </AssetGroupCardHeader>
-                    {classOnly ? null : (
-                      <ul
-                        className="ds-asset-group-card__list"
-                        aria-label={`${group.label} assets`}
-                      >
-                        {group.changes.map((change) => (
-                          <ResultChangeCard
-                            key={change.id}
-                            change={change}
-                            nested
-                          />
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <ul
-              className="ds-result__cards"
-              aria-label="Updated quantities"
-              data-testid="result-asset-cards"
-            >
-              {result.changes.map((change) => (
-                <ResultChangeCard key={change.id} change={change} />
-              ))}
-            </ul>
-          )}
-          {layout.isWide ? (
-            <div className="ds-result__table">
-              <Table
-                aria-label="Updated quantities"
-                className="ds-table--result"
-                data-testid="result-asset-table"
+        </div>
+      </header>
+      <MetricStrip
+        className="ds-invest-metrics"
+        label="Portfolio after the update"
+        metrics={[
+          { label: "Drift now", value: formatPoints(result.driftNow) },
+          {
+            label: "Cash balance",
+            value: formatCurrency(result.cashNow, result.currency),
+          },
+        ]}
+      />
+      <Alert variant="info">
+        <Info aria-hidden size={18} />
+        <p className="ds-card__description">
+          DcaPal does not place trades. Make these transactions with your
+          broker.
+        </p>
+      </Alert>
+      {layout.isWide ? null : strategic ? (
+        <ul
+          className="ds-result__cards ds-result__cards--classes"
+          data-testid="result-asset-cards"
+          aria-label="Updated quantities by asset class"
+        >
+          {groups.map((group) => {
+            const standing = classStanding(group.weightNow, group.targetWeight);
+            const classOnly = collapsesToClassRow(
+              group.assetClass,
+              group.changes.length
+            );
+            return (
+              <li
+                className="ds-asset-group-card"
+                key={group.assetClass}
+                data-asset-class={group.assetClass}
+                data-row-kind="class"
               >
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Asset</TableHead>
-                    <TableHead numeric>Before</TableHead>
-                    <TableHead numeric>After</TableHead>
-                    <TableHead numeric>Change</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {strategic
-                    ? groups.flatMap((group) => {
-                        const classOnly = collapsesToClassRow(
-                          group.assetClass,
-                          group.changes.length
-                        );
-                        const standing = classStanding(
-                          group.weightNow,
-                          group.targetWeight
-                        );
-                        return [
-                          <TableRow
-                            key={group.assetClass}
-                            className="ds-table__row ds-table__row--group"
-                            data-asset-class={group.assetClass}
-                            data-row-kind="class"
-                          >
-                            <TableCell>
-                              <PortfolioClassIdentity
-                                label={group.label}
-                                detail={
-                                  standing ??
-                                  assetCountLabel(group.changes.length)
-                                }
-                              />
-                            </TableCell>
-                            <TableCell numeric>
-                              {classOnly
-                                ? formatQuantity(
-                                    group.changes[0].quantityBefore
-                                  )
-                                : null}
-                            </TableCell>
-                            <TableCell numeric>
-                              {classOnly ? (
-                                <strong>
-                                  {formatQuantity(
-                                    group.changes[0].quantityAfter
-                                  )}
-                                </strong>
-                              ) : null}
-                            </TableCell>
-                            <TableCell numeric>
-                              {classOnly ? (
-                                <ChangeBadge change={group.changes[0]} />
-                              ) : null}
-                            </TableCell>
-                          </TableRow>,
-                          ...(classOnly
-                            ? []
-                            : group.changes.map((change) => (
-                                <ResultChangeRow
-                                  key={change.id}
-                                  change={change}
-                                  nested
-                                  assetClass={group.assetClass}
-                                />
-                              ))),
-                        ];
-                      })
-                    : result.changes.map((change) => (
-                        <ResultChangeRow key={change.id} change={change} />
-                      ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : null}
-          <MetricStrip
-            label="Portfolio after the update"
-            metrics={[
-              { label: "Drift now", value: formatPoints(result.driftNow) },
-              {
-                label: "Cash balance",
-                value: formatCurrency(result.cashNow, result.currency),
-              },
-            ]}
-          />
-          <Alert variant="info">
-            <Info aria-hidden size={18} />
-            <p className="ds-card__description">
-              DcaPal does not place trades. Make these transactions with your
-              broker.
-            </p>
-          </Alert>
-          <StickyActionBar
-            label="Result actions"
-            secondary={
-              <Button variant="link" onClick={onPlanAnother}>
-                Plan another investment
-              </Button>
-            }
-            primary={
-              <Button onClick={onBackToPortfolio}>Back to portfolio</Button>
-            }
-          />
-        </CardContent>
-      </Card>
-    </div>
+                <AssetGroupCardHeader
+                  title={
+                    <span className="ds-result__class-name">
+                      <AssetClassDot />
+                      {group.label}
+                    </span>
+                  }
+                  trailing={
+                    classOnly ? (
+                      <ChangeBadge change={group.changes[0]} />
+                    ) : (
+                      <span className="ds-asset-group-card__count">
+                        {assetCountLabel(group.changes.length)}
+                      </span>
+                    )
+                  }
+                >
+                  {standing ? (
+                    <span className="ds-asset-card__meta">{standing}</span>
+                  ) : null}
+                  {classOnly ? (
+                    <span className="ds-asset-card__meta">
+                      {quantityText(group.changes[0])}
+                    </span>
+                  ) : null}
+                </AssetGroupCardHeader>
+                {classOnly ? null : (
+                  <ul
+                    className="ds-asset-group-card__list"
+                    aria-label={`${group.label} assets`}
+                  >
+                    {group.changes.map((change) => (
+                      <ResultChangeCard
+                        key={change.id}
+                        change={change}
+                        nested
+                      />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <ul
+          className="ds-result__cards"
+          aria-label="Updated quantities"
+          data-testid="result-asset-cards"
+        >
+          {result.changes.map((change) => (
+            <ResultChangeCard key={change.id} change={change} />
+          ))}
+        </ul>
+      )}
+      {layout.isWide ? (
+        <div className="ds-result__table">
+          <Table
+            aria-label="Updated quantities"
+            className="ds-table--result"
+            data-testid="result-asset-table"
+          >
+            <TableHeader>
+              <TableRow>
+                <TableHead>Asset</TableHead>
+                <TableHead numeric>Before</TableHead>
+                <TableHead numeric>After</TableHead>
+                <TableHead numeric>Change</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {strategic
+                ? groups.flatMap((group) => {
+                    const classOnly = collapsesToClassRow(
+                      group.assetClass,
+                      group.changes.length
+                    );
+                    const standing = classStanding(
+                      group.weightNow,
+                      group.targetWeight
+                    );
+                    return [
+                      <TableRow
+                        key={group.assetClass}
+                        className="ds-table__row ds-table__row--group"
+                        data-asset-class={group.assetClass}
+                        data-row-kind="class"
+                      >
+                        <TableCell>
+                          <PortfolioClassIdentity
+                            label={group.label}
+                            detail={
+                              standing ?? assetCountLabel(group.changes.length)
+                            }
+                          />
+                        </TableCell>
+                        <TableCell numeric>
+                          {classOnly
+                            ? formatQuantity(group.changes[0].quantityBefore)
+                            : null}
+                        </TableCell>
+                        <TableCell numeric>
+                          {classOnly ? (
+                            <strong>
+                              {formatQuantity(group.changes[0].quantityAfter)}
+                            </strong>
+                          ) : null}
+                        </TableCell>
+                        <TableCell numeric>
+                          {classOnly ? (
+                            <ChangeBadge change={group.changes[0]} />
+                          ) : null}
+                        </TableCell>
+                      </TableRow>,
+                      ...(classOnly
+                        ? []
+                        : group.changes.map((change) => (
+                            <ResultChangeRow
+                              key={change.id}
+                              change={change}
+                              nested
+                              assetClass={group.assetClass}
+                            />
+                          ))),
+                    ];
+                  })
+                : result.changes.map((change) => (
+                    <ResultChangeRow key={change.id} change={change} />
+                  ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : null}
+      <StickyActionBar
+        label="Result actions"
+        secondary={
+          <Button variant="link" onClick={onPlanAnother}>
+            Plan another investment
+          </Button>
+        }
+        primary={<Button onClick={onBackToPortfolio}>Back to portfolio</Button>}
+      />
+    </section>
   );
 }
