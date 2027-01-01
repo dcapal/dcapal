@@ -26,6 +26,7 @@ import {
   type PortfolioSetupContinueDetails,
 } from "./use-portfolio-setup";
 import { cn } from "../../lib/cn";
+import { formatResultCount, type ResultCountText } from "./result-count";
 
 export type PortfolioSetupStepStatus = "complete" | "current" | "upcoming";
 export type PortfolioSetupStepId = "name" | "asset" | "weights";
@@ -131,7 +132,13 @@ function SetupNameFields({ setup }: { setup: PortfolioSetup }) {
   );
 }
 
-function SetupAssetFields({ setup }: { setup: PortfolioSetup }) {
+function SetupAssetFields({
+  setup,
+  resultCountText,
+}: {
+  setup: PortfolioSetup;
+  resultCountText: ResultCountText;
+}) {
   const query = setup.values.assetQuery;
   const searching = query.trim().length > 0;
   const results = searchSetupAssets(query);
@@ -148,6 +155,10 @@ function SetupAssetFields({ setup }: { setup: PortfolioSetup }) {
           onChange={(event) => setup.update({ assetQuery: event.target.value })}
         />
       </FormField>
+      {/* Stays mounted so that each new result count is announced. */}
+      <p className="ds-sr-only" role="status">
+        {searching ? resultCountText(results.length) : ""}
+      </p>
       {searching ? (
         <section
           className="ds-setup-wizard__picks"
@@ -231,6 +242,8 @@ function SetupWeightFields({ setup }: { setup: PortfolioSetup }) {
 export interface PortfolioSetupWizardProps {
   /** State and moves of the wizard, from `usePortfolioSetup`. */
   setup: PortfolioSetup;
+  /** Announced when the asset search changes. Defaults to "N results". */
+  resultCountText?: ResultCountText;
   className?: string;
 }
 
@@ -243,6 +256,7 @@ export interface PortfolioSetupWizardProps {
  */
 export function PortfolioSetupWizard({
   setup,
+  resultCountText = formatResultCount,
   className,
 }: PortfolioSetupWizardProps) {
   const titleId = React.useId();
@@ -322,7 +336,9 @@ export function PortfolioSetupWizard({
           }}
         >
           {setup.stepId === "name" ? <SetupNameFields setup={setup} /> : null}
-          {setup.stepId === "asset" ? <SetupAssetFields setup={setup} /> : null}
+          {setup.stepId === "asset" ? (
+            <SetupAssetFields setup={setup} resultCountText={resultCountText} />
+          ) : null}
           {setup.stepId === "weights" ? (
             <SetupWeightFields setup={setup} />
           ) : null}
@@ -351,6 +367,8 @@ export interface PortfolioSetupPageProps {
   onStepSelect?: (stepId: PortfolioSetupStepId) => void;
   /** Called with each step's values as the investor continues. */
   onContinue?: (details: PortfolioSetupContinueDetails) => void;
+  /** Announced when the asset search changes. Defaults to "N results". */
+  resultCountText?: ResultCountText;
 }
 
 /** Full-page "New portfolio" setup: the three-step wizard under a heading. */
@@ -359,6 +377,7 @@ export function PortfolioSetupPage({
   backHref = "/allocate",
   onStepSelect,
   onContinue,
+  resultCountText,
 }: PortfolioSetupPageProps) {
   const setup = usePortfolioSetup({ onContinue, onStepSelect });
   return (
@@ -377,7 +396,7 @@ export function PortfolioSetupPage({
         My portfolios
       </a>
       <h1 className="ds-portfolio-setup-page__title">New portfolio</h1>
-      <PortfolioSetupWizard setup={setup} />
+      <PortfolioSetupWizard setup={setup} resultCountText={resultCountText} />
       {setup.done ? (
         <p role="status" className="ds-portfolio-setup-page__done">
           {setup.values.name.trim()} is ready.

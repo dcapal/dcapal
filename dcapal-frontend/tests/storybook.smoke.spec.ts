@@ -5,6 +5,7 @@ import { formatCurrency } from "../src/design-system/fixtures/portfolio";
 import {
   addMoneyProposal,
   addMoneyResult,
+  priceTooHighPlan,
   rebalanceProposal,
   suggestedAmountStates,
 } from "../src/design-system/fixtures/invest";
@@ -997,9 +998,6 @@ test.describe("Invest journey", () => {
 
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(
-      page.getByRole("status", { name: "Calculating your proposal" })
-    ).toBeVisible();
-    await expect(
       page.getByRole("button", { name: "Update portfolio" })
     ).toBeVisible();
     for (const transaction of addMoneyProposal.transactions) {
@@ -1304,7 +1302,9 @@ test.describe("Invest journey", () => {
   ]) {
     test(`${edge.story.toLowerCase()} explains the state`, async ({ page }) => {
       await openInvest(page, edge.story);
-      await expect(visibleText(page, edge.title)).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: edge.title })
+      ).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Update portfolio" })
       ).toHaveCount(0);
@@ -2614,7 +2614,8 @@ test.describe("Allocation method and weight editing", () => {
     await expect(field).toHaveValue("250");
     await expect(field).toHaveAttribute("aria-invalid", "true");
     await expect(dialog.getByText(message)).toBeVisible();
-    await expect(field).toHaveAccessibleDescription(message);
+    // The unit chip follows the error in the description.
+    await expect(field).toHaveAccessibleDescription(`${message} %`);
     await expect(
       dialog.getByRole("button", { name: "Save and switch to Strategic" })
     ).toBeEnabled();
@@ -2974,4 +2975,355 @@ test.describe("Holdings surfaces share one asset collection", () => {
       }
     });
   }
+});
+
+/** One non-empty text a live status showed, and which status node showed it. */
+type StatusEntry = { text: string; node: number };
+
+/**
+ * Starts logging every text the page's statuses show from now on, so that a
+ * short-lived announcement cannot be missed between two assertions.
+ */
+async function recordStatusTexts(page: Page) {
+  await page.evaluate(() => {
+    const log: StatusEntry[] = [];
+    const nodes: Element[] = [];
+    (window as unknown as { statusLog: StatusEntry[] }).statusLog = log;
+    new MutationObserver(() => {
+      for (const status of document.querySelectorAll('[role="status"]')) {
+        const text = status.textContent?.trim();
+        if (!text) continue;
+        if (!nodes.includes(status)) nodes.push(status);
+        const node = nodes.indexOf(status);
+        const last = log.filter((entry) => entry.node === node).pop();
+        if (last?.text !== text) log.push({ text, node });
+      }
+    }).observe(document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+}
+
+/** What the statuses have shown since {@link recordStatusTexts}. */
+function statusLog(page: Page): Promise<StatusEntry[]> {
+  return page.evaluate(
+    () => (window as unknown as { statusLog: StatusEntry[] }).statusLog
+  );
+}
+
+/** Walks from the drift view to the plan step and continues with an amount. */
+async function continueWithAmount(
+  page: Page,
+  isMobile: boolean,
+  amount: number
+) {
+  await openInvest(page, "Drift overview", { mobileVariant: isMobile });
+  await page
+    .getByRole("group", { name: "Investment paths" })
+    .locator("visible=true")
+    .getByRole("button", { name: "Add money" })
+    .click();
+  await page.getByLabel("Amount to invest").fill(String(amount));
+  await recordStatusTexts(page);
+  await page.getByRole("button", { name: "Continue" }).click();
+}
+
+/** Runs the WCAG rules on a component story, which is not a whole page. */
+async function expectNoComponentViolations(page: Page) {
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+}
+
+test.describe("accessibility cues and announcements", () => {
+  /**
+   * GIVEN listings whose drift is over, under and on target
+   * WHEN they render
+   * THEN every drift badge carries one decorative icon matching its status:
+   * up when over target, down when under, a check when on target.
+   */
+  test("drift badges show an icon for their status", async ({ page }) => {
+    const iconClassByStatus: Record<string, RegExp> = {
+      "Over target": /lucide-arrow-up\b/,
+      "Under target": /lucide-arrow-down\b/,
+      "On target": /lucide-check\b/,
+    };
+    const seen = new Set<string>();
+    for (const [title, name] of [
+      ["Compositions / Portfolio overview", "Populated"],
+      ["Compositions / Invest", "Drift Strategic"],
+    ]) {
+      await openStory(page, title, name);
+      const badges = page.locator(".ds-drift-badge:visible");
+      await expect(badges.first()).toBeVisible();
+      const cues = await badges.evaluateAll((elements) =>
+        elements.map((badge) => ({
+          status: badge.getAttribute("title") ?? "",
+          icons: [...badge.querySelectorAll('svg[aria-hidden="true"]')].map(
+            (icon) => icon.getAttribute("class") ?? ""
+          ),
+        }))
+      );
+      for (const { status, icons } of cues) {
+        seen.add(status);
+        expect(icons).toHaveLength(1);
+        expect(icons[0]).toMatch(iconClassByStatus[status]);
+      }
+    }
+    expect([...seen].sort()).toEqual(Object.keys(iconClassByStatus).sort());
+  });
+
+  /**
+   * GIVEN the setup wizard on its asset step
+   * WHEN the investor searches for a match and then for nothing
+   * THEN a status announces the number of results each time.
+   */
+  test("setup asset search announces its result count", async ({ page }) => {
+    await openStory(page, "Compositions / Portfolio overview", "First use");
+    const wizard = setupWizard(page);
+    await wizard
+      .getByRole("textbox", { name: "Portfolio name" })
+      .fill("Starter");
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    const status = wizard.getByRole("status");
+    await expect(status).toHaveText("");
+
+    const search = wizard.getByRole("searchbox", { name: "Search an asset" });
+    await search.fill("agg");
+    await expect(status).toHaveText("1 result");
+    await search.fill("zzzz");
+    await expect(status).toHaveText("0 results");
+  });
+
+  /**
+   * GIVEN the Add asset search showing its results
+   * WHEN the investor clears the search and types again
+   * THEN the same status node goes empty and announces the count again;
+   * AND GIVEN a search that found nothing
+   * THEN the status reads 0 results.
+   */
+  test("add asset search announces its result count", async ({ page }) => {
+    const status = page
+      .getByRole("region", { name: "Search assets" })
+      .getByRole("status");
+    const search = page.getByRole("textbox", {
+      name: "Search by name or ticker",
+    });
+
+    await openStory(page, "Compositions / Add asset", "Search results");
+    await expect(status).toHaveText("3 results");
+    const statusNode = await status.elementHandle();
+    await search.fill("");
+    await expect(status).toHaveText("");
+    await search.fill("VW");
+    await expect(status).toHaveText("3 results");
+    expect(
+      await status.evaluate(
+        (element, previous) => element === previous,
+        statusNode
+      )
+    ).toBe(true);
+
+    await openStory(page, "Compositions / Add asset", "Empty result");
+    await expect(status).toHaveText("0 results");
+  });
+
+  /**
+   * GIVEN the Add asset search while it is still running
+   * WHEN it is shown
+   * THEN its one status says that assets are being searched.
+   */
+  test("add asset search announces that it is searching", async ({ page }) => {
+    await openStory(page, "Compositions / Add asset", "Search loading");
+    await expect(
+      page.getByRole("region", { name: "Search assets" }).getByRole("status")
+    ).toHaveText("Searching assets");
+  });
+
+  /**
+   * GIVEN the Invest plan with an amount
+   * WHEN the investor continues to the proposal
+   * THEN one status node announces the calculation and then that the proposal
+   * is ready, without being replaced in between.
+   */
+  test("one status announces the proposal from loading to ready", async ({
+    page,
+  }, testInfo) => {
+    await continueWithAmount(
+      page,
+      testInfo.project.name === "storybook-mobile",
+      750
+    );
+
+    await expect
+      .poll(async () => (await statusLog(page)).map((entry) => entry.text))
+      .toEqual(["Calculating your proposal", "Proposal ready"]);
+    const [loading, ready] = await statusLog(page);
+    expect(ready.node).toBe(loading.node);
+    await expect(page.getByRole("status")).toHaveCount(1);
+  });
+
+  /**
+   * GIVEN the Invest plan with an amount too small for a whole unit
+   * WHEN the investor continues to the proposal
+   * THEN the status node that announced the calculation announces the outcome,
+   * which is shown as a heading in a note rather than in a second live region.
+   */
+  test("the proposal status announces an outcome with nothing to approve", async ({
+    page,
+  }, testInfo) => {
+    const title = "Your amount is too small for whole units";
+    await continueWithAmount(
+      page,
+      testInfo.project.name === "storybook-mobile",
+      priceTooHighPlan.amount
+    );
+
+    await expect
+      .poll(async () => (await statusLog(page)).map((entry) => entry.text))
+      .toEqual(["Calculating your proposal", title]);
+    const [loading, outcome] = await statusLog(page);
+    expect(outcome.node).toBe(loading.node);
+    await expect(page.getByRole("status")).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(
+      page.getByRole("note").filter({ hasText: title })
+    ).toBeVisible();
+  });
+
+  /**
+   * GIVEN the setup wizard's weight step, a percentage field with a description
+   * WHEN an invalid weight is typed
+   * THEN the input is described by its unit, its description and its error.
+   */
+  test("a suffixed field is described by its unit and messages", async ({
+    page,
+  }) => {
+    await openStory(page, "Compositions / Portfolio overview", "First use");
+    const wizard = setupWizard(page);
+    await wizard
+      .getByRole("textbox", { name: "Portfolio name" })
+      .fill("Starter");
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    await wizard
+      .getByRole("searchbox", { name: "Search an asset" })
+      .fill("agg");
+    await wizard.getByRole("button", { name: /AGGH/ }).click();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+
+    const weight = wizard.getByRole("textbox", { name: "Target weight" });
+    await weight.fill("60");
+    await expect(weight).toHaveAttribute("aria-invalid", "true");
+    await expect(weight).toHaveAccessibleDescription(/%/);
+    await expect(weight).toHaveAccessibleDescription(
+      /Share of the whole portfolio you want this asset to be\./
+    );
+    await expect(weight).toHaveAccessibleDescription(
+      /Weights must total 100%\. Right now: 60\.0%\./
+    );
+  });
+
+  /**
+   * GIVEN the class weights dialog, whose inputs describe their own errors
+   * WHEN a class weight is not a number
+   * THEN the input is described by both its error and its unit.
+   */
+  test("a suffixed field keeps the caller's description", async ({ page }) => {
+    await openStory(
+      page,
+      "Compositions / Portfolio settings",
+      "Set class weights unbalanced"
+    );
+    const weight = page.getByRole("dialog").getByLabel("Equities class weight");
+    await expect(weight).toHaveAccessibleDescription("%");
+    await weight.fill("abc");
+    await expect(weight).toHaveAccessibleDescription(
+      /Enter a number from 0 to 100.*%/
+    );
+  });
+
+  /**
+   * GIVEN the top navigation with "My portfolios" as the current page
+   * WHEN the investor reads the links, inline on desktop and in the menu on
+   * phones
+   * THEN only that link is marked as the current page.
+   */
+  test("top navigation marks the current page", async ({ page }, testInfo) => {
+    await openStory(page, "Patterns / Portfolio", "My portfolios empty");
+    const isMobile = testInfo.project.name === "storybook-mobile";
+    if (isMobile) {
+      await page.getByRole("button", { name: "Open navigation menu" }).click();
+    }
+    const navigation = page.getByRole("navigation", {
+      name: isMobile ? "Mobile navigation" : "Primary navigation",
+    });
+    await expect(
+      navigation.getByRole("link", { name: "My portfolios" })
+    ).toHaveAttribute("aria-current", "page");
+    await expect(navigation.locator("[aria-current]")).toHaveCount(1);
+  });
+
+  /**
+   * GIVEN the segmented control stories
+   * WHEN they render with a selection
+   * THEN the selected option, and no other, carries an inset bottom bar.
+   */
+  test("segmented controls mark the selection with a bar", async ({ page }) => {
+    for (const name of ["Segmented Controls", "Segmented Control Block"]) {
+      await openStory(page, "UI / Primitives", name);
+      const group = page.getByRole("radiogroup").first();
+      const options = group.locator(".ds-segmented-control__option");
+      const selected = options.filter({
+        has: page.getByRole("radio", { checked: true }),
+      });
+      await expect(selected).toHaveCSS("box-shadow", /inset/);
+      const unchecked = options.filter({
+        has: page.getByRole("radio", { checked: false }),
+      });
+      await expect(unchecked.first()).toBeVisible();
+      for (const option of await unchecked.all()) {
+        await expect(option).toHaveCSS("box-shadow", "none");
+      }
+    }
+  });
+
+  /**
+   * GIVEN the ready and loading performance chart stories
+   * WHEN they render and the investor changes the range of the ready chart
+   * THEN the ready chart names its graphic after the chosen range and lists its
+   * classes in a legend and in the data table, the loading story has a status
+   * with the loading text, and neither has accessibility violations or
+   * horizontal overflow.
+   */
+  test("performance chart is readable without its colours", async ({
+    page,
+  }) => {
+    await openStory(page, "Patterns / Portfolio", "Chart ready");
+    const classes = ["Equities", "Bonds", "Cash", "Crypto"];
+    await expect(
+      page.getByRole("list", { name: "Asset classes" }).getByRole("listitem")
+    ).toHaveText(classes);
+    await expect(page.getByRole("table").getByRole("columnheader")).toHaveText([
+      "Period",
+      ...classes,
+      "Total value",
+    ]);
+    await expect(
+      page.locator('svg[aria-label="Portfolio performance chart for 1Y"]')
+    ).toBeVisible();
+    await page.getByRole("radio", { name: "3Y" }).click();
+    await expect(
+      page.locator('svg[aria-label="Portfolio performance chart for 3Y"]')
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await expectNoComponentViolations(page);
+
+    await openStory(page, "Patterns / Portfolio", "Chart loading");
+    await expect(page.getByRole("status")).toHaveText("Loading chart");
+    await expectNoHorizontalOverflow(page);
+    await expectNoComponentViolations(page);
+  });
 });

@@ -82,6 +82,10 @@ export interface InvestCompositionProps {
    * loading state, which keeps stories and tests deterministic.
    */
   loadingDelayMs?: number;
+  /** Announced while the proposal is calculated. */
+  loadingAnnouncement?: string;
+  /** Announced once the proposed transactions are shown. */
+  readyAnnouncement?: string;
 }
 
 /** The fee policy the investor chose, with the values behind it. */
@@ -231,6 +235,8 @@ export function InvestComposition({
   proposalState,
   feeDialogOpen = false,
   loadingDelayMs = 1000,
+  loadingAnnouncement,
+  readyAnnouncement,
 }: InvestCompositionProps) {
   const { portfolio, setPortfolioId } = useCompositionPortfolio();
   const [currentScreen, setCurrentScreen] = React.useState(screen);
@@ -515,6 +521,8 @@ export function InvestComposition({
             onTryAgain={calculate}
             onBackToDrift={goToDrift}
             onEditTargets={onEditTargets}
+            loadingAnnouncement={loadingAnnouncement}
+            readyAnnouncement={readyAnnouncement}
           />
         ) : null}
         {currentScreen === "updated" ? (

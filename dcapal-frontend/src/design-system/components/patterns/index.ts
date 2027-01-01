@@ -45,3 +45,4 @@ export * from "./responsive-overlay";
 export * from "./set-class-weights-dialog";
 export * from "./edit-asset-class-dialog";
 export * from "./edit-portfolio-asset-dialog";
+export * from "./result-count";

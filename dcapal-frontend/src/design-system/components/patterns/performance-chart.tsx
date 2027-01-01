@@ -21,17 +21,26 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  SegmentedControl,
 } from "../ui";
 import { chartFixture, type ChartPoint } from "../../fixtures/portfolio";
-import { formatCurrency } from "../../fixtures/portfolio";
+import { assetClassLabels, formatCurrency } from "../../fixtures/portfolio";
 import { cn } from "../../lib/cn";
-import { Info } from "lucide-react";
+import { useDelayedAnnouncement } from "./use-delayed-announcement";
 
 export type ChartRange = "1Y" | "3Y" | "5Y" | "Max";
 export type PerformanceChartState = "ready" | "loading" | "empty" | "gated";
+/** Asset classes stacked in the chart. */
+export type ChartAssetClass = "equities" | "bonds" | "cash" | "crypto";
+
+/** Stack order and colour of each class, shared by chart, legend and table. */
+const chartSeries: ReadonlyArray<{ key: ChartAssetClass; color: string }> = [
+  { key: "equities", color: "var(--dcapal-asset-equities)" },
+  { key: "bonds", color: "var(--dcapal-asset-bonds)" },
+  { key: "cash", color: "var(--dcapal-asset-cash)" },
+  { key: "crypto", color: "var(--dcapal-asset-crypto)" },
+];
+
 export interface PerformanceChartProps {
   state?: PerformanceChartState;
   data?: readonly ChartPoint[];
@@ -41,6 +50,16 @@ export interface PerformanceChartProps {
   currency?: "EUR" | "USD" | "GBP";
   /** Optional callback for a controlled quote-currency selector. */
   onCurrencyChange?: (currency: "EUR" | "USD" | "GBP") => void;
+  /** Visible sentence explaining what the chart shows. */
+  caption?: string;
+  /** Overrides class names in the legend and the data table. */
+  classLabels?: Partial<Record<ChartAssetClass, string>>;
+  /** Accessible name of the legend. */
+  legendLabel?: string;
+  /** Builds the accessible name of the chart graphic for the chosen range. */
+  chartLabel?: (range: ChartRange) => string;
+  /** Announced while the chart loads. */
+  loadingLabel?: string;
   className?: string;
 }
 
@@ -52,9 +71,17 @@ export function PerformanceChart({
   onRangeChange,
   currency = "EUR",
   onCurrencyChange,
+  caption = "Historical portfolio value grouped by asset class.",
+  classLabels,
+  legendLabel = "Asset classes",
+  chartLabel = (range) => `Portfolio performance chart for ${range}`,
+  loadingLabel = "Loading chart",
   className,
 }: PerformanceChartProps) {
   const [range, setRange] = React.useState<ChartRange>(initialRange);
+  const announcement = useDelayedAnnouncement(
+    state === "loading" ? loadingLabel : ""
+  );
   const [selectedCurrency, setSelectedCurrency] = React.useState(currency);
   React.useEffect(() => {
     setSelectedCurrency(currency);
@@ -69,6 +96,10 @@ export function PerformanceChart({
   const visibleData = data.slice(-rangePointCount[range]);
   const chartCurrencyPrefix =
     selectedCurrency === "EUR" ? "€" : selectedCurrency === "GBP" ? "£" : "$";
+  const series = chartSeries.map((entry) => ({
+    ...entry,
+    label: classLabels?.[entry.key] ?? assetClassLabels[entry.key],
+  }));
   const changeRange = (next: ChartRange) => {
     setRange(next);
     onRangeChange?.(next);
@@ -79,14 +110,6 @@ export function PerformanceChart({
         <div className="ds-chart__header">
           <div className="ds-chart__title-group">
             <CardTitle>Portfolio value over time</CardTitle>
-            <button
-              type="button"
-              className="ds-chart__info"
-              title="Historical portfolio value grouped by individual asset."
-              aria-label="Historical portfolio value grouped by individual asset"
-            >
-              <Info size={14} aria-hidden />
-            </button>
           </div>
           <Select
             value={selectedCurrency}
@@ -110,10 +133,15 @@ export function PerformanceChart({
             </SelectContent>
           </Select>
         </div>
+        <p className="ds-chart__caption">{caption}</p>
       </CardHeader>
       <CardContent>
+        {/* Stays mounted so that loading is announced. */}
+        <p className="ds-sr-only" role="status">
+          {announcement}
+        </p>
         {state === "loading" ? (
-          <div aria-label="Loading chart">
+          <div>
             <Skeleton className="ds-chart__skeleton" />
             <Skeleton className="ds-chart__skeleton" />
           </div>
@@ -129,12 +157,9 @@ export function PerformanceChart({
             action={<Button variant="primary">Create account</Button>}
           />
         ) : (
-          <div
-            aria-label={`Portfolio performance chart for ${range}`}
-            className="ds-chart__plot-wrap"
-          >
+          <div className="ds-chart__plot-wrap">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={visibleData}>
+              <AreaChart data={visibleData} aria-label={chartLabel(range)}>
                 <CartesianGrid stroke="var(--dcapal-border)" vertical={false} />
                 <XAxis
                   dataKey="period"
@@ -150,40 +175,32 @@ export function PerformanceChart({
                   tickFormatter={(value) => `${chartCurrencyPrefix}${value}k`}
                 />
                 <ChartTooltip />
-                <Area
-                  type="monotone"
-                  dataKey="equities"
-                  stackId="1"
-                  stroke="var(--dcapal-asset-equities)"
-                  fill="var(--dcapal-asset-equities)"
-                  fillOpacity={0.72}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="bonds"
-                  stackId="1"
-                  stroke="var(--dcapal-asset-bonds)"
-                  fill="var(--dcapal-asset-bonds)"
-                  fillOpacity={0.72}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="cash"
-                  stackId="1"
-                  stroke="var(--dcapal-asset-cash)"
-                  fill="var(--dcapal-asset-cash)"
-                  fillOpacity={0.72}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="crypto"
-                  stackId="1"
-                  stroke="var(--dcapal-asset-crypto)"
-                  fill="var(--dcapal-asset-crypto)"
-                  fillOpacity={0.72}
-                />
+                {series.map(({ key, label, color }) => (
+                  <Area
+                    key={key}
+                    type="monotone"
+                    dataKey={key}
+                    name={label}
+                    stackId="1"
+                    stroke={color}
+                    fill={color}
+                    fillOpacity={0.72}
+                  />
+                ))}
               </AreaChart>
             </ResponsiveContainer>
+            <ul className="ds-chart__legend" aria-label={legendLabel}>
+              {series.map(({ key, label, color }) => (
+                <li key={key}>
+                  <span
+                    aria-hidden
+                    className="ds-chart__swatch"
+                    style={{ background: color }}
+                  />
+                  {label}
+                </li>
+              ))}
+            </ul>
             <p className="ds-chart__summary ds-sr-only">
               Showing {visibleData.length} months. Latest value:{" "}
               {formatCurrency(
@@ -192,41 +209,49 @@ export function PerformanceChart({
               )}
               .
             </p>
-            <table className="ds-sr-only">
-              <caption>Portfolio performance data for {range}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Period</th>
-                  <th scope="col">Total value</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleData.map((point) => (
-                  <tr key={point.period}>
-                    <td>{point.period}</td>
-                    <td>
-                      {formatCurrency(point.total * 1000, selectedCurrency)}
-                    </td>
+            {/* The wrapper hides the table: tables ignore a 1px width. */}
+            <div className="ds-sr-only">
+              <table>
+                <caption>Portfolio performance data for {range}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Period</th>
+                    {series.map(({ key, label }) => (
+                      <th key={key} scope="col">
+                        {label}
+                      </th>
+                    ))}
+                    <th scope="col">Total value</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {visibleData.map((point) => (
+                    <tr key={point.period}>
+                      <td>{point.period}</td>
+                      {series.map(({ key }) => (
+                        <td key={key}>
+                          {formatCurrency(point[key] * 1000, selectedCurrency)}
+                        </td>
+                      ))}
+                      <td>
+                        {formatCurrency(point.total * 1000, selectedCurrency)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
         {state === "ready" ? (
-          <Tabs
+          <SegmentedControl
             className="ds-chart__ranges"
+            label="Chart range"
+            size="sm"
+            options={ranges.map((option) => ({ value: option, label: option }))}
             value={range}
             onValueChange={(value) => changeRange(value as ChartRange)}
-          >
-            <TabsList aria-label="Chart range">
-              {ranges.map((option) => (
-                <TabsTrigger key={option} value={option}>
-                  {option}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          />
         ) : null}
       </CardContent>
     </Card>

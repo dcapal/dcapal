@@ -19,15 +19,33 @@ export interface InputWithSuffixProps extends React.ComponentPropsWithoutRef<
   suffix: string;
 }
 
-/** An input with an integrated currency, percentage, or unit chip. */
+/**
+ * An input with an integrated currency, percentage, or unit chip. The unit is
+ * also the input's accessible description.
+ */
 export const InputWithSuffix = React.forwardRef<
   HTMLInputElement,
   InputWithSuffixProps
->(function InputWithSuffix({ className, suffix, ...props }, ref) {
+>(function InputWithSuffix(
+  { className, suffix, "aria-describedby": describedBy, ...props },
+  ref
+) {
+  const suffixId = React.useId();
+
   return (
     <span className="ds-input-with-suffix">
-      <BaseInput ref={ref} className={cn("ds-input", className)} {...props} />
-      <span className="ds-input-with-suffix__chip" aria-hidden="true">
+      <BaseInput
+        ref={ref}
+        className={cn("ds-input", className)}
+        // The unit joins the caller's ids; Base UI Field appends its own.
+        aria-describedby={describedBy ? `${describedBy} ${suffixId}` : suffixId}
+        {...props}
+      />
+      <span
+        id={suffixId}
+        className="ds-input-with-suffix__chip"
+        aria-hidden="true"
+      >
         {suffix}
       </span>
     </span>

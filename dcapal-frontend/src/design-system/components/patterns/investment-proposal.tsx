@@ -28,6 +28,7 @@ import type {
 import { MetricCard, MetricStrip } from "./metric-card";
 import { ProposedTransactionCollection } from "./proposed-transaction-collection";
 import { StickyActionBar } from "./sticky-action-bar";
+import { useDelayedAnnouncement } from "./use-delayed-announcement";
 
 /** Title and explanation shown for a proposal state that has no transactions to approve. */
 export interface ProposalStateMessage {
@@ -104,6 +105,10 @@ export interface InvestmentProposalProps {
   onUseSuggested?: () => void;
   onTryAgain?: () => void;
   onBackToDrift?: () => void;
+  /** Announced while the proposal is calculated. */
+  loadingAnnouncement?: string;
+  /** Announced once the proposed transactions are shown. */
+  readyAnnouncement?: string;
 }
 
 /** Describes where the money for the buys comes from in one sentence. */
@@ -190,6 +195,48 @@ function rulesItems(
  * their portfolio.
  */
 export function InvestmentProposal({
+  loadingAnnouncement = "Calculating your proposal",
+  readyAnnouncement = "Proposal ready",
+  ...props
+}: InvestmentProposalProps) {
+  const displayedState = displayedProposalState(props.state, props.proposal);
+  let announcementText = "";
+  if (displayedState === "loading") {
+    announcementText = loadingAnnouncement;
+  } else if (displayedState === "ready") {
+    announcementText = readyAnnouncement;
+  } else if (messageVariant[displayedState] !== "destructive") {
+    // A destructive alert announces itself; the other outcomes do not.
+    announcementText = (props.stateMessage ?? defaultMessages[displayedState])
+      .title;
+  }
+  const announcement = useDelayedAnnouncement(announcementText);
+
+  return (
+    <>
+      {/* One node for every state, so that it stays mounted between them. */}
+      <p className="ds-sr-only" role="status">
+        {announcement}
+      </p>
+      <ProposalBody {...props} />
+    </>
+  );
+}
+
+/** The state to show: one that needs a proposal is an error without it. */
+function displayedProposalState(
+  state: ProposalState,
+  proposal: InvestmentProposalModel | null
+): ProposalState {
+  const needsProposal =
+    state === "ready" ||
+    state === "fees-too-high" ||
+    state === "price-too-high";
+  return needsProposal && !proposal ? "error" : state;
+}
+
+/** The visible content of the current proposal state. */
+function ProposalBody({
   state,
   proposal,
   mode = "simple",
@@ -205,20 +252,14 @@ export function InvestmentProposal({
   onUseSuggested,
   onTryAgain,
   onBackToDrift,
-}: InvestmentProposalProps) {
-  const needsProposal =
-    state === "ready" ||
-    state === "fees-too-high" ||
-    state === "price-too-high";
-  const effective: ProposalState = needsProposal && !proposal ? "error" : state;
+}: Omit<InvestmentProposalProps, "loadingAnnouncement" | "readyAnnouncement">) {
+  const displayedState = displayedProposalState(state, proposal);
 
-  if (effective === "loading") {
+  if (displayedState === "loading") {
     return (
       <Card
         className="ds-proposal ds-proposal--loading ds-invest-flow"
-        role="status"
         aria-busy="true"
-        aria-label="Calculating your proposal"
       >
         <CardHeader>
           <CardTitle>Calculating your proposal&hellip;</CardTitle>
@@ -236,9 +277,9 @@ export function InvestmentProposal({
     );
   }
 
-  if (effective !== "ready") {
-    const message = stateMessage ?? defaultMessages[effective];
-    const variant = messageVariant[effective];
+  if (displayedState !== "ready") {
+    const message = stateMessage ?? defaultMessages[displayedState];
+    const variant = messageVariant[displayedState];
     const Icon = variant === "success" ? CircleCheck : TriangleAlert;
     const actions: Record<
       MessageState,
@@ -304,12 +345,17 @@ export function InvestmentProposal({
     return (
       <div className="ds-proposal ds-proposal--state ds-invest-flow">
         {proposal &&
-        (effective === "fees-too-high" || effective === "price-too-high") ? (
+        (displayedState === "fees-too-high" ||
+          displayedState === "price-too-high") ? (
           <MetricStrip label="Proposal summary" metrics={proposal.metrics} />
         ) : null}
         <Card>
           <CardContent className="ds-proposal__state">
-            <Alert variant={variant}>
+            {/* Not live unless destructive: the status above announces it. */}
+            <Alert
+              variant={variant}
+              role={variant === "destructive" ? undefined : "note"}
+            >
               <Icon aria-hidden size={18} />
               <div>
                 <AlertTitle aria-level={2} role="heading">
@@ -318,7 +364,7 @@ export function InvestmentProposal({
                 <AlertDescription>{message.description}</AlertDescription>
               </div>
             </Alert>
-            {proposal && effective === "fees-too-high" ? (
+            {proposal && displayedState === "fees-too-high" ? (
               <ProposedTransactionCollection
                 transactions={proposal.transactions}
                 currency={proposal.currency}
@@ -329,8 +375,8 @@ export function InvestmentProposal({
             ) : null}
             <StickyActionBar
               label="Proposal actions"
-              secondary={actions[effective].secondary}
-              primary={actions[effective].primary}
+              secondary={actions[displayedState].secondary}
+              primary={actions[displayedState].primary}
             />
           </CardContent>
         </Card>
@@ -338,14 +384,15 @@ export function InvestmentProposal({
     );
   }
 
-  // `ready` always has a proposal: otherwise `effective` fell back to error.
+  // `ready` always has a proposal: otherwise `displayedState` fell back to error.
   const model = proposal as InvestmentProposalModel;
 
   return (
     <div className="ds-proposal ds-invest-flow">
       <MetricStrip label="Proposal summary" metrics={model.metrics} />
       {model.fundedBy ? (
-        <Alert variant="info">
+        // Not live: "ready" is the only announcement of this screen.
+        <Alert variant="info" role="note">
           <Info aria-hidden size={18} />
           <p className="ds-card__description">
             {fundedByText(
