@@ -1,5 +1,5 @@
 import * as React from "react";
-import { formatCurrency } from "../../fixtures/portfolio";
+import { formatCurrency } from "./portfolio-format";
 import { cn } from "../../lib/cn";
 import { Badge, Card, CardContent } from "../ui";
 import {

@@ -1,5 +1,4 @@
 import * as React from "react";
-import { formatPriceForInput } from "../../../utils/precision";
 import {
   Alert,
   AssetTickerChip,
@@ -16,20 +15,17 @@ import {
   assetClassLabels,
   formatAssetClass,
   formatPercent,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+} from "./portfolio-format";
+import type { PortfolioAsset } from "../../fixtures/portfolio";
 import type { AllocationMode } from "./invest-types";
-import {
-  readHoldingInput,
-  HOLDING_INPUT_ERROR,
-  type HoldingEdit,
-} from "./holdings";
-import { driftState } from "./portfolio-asset-groups";
+import { useHoldingFields, type HoldingEdit } from "./holdings";
+import { PortfolioDriftBadge } from "./portfolio-asset-drift-badge";
 import { ResponsiveOverlay } from "./responsive-overlay";
 import { inputErrorA11y, InputError } from "./input-error";
 import {
   readWeightInput,
   previewShareChange,
+  targetWeightError,
   type StrategicAllocation,
 } from "./strategic-allocation";
 
@@ -87,18 +83,11 @@ export function EditPortfolioAssetDialog({
   // a share such as 46.15 is not nudged by rounding.
   const initialText = String(Number(initial.toFixed(1)));
   const [draft, setDraft] = React.useState(initialText);
-  const initialQuantity = String(asset.quantity);
-  const initialBasis =
-    asset.averageCostBasis === undefined
-      ? ""
-      : formatPriceForInput(asset.averageCostBasis);
-  const [quantityDraft, setQuantityDraft] = React.useState(initialQuantity);
-  const [basisDraft, setBasisDraft] = React.useState(initialBasis);
+  const holding = useHoldingFields(asset);
   React.useEffect(() => {
     if (open) {
       setDraft(initialText);
-      setQuantityDraft(initialQuantity);
-      setBasisDraft(initialBasis);
+      holding.reset();
     }
     // Re-seed only when the dialog opens for an asset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,16 +98,13 @@ export function EditPortfolioAssetDialog({
     draft === initialText
       ? { value: initial, error: null }
       : readWeightInput(draft);
-  // A quantity is required; a blank cost basis means the investor has none.
-  const quantity = readHoldingInput(quantityDraft);
-  const quantityError =
-    quantity.value === undefined
-      ? (quantity.error ?? HOLDING_INPUT_ERROR)
-      : null;
-  const basis =
-    basisDraft === initialBasis
-      ? { value: asset.averageCostBasis, error: null }
-      : readHoldingInput(basisDraft);
+  // A share that counts as 0 can be saved; an unusable Simple target cannot.
+  const targetError =
+    strategic || draft === initialText ? null : targetWeightError(draft);
+  const isSaveBlocked =
+    holding.quantity === undefined ||
+    holding.basisError !== null ||
+    targetError !== null;
   const preview = strategic
     ? previewShareChange(assets, allocation, asset.id, weight)
     : null;
@@ -140,15 +126,15 @@ export function EditPortfolioAssetDialog({
             </Button>
           ) : null}
           <Button
-            disabled={quantity.value === undefined || basis.error !== null}
+            disabled={isSaveBlocked}
             onClick={() => {
-              if (quantity.value === undefined) return;
+              if (holding.quantity === undefined) return;
               onSave({
                 weight: strategic
                   ? { method: "strategic", share: weight }
                   : { method: "simple", absoluteWeight: weight },
-                quantity: quantity.value,
-                averageCostBasis: basis.value,
+                quantity: holding.quantity,
+                averageCostBasis: holding.averageCostBasis,
               });
               onOpenChange(false);
             }}
@@ -176,23 +162,23 @@ export function EditPortfolioAssetDialog({
           <Input
             id="edit-quantity"
             inputMode="decimal"
-            value={quantityDraft}
-            onChange={(event) => setQuantityDraft(event.target.value)}
-            {...inputErrorA11y(quantityError, "edit-quantity-error")}
+            value={holding.quantityDraft}
+            onChange={(event) => holding.setQuantityDraft(event.target.value)}
+            {...inputErrorA11y(holding.quantityError, "edit-quantity-error")}
           />
-          <InputError id="edit-quantity-error" error={quantityError} />
+          <InputError id="edit-quantity-error" error={holding.quantityError} />
         </Field>
         <Field orientation="inline">
           <FieldLabel htmlFor="edit-basis">Basis cost / PMC</FieldLabel>
           <InputWithSuffix
             id="edit-basis"
             inputMode="decimal"
-            value={basisDraft}
-            onChange={(event) => setBasisDraft(event.target.value)}
+            value={holding.basisDraft}
+            onChange={(event) => holding.setBasisDraft(event.target.value)}
             suffix={asset.currency ?? "EUR"}
-            {...inputErrorA11y(basis.error, "edit-basis-error")}
+            {...inputErrorA11y(holding.basisError, "edit-basis-error")}
           />
-          <InputError id="edit-basis-error" error={basis.error} />
+          <InputError id="edit-basis-error" error={holding.basisError} />
         </Field>
         {strategic && preview ? (
           <section
@@ -272,9 +258,9 @@ export function EditPortfolioAssetDialog({
               suffix="%"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              {...inputErrorA11y(weightError, "edit-target-error")}
+              {...inputErrorA11y(targetError, "edit-target-error")}
             />
-            <InputError id="edit-target-error" error={weightError} />
+            <InputError id="edit-target-error" error={targetError} />
           </Field>
         )}
         <Field orientation="inline">
@@ -285,17 +271,8 @@ export function EditPortfolioAssetDialog({
         </Field>
         <Field orientation="inline">
           <FieldLabel>Drift</FieldLabel>
-          <span
-            className={`ds-value-readonly ds-status-${
-              driftState(asset.driftPp) === "over"
-                ? "warning"
-                : driftState(asset.driftPp) === "under"
-                  ? "primary"
-                  : "success"
-            }`}
-          >
-            {asset.driftPp > 0 ? "+" : ""}
-            {asset.driftPp.toFixed(1)} pp
+          <span className="ds-value-readonly">
+            <PortfolioDriftBadge driftPp={asset.driftPp} showStatus />
           </span>
         </Field>
         <Field>

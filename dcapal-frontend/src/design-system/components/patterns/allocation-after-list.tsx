@@ -1,5 +1,5 @@
 import * as React from "react";
-import { formatPercent } from "../../fixtures/portfolio";
+import { formatPercent } from "./portfolio-format";
 import { cn } from "../../lib/cn";
 import { AllocationBar, allocationBarScale } from "./allocation-bar";
 import { assetCountLabel } from "./portfolio-asset-groups";

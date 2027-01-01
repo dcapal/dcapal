@@ -892,7 +892,7 @@ export const ChartReady: Story = {
 export const ChartFixedCurrency: Story = {
   render: () => (
     <div className="dcapal-theme" style={{ padding: "var(--dcapal-space-6)" }}>
-      <PerformanceChart />
+      <PerformanceChart data={chartFixture} />
     </div>
   ),
 };
@@ -900,7 +900,7 @@ export const ChartFixedCurrency: Story = {
 export const ChartLoading: Story = {
   render: () => (
     <div className="dcapal-theme" style={{ padding: "var(--dcapal-space-6)" }}>
-      <PerformanceChart state="loading" />
+      <PerformanceChart data={[]} state="loading" />
     </div>
   ),
   tags: ["!autodocs"],
@@ -909,7 +909,7 @@ export const ChartLoading: Story = {
 export const ChartEmpty: Story = {
   render: () => (
     <div className="dcapal-theme" style={{ padding: "var(--dcapal-space-6)" }}>
-      <PerformanceChart state="empty" />
+      <PerformanceChart data={[]} state="empty" />
     </div>
   ),
   tags: ["!autodocs"],
@@ -918,7 +918,7 @@ export const ChartEmpty: Story = {
 export const ChartGated: Story = {
   render: () => (
     <div className="dcapal-theme" style={{ padding: "var(--dcapal-space-6)" }}>
-      <PerformanceChart state="gated" />
+      <PerformanceChart data={[]} state="gated" />
     </div>
   ),
   tags: ["!autodocs"],

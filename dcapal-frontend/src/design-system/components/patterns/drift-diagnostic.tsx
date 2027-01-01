@@ -5,7 +5,8 @@ import {
   TrendingDown,
 } from "lucide-react";
 import { Alert, Badge, Button } from "../ui";
-import { formatDrift, type DriftStatus } from "../../fixtures/portfolio";
+import { formatDrift } from "./portfolio-format";
+import type { DriftStatus } from "../../fixtures/portfolio";
 
 export interface DriftDiagnosticProps {
   assetName: string;

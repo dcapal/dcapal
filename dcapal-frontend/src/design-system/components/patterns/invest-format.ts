@@ -1,6 +1,6 @@
 /** Formats a quantity of units, dropping decimals when the quantity is whole. */
-export function formatQuantity(value: number): string {
-  return new Intl.NumberFormat("en-IE", {
+export function formatQuantity(value: number, locale = "en-IE"): string {
+  return new Intl.NumberFormat(locale, {
     minimumFractionDigits: 0,
     maximumFractionDigits: 4,
   }).format(value);

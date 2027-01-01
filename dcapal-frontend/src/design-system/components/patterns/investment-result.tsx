@@ -8,7 +8,7 @@ import {
   assetClassLabels,
   formatCurrency,
   formatPercent,
-} from "../../fixtures/portfolio";
+} from "./portfolio-format";
 import {
   Alert,
   Badge,

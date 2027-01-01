@@ -22,8 +22,21 @@ import {
   SegmentedControl,
 } from "../ui";
 import { X } from "lucide-react";
+import { inputErrorA11y, InputError } from "./input-error";
+import { parseDecimal } from "./number-input";
+import { formatCurrency } from "./portfolio-format";
+import {
+  checkTransactionFees,
+  type TransactionFeeField,
+} from "./transaction-fee-validation";
 
 const MOBILE_QUERY = "(max-width: 47.99rem)";
+
+/** A typed fee amount with its currency, or the text itself when unusable. */
+export function formatFeeAmount(raw: string, currency: string): string {
+  const value = parseDecimal(raw);
+  return value === null ? raw : formatCurrency(value, currency);
+}
 
 /** Fee choices used by portfolio and asset fee controls. */
 export type TransactionFeePolicy = "portfolio" | "zero" | "fixed" | "variable";
@@ -40,6 +53,8 @@ export interface TransactionFeeConfigurationValues {
 
 /** Props for the shared inline and responsive transaction-fee forms. */
 export interface TransactionFeeConfigurationFormProps {
+  /** Quote currency of the fee amounts. */
+  currency: string;
   policy: TransactionFeePolicy;
   onPolicyChange: (policy: TransactionFeePolicy) => void;
   maximumImpact: string;
@@ -95,6 +110,7 @@ function useIsMobileViewport() {
 
 /** Renders the legacy fee fields for the selected policy. */
 export function TransactionFeeConfigurationForm({
+  currency,
   policy,
   onPolicyChange,
   maximumImpact,
@@ -121,12 +137,39 @@ export function TransactionFeeConfigurationForm({
     { value: "variable", label: "Variable" },
   ] as const;
   const fieldId = (name: string) => `${idPrefix}-${name}`;
-  const minFeeIsValid =
-    !minFee ||
-    !maxFee ||
-    Number.isNaN(Number(minFee)) ||
-    Number.isNaN(Number(maxFee)) ||
-    Number(minFee) <= Number(maxFee);
+  const errors = checkTransactionFees(policy, {
+    maximumImpact,
+    amount,
+    feeRate,
+    minFee,
+    maxFee,
+  });
+  /** One labelled fee field with its unit and inline message. */
+  const numberField = (
+    field: TransactionFeeField,
+    name: string,
+    label: string,
+    value: string,
+    suffix: string,
+    onChange: (value: string) => void
+  ) => {
+    const error = errors[field] ?? null;
+    const errorId = fieldId(`${name}-error`);
+    return (
+      <Field orientation="inline">
+        <FieldLabel htmlFor={fieldId(name)}>{label}</FieldLabel>
+        <InputWithSuffix
+          id={fieldId(name)}
+          inputMode="decimal"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          suffix={suffix}
+          {...inputErrorA11y(error, errorId)}
+        />
+        <InputError id={errorId} error={error} />
+      </Field>
+    );
+  };
   const inheritedValues = portfolioValues ?? {
     maximumImpact,
     amount,
@@ -146,8 +189,8 @@ export function TransactionFeeConfigurationForm({
       {policy === "portfolio" ? (
         <p className="ds-description ds-fee-configuration__inherited">
           Uses the configured portfolio transaction fees: maximum impact{" "}
-          {inheritedValues.maximumImpact || "0"}% · amount €
-          {inheritedValues.amount || "0.00"}.
+          {inheritedValues.maximumImpact || "0"}% · amount{" "}
+          {formatFeeAmount(inheritedValues.amount || "0", currency)}.
         </p>
       ) : null}
       {policy === "zero" ? (
@@ -157,86 +200,62 @@ export function TransactionFeeConfigurationForm({
       ) : null}
       {policy === "fixed" ? (
         <FieldGroup className="ds-fee-configuration__fields">
-          <Field orientation="inline">
-            <FieldLabel htmlFor={fieldId("maximum-impact")}>
-              Maximum impact
-            </FieldLabel>
-            <InputWithSuffix
-              id={fieldId("maximum-impact")}
-              inputMode="decimal"
-              value={maximumImpact}
-              onChange={(event) => onMaximumImpactChange(event.target.value)}
-              suffix="%"
-            />
-          </Field>
-          <Field orientation="inline">
-            <FieldLabel htmlFor={fieldId("amount")}>Amount</FieldLabel>
-            <InputWithSuffix
-              id={fieldId("amount")}
-              inputMode="decimal"
-              value={amount}
-              onChange={(event) => onAmountChange(event.target.value)}
-              suffix="EUR"
-            />
-          </Field>
+          {numberField(
+            "maximumImpact",
+            "maximum-impact",
+            "Maximum impact",
+            maximumImpact,
+            "%",
+            onMaximumImpactChange
+          )}
+          {numberField(
+            "amount",
+            "amount",
+            "Amount",
+            amount,
+            currency,
+            onAmountChange
+          )}
         </FieldGroup>
       ) : null}
       {policy === "variable" ? (
         <FieldGroup className="ds-fee-configuration__fields">
-          <Field orientation="inline">
-            <FieldLabel htmlFor={fieldId("maximum-impact")}>
-              Maximum impact
-            </FieldLabel>
-            <InputWithSuffix
-              id={fieldId("maximum-impact")}
-              inputMode="decimal"
-              value={maximumImpact}
-              onChange={(event) => onMaximumImpactChange(event.target.value)}
-              suffix="%"
-            />
-          </Field>
-          <Field orientation="inline">
-            <FieldLabel htmlFor={fieldId("fee-rate")}>
-              Fee percentage
-            </FieldLabel>
-            <InputWithSuffix
-              id={fieldId("fee-rate")}
-              inputMode="decimal"
-              value={feeRate}
-              onChange={(event) => onFeeRateChange(event.target.value)}
-              suffix="%"
-            />
-          </Field>
-          <Field orientation="inline">
-            <FieldLabel htmlFor={fieldId("min-fee")}>Min fee</FieldLabel>
-            <InputWithSuffix
-              id={fieldId("min-fee")}
-              inputMode="decimal"
-              value={minFee}
-              aria-invalid={!minFeeIsValid}
-              onChange={(event) => onMinFeeChange(event.target.value)}
-              suffix="EUR"
-            />
-          </Field>
-          <Field orientation="inline">
-            <FieldLabel htmlFor={fieldId("max-fee")}>Max fee</FieldLabel>
-            <InputWithSuffix
-              id={fieldId("max-fee")}
-              inputMode="decimal"
-              value={maxFee}
-              onChange={(event) => onMaxFeeChange(event.target.value)}
-              suffix="EUR"
-            />
-          </Field>
+          {numberField(
+            "maximumImpact",
+            "maximum-impact",
+            "Maximum impact",
+            maximumImpact,
+            "%",
+            onMaximumImpactChange
+          )}
+          {numberField(
+            "feeRate",
+            "fee-rate",
+            "Fee percentage",
+            feeRate,
+            "%",
+            onFeeRateChange
+          )}
+          {numberField(
+            "minFee",
+            "min-fee",
+            "Min fee",
+            minFee,
+            currency,
+            onMinFeeChange
+          )}
+          {numberField(
+            "maxFee",
+            "max-fee",
+            "Max fee",
+            maxFee,
+            currency,
+            onMaxFeeChange
+          )}
           <p className="ds-description ds-fee-configuration__explanation">
             Variable fees are estimated from the asset&apos;s spread and
             expected market impact.
           </p>
-          {!minFeeIsValid ? (
-            <p className="ds-status-error" role="alert">
-              Minimum fee must not exceed maximum fee.
-            </p>
-          ) : null}
         </FieldGroup>
       ) : null}
     </div>
@@ -245,6 +264,8 @@ export function TransactionFeeConfigurationForm({
 
 /** Props for the responsive transaction-fee editor overlay. */
 export interface TransactionFeeConfigurationProps {
+  /** Quote currency of the fee amounts. */
+  currency: string;
   open: boolean;
   policy: TransactionFeePolicy;
   onOpenChange: (open: boolean) => void;
@@ -266,6 +287,7 @@ export interface TransactionFeeConfigurationProps {
 
 /** A responsive fee editor that uses one nested Dialog or Drawer at a time. */
 export function TransactionFeeConfiguration({
+  currency,
   open,
   policy,
   onOpenChange,
@@ -315,20 +337,17 @@ export function TransactionFeeConfiguration({
     open,
     policy,
   ]);
-  const feeRangeIsValid =
-    !values.minFee ||
-    !values.maxFee ||
-    Number.isNaN(Number(values.minFee)) ||
-    Number.isNaN(Number(values.maxFee)) ||
-    Number(values.minFee) <= Number(values.maxFee);
+  const isSaveBlocked =
+    Object.keys(checkTransactionFees(draftPolicy, values)).length > 0;
   const save = () => {
-    if (draftPolicy === "variable" && !feeRangeIsValid) return;
+    if (isSaveBlocked) return;
     onPolicyChange?.(draftPolicy);
     onSave?.({ policy: draftPolicy, ...values });
     onOpenChange(false);
   };
   const form = (
     <TransactionFeeConfigurationForm
+      currency={currency}
       policy={draftPolicy}
       onPolicyChange={setDraftPolicy}
       {...values}
@@ -377,7 +396,9 @@ export function TransactionFeeConfiguration({
           </DialogHeader>
           {form}
           <DrawerFooter>
-            <Button onClick={save}>Save</Button>
+            <Button disabled={isSaveBlocked} onClick={save}>
+              Save
+            </Button>
           </DrawerFooter>
         </DrawerContent>
       </Drawer>
@@ -402,7 +423,9 @@ export function TransactionFeeConfiguration({
         </DialogHeader>
         {form}
         <DialogFooter>
-          <Button onClick={save}>Save</Button>
+          <Button disabled={isSaveBlocked} onClick={save}>
+            Save
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

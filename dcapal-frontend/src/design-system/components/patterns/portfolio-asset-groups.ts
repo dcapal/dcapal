@@ -1,8 +1,5 @@
-import {
-  assetClassLabels,
-  type AssetClass,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+import { assetClassLabels } from "./portfolio-format";
+import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 
 /**
  * Default Portfolio-wide Drift band: the distance from target, in percentage

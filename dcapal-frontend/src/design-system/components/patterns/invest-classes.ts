@@ -1,4 +1,5 @@
-import { assetClassLabels, type AssetClass } from "../../fixtures/portfolio";
+import { assetClassLabels } from "./portfolio-format";
+import type { AssetClass } from "../../fixtures/portfolio";
 import { largestGap, totalDriftPp } from "./invest-plan";
 import type {
   AllocationAfterClassGroup,

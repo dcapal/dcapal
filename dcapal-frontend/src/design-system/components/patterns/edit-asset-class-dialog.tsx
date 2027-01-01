@@ -1,11 +1,7 @@
 import * as React from "react";
 import { Alert, AssetTickerChip, Badge, Button, InputWithSuffix } from "../ui";
-import {
-  assetClassLabels,
-  formatPercent,
-  type AssetClass,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+import { assetClassLabels, formatPercent } from "./portfolio-format";
+import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { assetClassOrder } from "./portfolio-asset-groups";
 import { ResponsiveOverlay } from "./responsive-overlay";
 import { inputErrorA11y, InputError } from "./input-error";

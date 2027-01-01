@@ -23,8 +23,8 @@ import {
   SelectValue,
   SegmentedControl,
 } from "../ui";
-import { chartFixture, type ChartPoint } from "../../fixtures/portfolio";
-import { assetClassLabels, formatCurrency } from "../../fixtures/portfolio";
+import type { ChartPoint } from "../../fixtures/portfolio";
+import { assetClassLabels, formatCurrency } from "./portfolio-format";
 import { cn } from "../../lib/cn";
 import { useDelayedAnnouncement } from "./use-delayed-announcement";
 
@@ -43,7 +43,8 @@ const chartSeries: ReadonlyArray<{ key: ChartAssetClass; color: string }> = [
 
 export interface PerformanceChartProps {
   state?: PerformanceChartState;
-  data?: readonly ChartPoint[];
+  /** Value history by asset class, in thousands of `currency`. */
+  data: readonly ChartPoint[];
   initialRange?: ChartRange;
   onRangeChange?: (range: ChartRange) => void;
   /** Quote currency of the amounts in `data`. */
@@ -70,15 +71,19 @@ export interface PerformanceChartProps {
 
 /**
  * Amounts of the hovered or keyboard-selected period, in dark ink with a swatch
- * per class. Its status stays mounted so that each period is announced.
+ * per class. Reports that period so that it can be announced and dismissed.
  */
 function ChartTooltipContent({
   point,
+  isDismissed,
+  onPeriodChange,
   series,
   currency,
   totalLabel,
 }: {
   point: ChartPoint | undefined;
+  isDismissed: boolean;
+  onPeriodChange: (period: string | undefined) => void;
   series: ReadonlyArray<{
     key: ChartAssetClass;
     color: string;
@@ -87,32 +92,36 @@ function ChartTooltipContent({
   currency: string;
   totalLabel: string;
 }) {
+  const period = point?.period;
+  React.useEffect(() => onPeriodChange(period), [period, onPeriodChange]);
+  if (!point || isDismissed) return null;
+
   return (
-    <div role="status">
-      {point ? (
-        <div className="ds-chart__tooltip">
-          <strong>{point.period}</strong>
-          <dl>
-            {series.map(({ key, label, color }) => (
-              <div key={key}>
-                <dt>
-                  <span
-                    aria-hidden
-                    className="ds-chart__swatch"
-                    style={{ background: color }}
-                  />
-                  {label}
-                </dt>
-                <dd>{formatCurrency(point[key] * 1000, currency)}</dd>
-              </div>
-            ))}
-            <div className="ds-chart__tooltip-total">
-              <dt>{totalLabel}</dt>
-              <dd>{formatCurrency(point.total * 1000, currency)}</dd>
-            </div>
-          </dl>
+    // The pointer rests on the tooltip without moving it to another period.
+    <div
+      className="ds-chart__tooltip"
+      onMouseMove={(event) => event.stopPropagation()}
+    >
+      <strong>{point.period}</strong>
+      <dl>
+        {series.map(({ key, label, color }) => (
+          <div key={key}>
+            <dt>
+              <span
+                aria-hidden
+                className="ds-chart__swatch"
+                style={{ background: color }}
+              />
+              {label}
+            </dt>
+            <dd>{formatCurrency(point[key] * 1000, currency)}</dd>
+          </div>
+        ))}
+        <div className="ds-chart__tooltip-total">
+          <dt>{totalLabel}</dt>
+          <dd>{formatCurrency(point.total * 1000, currency)}</dd>
         </div>
-      ) : null}
+      </dl>
     </div>
   );
 }
@@ -120,7 +129,7 @@ function ChartTooltipContent({
 /** A deterministic chart presentation. It never fetches data or calculates portfolio values. */
 export function PerformanceChart({
   state = "ready",
-  data = chartFixture,
+  data,
   initialRange = "1Y",
   onRangeChange,
   currency = "EUR",
@@ -151,6 +160,41 @@ export function PerformanceChart({
     ...entry,
     label: classLabels?.[entry.key] ?? assetClassLabels[entry.key],
   }));
+  // The period whose tooltip is shown, and whether Escape closed it.
+  const [tooltip, setTooltip] = React.useState<{
+    period?: string;
+    isDismissed: boolean;
+  }>({ isDismissed: false });
+  const showPeriod = React.useCallback(
+    (period: string | undefined) =>
+      setTooltip((current) =>
+        current.period === period ? current : { period, isDismissed: false }
+      ),
+    []
+  );
+  const isTooltipOpen = tooltip.period !== undefined && !tooltip.isDismissed;
+  React.useEffect(() => {
+    if (!isTooltipOpen) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setTooltip((current) => ({ ...current, isDismissed: true }));
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [isTooltipOpen]);
+  const activePoint = visibleData.find(
+    (point) => point.period === tooltip.period
+  );
+  const periodAnnouncement = activePoint
+    ? [
+        activePoint.period,
+        ...series.map(
+          ({ key, label }) =>
+            `${label} ${formatCurrency(activePoint[key] * 1000, currency)}`
+        ),
+        `${totalLabel} ${formatCurrency(activePoint.total * 1000, currency)}`,
+      ].join(", ")
+    : "";
   const changeRange = (next: ChartRange) => {
     setRange(next);
     onRangeChange?.(next);
@@ -226,7 +270,13 @@ export function PerformanceChart({
                   width={52}
                   tickFormatter={(value) => `${chartCurrencyPrefix}${value}k`}
                 />
+                {/* Pinned to the top and beside the period, so the pointer can
+                    reach it and it stays clear of the legend. */}
                 <ChartTooltip
+                  position={{ y: 0 }}
+                  offset={0}
+                  isAnimationActive={false}
+                  wrapperStyle={{ pointerEvents: "auto" }}
                   content={({ active, payload }) => (
                     <ChartTooltipContent
                       point={
@@ -234,6 +284,8 @@ export function PerformanceChart({
                           ? (payload?.[0]?.payload as ChartPoint | undefined)
                           : undefined
                       }
+                      isDismissed={tooltip.isDismissed}
+                      onPeriodChange={showPeriod}
                       series={series}
                       currency={currency}
                       totalLabel={totalLabel}
@@ -254,6 +306,10 @@ export function PerformanceChart({
                 ))}
               </AreaChart>
             </ResponsiveContainer>
+            {/* Stays mounted so that every period, the first too, is announced. */}
+            <p className="ds-sr-only" role="status">
+              {periodAnnouncement}
+            </p>
             <ul className="ds-chart__legend" aria-label={legendLabel}>
               {series.map(({ key, label, color }) => (
                 <li key={key}>

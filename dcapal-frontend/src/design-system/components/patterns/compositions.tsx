@@ -23,6 +23,8 @@ import type { AllocationMode } from "./invest-types";
 import { SetClassWeightsDialog } from "./set-class-weights-dialog";
 import { useReturnFocus } from "./use-return-focus";
 import { useEditedHoldings } from "./holdings";
+import { AddAssetDetails, type AddedPortfolioAsset } from "./add-asset-details";
+import { checkTransactionFees } from "./transaction-fee-validation";
 import {
   buildPortfolioAssetSummary,
   driftState,
@@ -51,6 +53,7 @@ import {
 import {
   TransactionFeeConfiguration,
   TransactionFeeConfigurationForm,
+  formatFeeAmount,
 } from "./transaction-fee-configuration";
 import { formatResultCount, type ResultCountText } from "./result-count";
 import { useDelayedAnnouncement } from "./use-delayed-announcement";
@@ -93,9 +96,11 @@ import {
 } from "../ui";
 import {
   assetClassLabels,
-  fixtureUserName,
   formatAssetClass,
   formatCurrency,
+} from "./portfolio-format";
+import {
+  fixtureUserName,
   portfolioAssets,
   type AssetClass,
   type PortfolioAsset,
@@ -109,6 +114,9 @@ type FeeValues = {
   minFee: string;
   maxFee: string;
 };
+
+/** Quote currency of the sample portfolios. */
+const compositionCurrency = "EUR";
 
 const defaultFeeValues: FeeValues = {
   maximumImpact: "0.5",
@@ -134,13 +142,14 @@ function FeeConfigurationSummary({
 }) {
   const label = transactionFeeLabels[policy];
   const inheritedValues = portfolioValues;
+  const amountOf = (raw: string) => formatFeeAmount(raw, compositionCurrency);
   const details =
     policy === "portfolio"
-      ? `Maximum impact ${inheritedValues.maximumImpact}% · Amount €${inheritedValues.amount}`
+      ? `Maximum impact ${inheritedValues.maximumImpact}% · Amount ${amountOf(inheritedValues.amount)}`
       : policy === "fixed"
-        ? `Maximum impact ${values.maximumImpact}% · Amount €${values.amount}`
+        ? `Maximum impact ${values.maximumImpact}% · Amount ${amountOf(values.amount)}`
         : policy === "variable"
-          ? `Maximum impact ${values.maximumImpact}% · Fee percentage ${values.feeRate}% · Min fee €${values.minFee} · Max fee €${values.maxFee}`
+          ? `Maximum impact ${values.maximumImpact}% · Fee percentage ${values.feeRate}% · Min fee ${amountOf(values.minFee)} · Max fee ${amountOf(values.maxFee)}`
           : "No transaction fees are charged";
   return (
     <div className="ds-fee-summary">
@@ -181,6 +190,7 @@ function useAssetFeeEditor(defaultOverlayOpen = false) {
   );
   const overlay = (
     <TransactionFeeConfiguration
+      currency={compositionCurrency}
       open={overlayOpen}
       policy={policy}
       onOpenChange={setOverlayOpen}
@@ -207,30 +217,35 @@ const compositionPortfolioOptions = [
   {
     label: "Core portfolio",
     value: "core",
-    currentValue: "€124,680.75",
     dayChange: "+€612.18 (+0.49%)",
-    cashBalance: "€3,842.15",
     assets: portfolioAssets,
   },
   {
     label: "Long-term growth",
     value: "growth",
-    currentValue: "€52,340.12",
     dayChange: "+€342.56 (+0.69%)",
-    cashBalance: "€1,240.20",
     assets: portfolioAssets.slice(0, 3),
   },
   {
     label: "Emergency fund",
     value: "emergency",
-    currentValue: "€15,250.00",
     dayChange: "+€12.50 (+0.08%)",
-    cashBalance: "€1,850.00",
     assets: portfolioAssets.slice(4),
   },
 ] as const;
 
 type CompositionPortfolio = (typeof compositionPortfolioOptions)[number];
+
+/** The value of the holdings, or of the cash among them, as shown in the overview. */
+function formatHoldingsValue(
+  assets: readonly PortfolioAsset[],
+  assetClass?: AssetClass
+): string {
+  const counted = assetClass
+    ? assets.filter((asset) => asset.assetClass === assetClass)
+    : assets;
+  return formatCurrency(counted.reduce((sum, asset) => sum + asset.value, 0));
+}
 
 function primaryPortfolioAsset(
   portfolio: CompositionPortfolio
@@ -299,6 +314,7 @@ export function PortfolioCompositionShell({
   return (
     <PortfolioWorkspace
       userName={fixtureUserName}
+      asOf="As of 2 Aug 2026"
       portfolioName={portfolio.label}
       portfolioOptions={compositionPortfolioOptions}
       onPortfolioChange={onPortfolioChange}
@@ -599,7 +615,7 @@ export function PortfolioOverviewComposition({
               value: hasFirstAsset
                 ? isFirstUse && firstHolding
                   ? formatCurrency(firstHolding.value, firstHolding.currency)
-                  : portfolio.currentValue
+                  : formatHoldingsValue(portfolioAllocationAssets)
                 : "—",
               context: hasFirstAsset
                 ? isFirstUse
@@ -632,7 +648,7 @@ export function PortfolioOverviewComposition({
               density="compact"
               metric={{
                 label: "Cash balance",
-                value: portfolio.cashBalance,
+                value: formatHoldingsValue(portfolioAllocationAssets, "cash"),
                 context: "Available to invest",
               }}
             />
@@ -645,7 +661,7 @@ export function PortfolioOverviewComposition({
               {hasFirstAsset
                 ? isFirstUse && firstHolding
                   ? formatCurrency(firstHolding.value, firstHolding.currency)
-                  : portfolio.currentValue
+                  : formatHoldingsValue(portfolioAllocationAssets)
                 : "—"}
             </strong>
             <span
@@ -664,7 +680,9 @@ export function PortfolioOverviewComposition({
             {!isFirstUse ? (
               <div className="ds-overview-mobile-summary__cash">
                 <span>Cash balance</span>
-                <strong>{portfolio.cashBalance}</strong>
+                <strong>
+                  {formatHoldingsValue(portfolioAllocationAssets, "cash")}
+                </strong>
               </div>
             ) : null}
           </CardContent>
@@ -762,6 +780,11 @@ export interface AddAssetCompositionProps {
   resultCountText?: ResultCountText;
   /** Announced while the asset search runs. Defaults to "Searching assets". */
   searchingText?: string;
+  /**
+   * Called with what the investor entered when they add an asset. The sample
+   * search only offers assets already held, so no row is added.
+   */
+  onAssetAdded?: (added: AddedPortfolioAsset) => void;
 }
 
 const searchResults = [
@@ -806,6 +829,7 @@ export function AddAssetComposition({
   allocationMethod = "simple",
   resultCountText = formatResultCount,
   searchingText = "Searching assets",
+  onAssetAdded,
 }: AddAssetCompositionProps) {
   const [portfolioId, setPortfolioId] = React.useState("core");
   const portfolio =
@@ -981,102 +1005,35 @@ export function AddAssetComposition({
       aria-label={isEdit ? "Asset details" : "Asset preview"}
     >
       {isEdit ? (
-        <>
-          <div className="ds-add-asset-overlay__asset-heading">
-            <div>
-              <p className="ds-eyebrow">Selected asset</p>
-              <h2>{portfolioAsset.name}</h2>
-              <p>{formatAssetClass(portfolioAsset)}</p>
-            </div>
-            <AssetTickerChip ticker={portfolioAsset.ticker} />
-          </div>
-          <Separator />
-          <FieldGroup>
-            <Field orientation="inline">
-              <FieldLabel htmlFor="asset-quantity">Quantity</FieldLabel>
-              <Input
-                id="asset-quantity"
-                defaultValue={String(portfolioAsset.quantity)}
-                inputMode="decimal"
-              />
-            </Field>
-            <Field orientation="inline">
-              <FieldLabel htmlFor="asset-basis">Basis cost / PMC</FieldLabel>
-              <InputWithSuffix
-                id="asset-basis"
-                defaultValue={
-                  portfolioAsset.averageCostBasis === undefined
-                    ? "0.00"
-                    : formatPriceForInput(portfolioAsset.averageCostBasis)
-                }
-                inputMode="decimal"
-                suffix={portfolioAsset.currency ?? "EUR"}
-              />
-            </Field>
-            {allocationMethod === "strategic" ? (
-              <Field orientation="inline">
-                <FieldLabel htmlFor="asset-target">
-                  Share of {assetClassLabels[portfolioAsset.assetClass]}
-                </FieldLabel>
-                <InputWithSuffix
-                  id="asset-target"
-                  defaultValue={String(
-                    Number(
-                      (
-                        (portfolioAsset.targetWeight /
-                          classTargetFor(portfolioAsset.assetClass)) *
-                        100
-                      ).toFixed(1)
-                    )
-                  )}
-                  inputMode="decimal"
-                  suffix="%"
-                />
-              </Field>
-            ) : (
-              <Field orientation="inline">
-                <FieldLabel htmlFor="asset-target">Target weight</FieldLabel>
-                <InputWithSuffix
-                  id="asset-target"
-                  defaultValue={String(portfolioAsset.targetWeight)}
-                  inputMode="decimal"
-                  suffix="%"
-                />
-              </Field>
-            )}
-            <Field>
-              <FieldLabel>Transaction fees</FieldLabel>
-              <FeeConfigurationSummary
-                policy={feePolicy}
-                values={feeValues}
-                portfolioValues={defaultFeeValues}
-                onEdit={() => setFeeOverlayOpen(true)}
-                buttonRef={feeTriggerRef}
-              />
-            </Field>
-          </FieldGroup>
-          <div className="ds-add-asset-overlay__actions">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setSelectedAssetId(null);
-                setSearchState("search-results");
-              }}
-            >
-              Choose another asset
-            </Button>
-            <Button
-              onClick={() => {
-                setSelectedAssetId(null);
-                setSearchState("entry");
-                setSearchValue("");
-                setOverlayOpen(false);
-              }}
-            >
-              Add asset
-            </Button>
-          </div>
-        </>
+        <AddAssetDetails
+          key={portfolioAsset.id}
+          asset={portfolioAsset}
+          allocationMethod={allocationMethod}
+          initialTargetWeight={
+            allocationMethod === "strategic"
+              ? (portfolioAsset.targetWeight /
+                  classTargetFor(portfolioAsset.assetClass)) *
+                100
+              : portfolioAsset.targetWeight
+          }
+          feeSummary={
+            <FeeConfigurationSummary
+              policy={feePolicy}
+              values={feeValues}
+              portfolioValues={defaultFeeValues}
+              onEdit={() => setFeeOverlayOpen(true)}
+              buttonRef={feeTriggerRef}
+            />
+          }
+          onBack={() => {
+            setSelectedAssetId(null);
+            setSearchState("search-results");
+          }}
+          onAdd={(added) => {
+            onAssetAdded?.(added);
+            handleOverlayOpenChange(false);
+          }}
+        />
       ) : (
         <EmptyState
           title="Select an asset"
@@ -1141,6 +1098,7 @@ export function AddAssetComposition({
         </Dialog>
       )}
       <TransactionFeeConfiguration
+        currency={compositionCurrency}
         open={feeOverlayOpen}
         policy={feePolicy}
         onOpenChange={setFeeOverlayOpen}
@@ -1377,11 +1335,16 @@ export function PortfolioSettingsComposition({
     React.useState<FeeValues>(defaultFeeValues);
   const [driftBand, setDriftBand] = React.useState<string>("±5 pp");
   React.useEffect(() => setWeightsOpen(classWeightsOpen), [classWeightsOpen]);
-  const visibleSaveState = localSaveState ?? saveState;
+  const requestedSaveState = localSaveState ?? saveState;
   const weightsFocus = useReturnFocus();
   const classWeightsSavedRef = React.useRef(false);
 
+  const hasFeeErrors =
+    Object.keys(checkTransactionFees(settingsFeePolicy, settingsFeeValues))
+      .length > 0;
   const handleSave = () => {
+    // The fee fields show what to correct.
+    if (hasFeeErrors) return;
     if (selected === "strategic" && allocation.method === "simple") {
       weightsFocus.remember();
       setWeightsOpen(true);
@@ -1392,6 +1355,12 @@ export function PortfolioSettingsComposition({
     }
     setLocalSaveState("success");
   };
+
+  // A "saved" message must not stand beside a fee that needs correcting.
+  const visibleSaveState =
+    hasFeeErrors && requestedSaveState === "success"
+      ? null
+      : requestedSaveState;
 
   return (
     <PortfolioCompositionShell
@@ -1518,6 +1487,7 @@ export function PortfolioSettingsComposition({
             <Field>
               <FieldLabel>Portfolio-level transaction fees</FieldLabel>
               <TransactionFeeConfigurationForm
+                currency={compositionCurrency}
                 policy={settingsFeePolicy}
                 onPolicyChange={(value) =>
                   setSettingsFeePolicy(value as "zero" | "fixed" | "variable")
@@ -1546,7 +1516,9 @@ export function PortfolioSettingsComposition({
             </Field>
           </FieldGroup>
           <div className="ds-settings-page__footer">
-            <Button onClick={handleSave}>Save changes</Button>
+            <Button disabled={hasFeeErrors} onClick={handleSave}>
+              Save changes
+            </Button>
           </div>
         </CardContent>
       </Card>

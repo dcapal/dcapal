@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
-import { formatCurrency, formatPercent } from "../../fixtures/portfolio";
+import { formatCurrency, formatPercent } from "./portfolio-format";
 import { cn } from "../../lib/cn";
 import {
   Badge,

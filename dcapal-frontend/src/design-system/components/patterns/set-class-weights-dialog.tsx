@@ -1,10 +1,7 @@
 import * as React from "react";
 import { Button, Alert, Badge, InputWithSuffix } from "../ui";
-import {
-  assetClassLabels,
-  type AssetClass,
-  type PortfolioAsset,
-} from "../../fixtures/portfolio";
+import { assetClassLabels } from "./portfolio-format";
+import type { AssetClass, PortfolioAsset } from "../../fixtures/portfolio";
 import { formatDeviation } from "./invest-format";
 import { assetClassOrder, assetCountLabel } from "./portfolio-asset-groups";
 import { ResponsiveOverlay } from "./responsive-overlay";

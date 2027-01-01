@@ -76,6 +76,14 @@ export function readWeightInput(raw: string): WeightInput {
   return { value: roundWeight(value), error: null };
 }
 
+/**
+ * Why a target weight field blocks saving, or null when it can be saved. Unlike
+ * a share in a running total, blank text is not a target.
+ */
+export function targetWeightError(raw: string): string | null {
+  return raw.trim() === "" ? WEIGHT_INPUT_ERROR : readWeightInput(raw).error;
+}
+
 /** Sums weights, ignoring non-finite entries. */
 export function sumWeights(values: Iterable<number>): number {
   let total = 0;

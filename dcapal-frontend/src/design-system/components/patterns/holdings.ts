@@ -1,5 +1,7 @@
 import * as React from "react";
+import { formatPriceForInput } from "../../../utils/precision";
 import type { PortfolioAsset } from "../../fixtures/portfolio";
+import { parseDecimal } from "./number-input";
 
 /** What the investor can edit about their holding of a Portfolio Asset. */
 export interface HoldingEdit {
@@ -30,9 +32,8 @@ export function readHoldingInput(raw: string): {
   if (/^[1-9]\d{0,2},\d{3}$/.test(trimmed)) {
     return { value: undefined, error: AMBIGUOUS_COMMA_ERROR };
   }
-  const text = trimmed.replace(",", ".");
-  const value = Number(text);
-  return Number.isFinite(value) && value >= 0
+  const value = parseDecimal(trimmed);
+  return value !== null
     ? { value, error: null }
     : { value: undefined, error: HOLDING_INPUT_ERROR };
 }
@@ -76,4 +77,43 @@ export function useEditedHoldings(baseAssets: readonly PortfolioAsset[]) {
     []
   );
   return { assets, saveHoldingEdit };
+}
+
+/**
+ * The text of an asset's Quantity and Basis cost fields with what it means, so
+ * that adding and editing an asset accept the same input. `reset` shows the
+ * asset's stored holding again.
+ */
+export function useHoldingFields(asset: PortfolioAsset) {
+  const initialQuantity = String(asset.quantity);
+  const initialBasis =
+    asset.averageCostBasis === undefined
+      ? ""
+      : formatPriceForInput(asset.averageCostBasis);
+  const [quantityDraft, setQuantityDraft] = React.useState(initialQuantity);
+  const [basisDraft, setBasisDraft] = React.useState(initialBasis);
+  // A quantity is required; a blank cost basis means the investor has none.
+  const quantity = readHoldingInput(quantityDraft);
+  // An untouched cost basis keeps the exact stored value.
+  const basis =
+    basisDraft === initialBasis
+      ? { value: asset.averageCostBasis, error: null }
+      : readHoldingInput(basisDraft);
+  return {
+    quantityDraft,
+    setQuantityDraft,
+    basisDraft,
+    setBasisDraft,
+    quantity: quantity.value,
+    quantityError:
+      quantity.value === undefined
+        ? (quantity.error ?? HOLDING_INPUT_ERROR)
+        : null,
+    averageCostBasis: basis.value,
+    basisError: basis.error,
+    reset: () => {
+      setQuantityDraft(initialQuantity);
+      setBasisDraft(initialBasis);
+    },
+  };
 }

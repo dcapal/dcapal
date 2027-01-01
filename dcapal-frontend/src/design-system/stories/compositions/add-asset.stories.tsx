@@ -1,4 +1,6 @@
+import * as React from "react";
 import type { Meta, StoryObj } from "@storybook/react-webpack5";
+import type { AddedPortfolioAsset } from "../../components/patterns/add-asset-details";
 import { AddAssetComposition } from "../../components/patterns/compositions";
 
 const meta = {
@@ -83,4 +85,22 @@ export const NewAssetEditMobile: Story = {
       isRotated: false,
     },
   },
+};
+
+/** Prints what the caller of the journey receives when an asset is added. */
+function ReportingAddAsset() {
+  const [added, setAdded] = React.useState<AddedPortfolioAsset | null>(null);
+  return (
+    <>
+      <output aria-label="Added asset">
+        {added ? JSON.stringify(added) : ""}
+      </output>
+      <AddAssetComposition state="edit" open onAssetAdded={setAdded} />
+    </>
+  );
+}
+
+export const ReportsAddedAsset: Story = {
+  render: () => <ReportingAddAsset />,
+  tags: ["!autodocs"],
 };

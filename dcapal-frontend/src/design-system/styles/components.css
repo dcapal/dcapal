@@ -397,6 +397,8 @@
   .ds-asset-collection__header > div:first-child { display: grid; align-items: start; gap: var(--dcapal-space-1); }
   .ds-chart__header { align-items: flex-start; }
   .ds-chart__title-group .ds-card__title { white-space: normal; }
+  .ds-chart__tooltip { padding: var(--dcapal-space-2); }
+  .ds-chart__tooltip dl { gap: 0; margin-top: var(--dcapal-space-1); }
   .ds-chart__plot-wrap .recharts-responsive-container { height: var(--dcapal-chart-height-mobile) !important; }
   .ds-dialog-footer--stacked-mobile { flex-direction: column; }
   .ds-add-asset-drawer { height: 100dvh; max-height: 100dvh; border-radius: 0; }
@@ -1016,4 +1018,15 @@
 @media (prefers-reduced-motion: reduce) {
   .ds-skeleton { animation: none; }
   .ds-switch::after, .ds-transaction-toggle svg, .ds-table__toggle svg, .ds-asset-group-card__toggle svg { transition: none; }
+}
+
+/* Forced colours replace fills, so selection and data colours need their own rules. */
+@media (forced-colors: active) {
+  .ds-segmented-control__option:has(.ds-segmented-control__radio[data-checked]) { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .ds-radio-card-group__option:has(.ds-radio-card-group__radio[data-checked]), .ds-setup-wizard__pick[aria-pressed="true"] { border-color: Highlight; box-shadow: none; outline: var(--dcapal-border-width-strong) solid Highlight; }
+  .ds-radio-card-group__indicator { background: CanvasText; forced-color-adjust: none; }
+  .ds-switch::after { background: CanvasText; }
+  .ds-chart__swatch, .ds-asset-card__dot { border: var(--dcapal-border-width) solid CanvasText; forced-color-adjust: none; }
+  .ds-allocation-bar { border: var(--dcapal-border-width) solid CanvasText; forced-color-adjust: none; }
+  .ds-allocation-bar__target { background: CanvasText; }
 }
