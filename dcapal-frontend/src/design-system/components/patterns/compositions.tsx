@@ -500,11 +500,11 @@ export function PortfolioOverviewComposition({
       )} (${firstHoldingChangePercent >= 0 ? "+" : ""}${firstHoldingChangePercent.toFixed(2)}%)`
     : "—";
   // Gain or loss direction of the day change shown by the overview summaries.
-  const dayChange = isFirstUse
-    ? firstHoldingChange
-    : portfolioDailyChangeRate(portfolio);
+  const dayChangeSign = Math.sign(
+    isFirstUse ? firstHoldingChange : portfolioDailyChangeRate(portfolio)
+  );
   const dayChangeTrend =
-    dayChange > 0 ? "positive" : dayChange < 0 ? "negative" : "neutral";
+    dayChangeSign > 0 ? "positive" : dayChangeSign < 0 ? "negative" : "neutral";
 
   // The table follows the Portfolio's allocation method; it has no mode switch.
   const collectionProps = {
