@@ -83,11 +83,11 @@ export function EditPortfolioAssetDialog({
   // a share such as 46.15 is not nudged by rounding.
   const initialText = String(Number(initial.toFixed(1)));
   const [draft, setDraft] = React.useState(initialText);
-  const holding = useHoldingFields(asset);
+  const holdingFields = useHoldingFields(asset);
   React.useEffect(() => {
     if (open) {
       setDraft(initialText);
-      holding.reset();
+      holdingFields.reset();
     }
     // Re-seed only when the dialog opens for an asset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,8 +102,8 @@ export function EditPortfolioAssetDialog({
   const targetError =
     strategic || draft === initialText ? null : targetWeightError(draft);
   const isSaveBlocked =
-    holding.quantity === undefined ||
-    holding.basisError !== null ||
+    holdingFields.quantity === undefined ||
+    holdingFields.basisError !== null ||
     targetError !== null;
   const preview = strategic
     ? previewShareChange(assets, allocation, asset.id, weight)
@@ -128,13 +128,13 @@ export function EditPortfolioAssetDialog({
           <Button
             disabled={isSaveBlocked}
             onClick={() => {
-              if (holding.quantity === undefined) return;
+              if (holdingFields.quantity === undefined) return;
               onSave({
                 weight: strategic
                   ? { method: "strategic", share: weight }
                   : { method: "simple", absoluteWeight: weight },
-                quantity: holding.quantity,
-                averageCostBasis: holding.averageCostBasis,
+                quantity: holdingFields.quantity,
+                averageCostBasis: holdingFields.averageCostBasis,
               });
               onOpenChange(false);
             }}
@@ -162,23 +162,33 @@ export function EditPortfolioAssetDialog({
           <Input
             id="edit-quantity"
             inputMode="decimal"
-            value={holding.quantityDraft}
-            onChange={(event) => holding.setQuantityDraft(event.target.value)}
-            {...inputErrorA11y(holding.quantityError, "edit-quantity-error")}
+            value={holdingFields.quantityDraft}
+            onChange={(event) =>
+              holdingFields.setQuantityDraft(event.target.value)
+            }
+            {...inputErrorA11y(
+              holdingFields.quantityError,
+              "edit-quantity-error"
+            )}
           />
-          <InputError id="edit-quantity-error" error={holding.quantityError} />
+          <InputError
+            id="edit-quantity-error"
+            error={holdingFields.quantityError}
+          />
         </Field>
         <Field orientation="inline">
           <FieldLabel htmlFor="edit-basis">Basis cost / PMC</FieldLabel>
           <InputWithSuffix
             id="edit-basis"
             inputMode="decimal"
-            value={holding.basisDraft}
-            onChange={(event) => holding.setBasisDraft(event.target.value)}
+            value={holdingFields.basisDraft}
+            onChange={(event) =>
+              holdingFields.setBasisDraft(event.target.value)
+            }
             suffix={asset.currency ?? "EUR"}
-            {...inputErrorA11y(holding.basisError, "edit-basis-error")}
+            {...inputErrorA11y(holdingFields.basisError, "edit-basis-error")}
           />
-          <InputError id="edit-basis-error" error={holding.basisError} />
+          <InputError id="edit-basis-error" error={holdingFields.basisError} />
         </Field>
         {strategic && preview ? (
           <section

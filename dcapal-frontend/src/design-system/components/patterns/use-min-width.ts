@@ -7,14 +7,14 @@ import * as React from "react";
  */
 export function useMinWidth(minRem: number) {
   const [element, ref] = React.useState<HTMLElement | null>(null);
-  const [isWide, setWide] = React.useState(false);
+  const [isWide, setIsWide] = React.useState(false);
   React.useLayoutEffect(() => {
     if (!element) return;
     const measure = () => {
       const rem = parseFloat(
         getComputedStyle(document.documentElement).fontSize
       );
-      setWide(element.getBoundingClientRect().width >= minRem * rem);
+      setIsWide(element.getBoundingClientRect().width >= minRem * rem);
     };
     measure();
     const observer = new ResizeObserver(measure);

@@ -47,14 +47,14 @@ export function AddAssetDetails({
   onBack: () => void;
   onAdd: (added: AddedPortfolioAsset) => void;
 }) {
-  const holding = useHoldingFields(asset);
+  const holdingFields = useHoldingFields(asset);
   const [targetDraft, setTargetDraft] = React.useState(
     String(Number(initialTargetWeight.toFixed(1)))
   );
   const targetError = targetWeightError(targetDraft);
   const isAddBlocked =
-    holding.quantity === undefined ||
-    holding.basisError !== null ||
+    holdingFields.quantity === undefined ||
+    holdingFields.basisError !== null ||
     targetError !== null;
 
   return (
@@ -74,23 +74,33 @@ export function AddAssetDetails({
           <Input
             id="asset-quantity"
             inputMode="decimal"
-            value={holding.quantityDraft}
-            onChange={(event) => holding.setQuantityDraft(event.target.value)}
-            {...inputErrorA11y(holding.quantityError, "asset-quantity-error")}
+            value={holdingFields.quantityDraft}
+            onChange={(event) =>
+              holdingFields.setQuantityDraft(event.target.value)
+            }
+            {...inputErrorA11y(
+              holdingFields.quantityError,
+              "asset-quantity-error"
+            )}
           />
-          <InputError id="asset-quantity-error" error={holding.quantityError} />
+          <InputError
+            id="asset-quantity-error"
+            error={holdingFields.quantityError}
+          />
         </Field>
         <Field orientation="inline">
           <FieldLabel htmlFor="asset-basis">Basis cost / PMC</FieldLabel>
           <InputWithSuffix
             id="asset-basis"
             inputMode="decimal"
-            value={holding.basisDraft}
-            onChange={(event) => holding.setBasisDraft(event.target.value)}
+            value={holdingFields.basisDraft}
+            onChange={(event) =>
+              holdingFields.setBasisDraft(event.target.value)
+            }
             suffix={asset.currency ?? "EUR"}
-            {...inputErrorA11y(holding.basisError, "asset-basis-error")}
+            {...inputErrorA11y(holdingFields.basisError, "asset-basis-error")}
           />
-          <InputError id="asset-basis-error" error={holding.basisError} />
+          <InputError id="asset-basis-error" error={holdingFields.basisError} />
         </Field>
         <Field orientation="inline">
           <FieldLabel htmlFor="asset-target">
@@ -120,11 +130,11 @@ export function AddAssetDetails({
         <Button
           disabled={isAddBlocked}
           onClick={() => {
-            if (holding.quantity === undefined) return;
+            if (holdingFields.quantity === undefined) return;
             onAdd({
               assetId: asset.id,
-              quantity: holding.quantity,
-              averageCostBasis: holding.averageCostBasis,
+              quantity: holdingFields.quantity,
+              averageCostBasis: holdingFields.averageCostBasis,
               targetWeight: readWeightInput(targetDraft).value,
             });
           }}
