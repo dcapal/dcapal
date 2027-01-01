@@ -156,7 +156,11 @@ a table from 48rem and as cards below it, so asset identity (name, ticker
 chip, class), class group rows (value, invested, target, drift, share), the
 drift badge, the pinned actions and the mobile cards look the same everywhere.
 Do not build a second holdings table or card list. It owns one `mode` and one
-sort and collapse state, and renders both layouts from the same model.
+sort and collapse state, builds both layouts from the same model and mounts only
+the one in view, so that state carries over across 48rem. An overlay opened
+from a holdings button returns focus with `useReturnFocus`: if that button is
+gone after a layout swap, focus goes to the same asset's or class's button in the mounted layout
+(`data-edit-asset`, `data-edit-class`), else the collection heading.
 
 The plan step's narrow "Where you are today" aside uses it with
 `layout="cards"`, which always shows the shared cards and never the table,

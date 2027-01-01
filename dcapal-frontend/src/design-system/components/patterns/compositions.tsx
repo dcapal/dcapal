@@ -92,6 +92,7 @@ import {
 } from "../ui";
 import {
   assetClassLabels,
+  fixtureUserName,
   formatAssetClass,
   formatCurrency,
   portfolioAssets,
@@ -296,6 +297,7 @@ export function PortfolioCompositionShell({
 
   return (
     <PortfolioWorkspace
+      userName={fixtureUserName}
       portfolioName={portfolio.label}
       portfolioOptions={compositionPortfolioOptions}
       onPortfolioChange={onPortfolioChange}
@@ -307,12 +309,6 @@ export function PortfolioCompositionShell({
     </PortfolioWorkspace>
   );
 }
-
-const driftBandLabels = {
-  default: "Default · ±5 pp",
-  tight: "Tight · ±2 pp",
-  wide: "Wide · ±10 pp",
-} as const;
 
 const transactionFeeLabels = {
   portfolio: "Default",
@@ -707,7 +703,7 @@ export function PortfolioOverviewComposition({
           if (!next) setEditClass(null);
         }}
         assetClass={editClass ?? "equities"}
-        finalFocus={classFocus.ref}
+        finalFocus={classFocus.finalFocus}
         assets={portfolioAllocationAssets}
         allocation={allocation.allocation}
         onSave={(weight) => {
@@ -720,7 +716,7 @@ export function PortfolioOverviewComposition({
           onOpenChange={setEditAssetOpen}
           asset={editedAsset}
           assets={portfolioAllocationAssets}
-          finalFocus={assetFocus.ref}
+          finalFocus={assetFocus.finalFocus}
           method={allocation.method}
           allocation={allocation.allocation}
           feeSummary={assetFees.summary}
@@ -1046,24 +1042,6 @@ export function AddAssetComposition({
               </Field>
             )}
             <Field>
-              <FieldLabel>Drift band</FieldLabel>
-              <Select defaultValue="default">
-                <SelectTrigger>
-                  <SelectValue>
-                    {(value) =>
-                      driftBandLabels[value as keyof typeof driftBandLabels] ??
-                      String(value ?? "")
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">Default · ±5 pp</SelectItem>
-                  <SelectItem value="tight">Tight · ±2 pp</SelectItem>
-                  <SelectItem value="wide">Wide · ±10 pp</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
               <FieldLabel>Transaction fees</FieldLabel>
               <FeeConfigurationSummary
                 policy={feePolicy}
@@ -1321,7 +1299,7 @@ export function EditRemoveAssetComposition({
         onOpenChange={handleEditOpenChange}
         asset={portfolioAsset}
         assets={portfolioAllocationAssets}
-        finalFocus={editFocus.ref}
+        finalFocus={editFocus.finalFocus}
         method={allocation.method}
         allocation={allocation.allocation}
         feeSummary={fees.summary}
@@ -1577,7 +1555,7 @@ export function PortfolioSettingsComposition({
         }}
         assets={allocation.assets}
         shares={allocation.sharesOnSwitch}
-        finalFocus={weightsFocus.ref}
+        finalFocus={weightsFocus.finalFocus}
         initialWeights={classWeightsInitial}
         onSave={(weights) => {
           classWeightsSavedRef.current = true;

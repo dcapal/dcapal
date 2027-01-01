@@ -113,6 +113,7 @@ export function PortfolioAssetCard({
           <PortfolioDriftBadge driftPp={entry.driftPp} />
           {onEdit ? (
             <IconButton
+              data-edit-asset={asset.id}
               label={`Edit ${asset.ticker}`}
               variant="ghost"
               size="sm"

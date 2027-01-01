@@ -21,6 +21,7 @@ export interface TopNavigationProps {
   portfolioOptions?: ReadonlyArray<{ label: string; value: string }>;
   onPortfolioChange?: (value: string) => void;
   links?: ReadonlyArray<{ label: string; href: string; active?: boolean }>;
+  /** The signed-in investor; without it the bar shows no name or avatar. */
   userName?: string;
   onMenuClick?: () => void;
   mobileMenuContent?: React.ReactNode;
@@ -41,7 +42,7 @@ export function TopNavigation({
   portfolioOptions = [],
   onPortfolioChange,
   links = [],
-  userName = "Leonardo Arcari",
+  userName,
   onMenuClick,
   mobileMenuContent,
   showMenu = true,
@@ -58,10 +59,6 @@ export function TopNavigation({
   };
   const shouldShowPortfolioSelector =
     showPortfolioSelector ?? portfolioOptions.length > 0;
-  const initials = userName
-    .split(" ")
-    .map((part) => part[0])
-    .join("");
 
   const portfolioTrigger = (
     <button
@@ -114,10 +111,18 @@ export function TopNavigation({
           </a>
         ))}
       </nav>
-      <span className="ds-top-nav__user">
-        <Avatar fallback={initials} size="sm" />
-        <span className="ds-top-nav__user-name">{userName}</span>
-      </span>
+      {userName ? (
+        <span className="ds-top-nav__user">
+          <Avatar
+            fallback={userName
+              .split(" ")
+              .map((part) => part[0])
+              .join("")}
+            size="sm"
+          />
+          <span className="ds-top-nav__user-name">{userName}</span>
+        </span>
+      ) : null}
       {showMenu ? (
         <>
           <IconButton

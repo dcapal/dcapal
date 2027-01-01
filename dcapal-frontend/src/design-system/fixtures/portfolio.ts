@@ -38,6 +38,9 @@ export interface ChartPoint {
   crypto: number;
 }
 
+/** The made-up investor whom stories show as signed in. */
+export const fixtureUserName = "Alex Morgan";
+
 /** Labels used in the investor-facing portfolio surfaces. */
 export const assetClassLabels: Record<AssetClass, string> = {
   equities: "Equities",

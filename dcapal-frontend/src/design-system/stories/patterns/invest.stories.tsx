@@ -38,6 +38,7 @@ import {
   rebalanceResult,
   suggestedAmountStates,
 } from "../../fixtures/invest";
+import { fixtureUserName } from "../../fixtures/portfolio";
 
 const meta = {
   title: "Patterns / Invest",
@@ -443,7 +444,11 @@ export const ResultMobile: Story = {
 export const StickyActionBarWithNavigationButton: Story = {
   globals: mobile,
   render: () => (
-    <PortfolioWorkspace portfolioName="Core portfolio" selectedItem="invest">
+    <PortfolioWorkspace
+      userName={fixtureUserName}
+      portfolioName="Core portfolio"
+      selectedItem="invest"
+    >
       <PageHeader title="Plan your investment" />
       <div className="ds-invest-flow">
         <Card>

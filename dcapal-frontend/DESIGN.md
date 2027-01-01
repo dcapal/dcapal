@@ -221,8 +221,8 @@ Pages are at most 78rem wide (settings 56rem, forms 32rem) with a fluid gutter o
 `clamp(1rem, 3vw, 2rem)` and a 3.5rem top bar.
 
 Phone is up to `47.99rem`, desktop from `48rem`, with no other viewport split.
-Holdings are cards below it and a table from it; dialogs become full-height
-drawers on phones. Layouts beside the sidebar respond to their container width
+Holdings are cards below it and a table from it, with only the one in view
+mounted; dialogs become full-height drawers on phones. Layouts beside the sidebar respond to their container width
 instead (30rem to 60rem). Density is compact: 3rem table rows and a tighter card
 variant, chosen by prop and never by one-off padding.
 
@@ -247,8 +247,8 @@ Resting content never uses it.
 ## Shapes
 
 Radii are small: 0.25rem for menu items and checkboxes, 0.375rem for controls,
-0.5rem for cards, tables and popups. Pills are for badges and floating actions;
-circles for icon buttons, radios and the floating button. Borders are 1px, 2px
+0.5rem for cards, tables and popups. Pills are for badges, floating actions and
+the class-weight bar; circles for icon buttons, radios and the floating button. Borders are 1px, 2px
 under active tabs, and 4px on the left edge of a holding card in its class color.
 
 ## Components
@@ -291,8 +291,9 @@ them does not zoom the page.
 ### Navigation
 
 Ivory top bar with a portfolio switcher; a sidebar rail on desktop and the same
-navigation in a drawer on phones. There is no bottom navigation bar. Page actions
-sit in the header on desktop and behind one floating button on phones.
+navigation in a drawer on phones. The top bar shows a name and avatar only for a
+known investor. There is no bottom navigation bar. Page actions sit
+in the header on desktop and behind one floating button on phones.
 
 ### Holdings collection
 

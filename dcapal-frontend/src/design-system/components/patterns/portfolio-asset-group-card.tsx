@@ -102,6 +102,7 @@ export function PortfolioAssetGroupCard({
             <PortfolioDriftBadge driftPp={group.driftPp} showStatus />
             {onEditClass ? (
               <IconButton
+                data-edit-class={group.assetClass}
                 label={`Edit ${group.label}`}
                 variant="ghost"
                 size="sm"
