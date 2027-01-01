@@ -267,6 +267,8 @@ export function PerformanceChart({
                 <YAxis
                   tick={axisTick}
                   width={52}
+                  // Every step stays labelled, also in the short phone plot.
+                  interval={0}
                   tickFormatter={(value) => `${chartCurrencyPrefix}${value}k`}
                 />
                 {/* Pinned to the top and beside the period, so the pointer can

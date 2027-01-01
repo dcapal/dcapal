@@ -74,3 +74,19 @@ describe("withHoldingEdits", () => {
     expect(other!.currentWeight).toBe(100);
   });
 });
+
+describe("the sample holdings", () => {
+  /**
+   * GIVEN the sample assets
+   * WHEN their values are added up
+   * THEN they total the headline value, and each asset's current weight is its
+   * share of that total.
+   */
+  it("agree with their stored weights", () => {
+    const total = portfolioAssets.reduce((sum, asset) => sum + asset.value, 0);
+    expect(total).toBeCloseTo(124680.75, 2);
+    for (const asset of portfolioAssets) {
+      expect((asset.value / total) * 100).toBeCloseTo(asset.currentWeight, 1);
+    }
+  });
+});

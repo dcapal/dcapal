@@ -21,6 +21,8 @@
 .ds-card__title { margin: 0; font-size: var(--dcapal-text-lg); line-height: var(--dcapal-leading-tight); font-weight: var(--dcapal-font-weight-semibold); }
 .ds-card__description { margin: 0; color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-sm); }
 
+/* One focus ring for anything without its own; later rules of a control win. */
+:where(.dcapal-theme) :where(a, button, input, textarea, select, summary, [tabindex="0"]):focus-visible { outline: var(--dcapal-focus-ring-width) solid var(--dcapal-primary); outline-offset: var(--dcapal-focus-ring-offset); }
 .ds-button { display: inline-flex; min-height: var(--dcapal-control-height-md); align-items: center; justify-content: center; gap: var(--dcapal-space-2); border: var(--dcapal-border-width) solid transparent; border-radius: var(--dcapal-radius-md); padding: var(--dcapal-space-2) var(--dcapal-space-4); color: var(--dcapal-foreground); font: inherit; font-size: var(--dcapal-text-sm); font-weight: var(--dcapal-font-weight-medium); line-height: var(--dcapal-leading-control); cursor: pointer; transition: background-color var(--dcapal-transition-fast) ease, border-color var(--dcapal-transition-fast) ease, color var(--dcapal-transition-fast) ease, box-shadow var(--dcapal-transition-fast) ease; }
 .ds-button svg, .ds-icon-button svg, .ds-select-trigger svg { width: var(--dcapal-icon-size-sm); height: var(--dcapal-icon-size-sm); flex: none; }
 .ds-button:focus-visible, .ds-input:focus-visible, .ds-select-trigger:focus-visible, .ds-icon-button:focus-visible, .ds-tab:focus-visible, .ds-checkbox:focus-visible, .ds-radio:focus-visible, .ds-switch:focus-visible { outline: var(--dcapal-focus-ring-width) solid var(--dcapal-primary); outline-offset: var(--dcapal-focus-ring-offset); }
@@ -925,7 +927,7 @@
 .ds-muted { color: var(--dcapal-foreground-muted); }
 .ds-eyebrow { display: block; color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); font-weight: var(--dcapal-font-weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; }
 .ds-class-weights-dialog { width: min(100%, var(--dcapal-dialog-width-lg)); }
-.ds-class-weights-dialog .ds-dialog-header > div, .ds-edit-asset-sheet__header > div { display: grid; gap: var(--dcapal-space-1); }
+.ds-class-weights-dialog .ds-dialog-header > div, .ds-add-asset-dialog .ds-dialog-header > div, .ds-edit-asset-sheet__header > div { display: grid; gap: var(--dcapal-space-1); }
 .ds-class-dialog-title { display: inline-flex; align-items: center; gap: var(--dcapal-space-3); }
 .ds-class-weights__starters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dcapal-space-4); }
 .ds-class-weights__starters .ds-button { height: auto; padding: 0; min-width: 0; }
@@ -986,6 +988,11 @@
 .ds-responsive-sheet > * > * { flex-shrink: 0; }
 .ds-input[aria-invalid="true"] { border-color: var(--dcapal-destructive); }
 .ds-input-error { display: block; color: var(--dcapal-destructive); font-size: var(--dcapal-text-xs); }
+/* A message sits under its control, not under the label. */
+.ds-field--inline > .ds-input-error { grid-column: 2; }
+@media (max-width: 47.99rem) {
+  .ds-field--inline > .ds-input-error { grid-column: 1; }
+}
 
 /* Phone touch and typing comfort. Last in the file so it outranks the base sizes above. */
 @media (max-width: 47.99rem) {
@@ -1023,6 +1030,7 @@
 @media (forced-colors: active) {
   .ds-segmented-control__option:has(.ds-segmented-control__radio[data-checked]) { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .ds-radio-card-group__option:has(.ds-radio-card-group__radio[data-checked]), .ds-setup-wizard__pick[aria-pressed="true"] { border-color: Highlight; box-shadow: none; outline: var(--dcapal-border-width-strong) solid Highlight; }
+  .ds-workspace-nav__item[data-active="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .ds-radio-card-group__indicator { background: CanvasText; forced-color-adjust: none; }
   .ds-switch::after { background: CanvasText; }
   .ds-chart__swatch, .ds-asset-card__dot { border: var(--dcapal-border-width) solid CanvasText; forced-color-adjust: none; }

@@ -4025,3 +4025,60 @@ test("forced colours keep the selection visible", async ({ page }) => {
     );
   expect(new Set(fills).size).toBeGreaterThan(1);
 });
+
+/**
+ * GIVEN a proposal at a phone or desktop width
+ * WHEN it renders
+ * THEN exactly one of the table and the cards is mounted.
+ */
+test("proposed transactions mount one layout", async ({ page }) => {
+  await openStory(page, "Patterns / Invest", "Proposed transactions expanded");
+  await expect(
+    page.locator(".ds-transactions__cards, .ds-transactions__table")
+  ).toHaveCount(1);
+});
+
+/**
+ * GIVEN first use on a small tablet, and large text on a phone
+ * WHEN the overview renders
+ * THEN the page does not scroll sideways.
+ */
+test("narrow cards and large text do not widen the page", async ({ page }) => {
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await openStory(page, "Compositions / Portfolio overview", "First use");
+  await expect.poll(overflow).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openStory(
+    page,
+    "Compositions / Portfolio overview",
+    "Portfolio overview strategic"
+  );
+  await page.addStyleTag({ content: "html { font-size: 32px !important; }" });
+  await expect.poll(overflow).toBeLessThanOrEqual(0);
+});
+
+/**
+ * GIVEN the Add asset dialog on a desktop
+ * WHEN it shows a field error
+ * THEN the close button is at the dialog's edge and the message starts where
+ * its input does.
+ */
+test("add asset header and errors line up", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "storybook-mobile", "Desktop layout.");
+  await openStory(page, "Compositions / Add asset", "New Asset Edit");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Quantity").fill("abc");
+  const frame = (await dialog.boundingBox())!;
+  const close = (await dialog
+    .getByRole("button", { name: "Close dialog" })
+    .boundingBox())!;
+  expect(frame.x + frame.width - (close.x + close.width)).toBeLessThan(32);
+  const input = (await dialog.getByLabel("Quantity").boundingBox())!;
+  const message = (await dialog
+    .locator("#asset-quantity-error")
+    .boundingBox())!;
+  expect(Math.abs(message.x - input.x)).toBeLessThan(2);
+});

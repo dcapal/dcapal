@@ -163,7 +163,7 @@ export function InvestmentResult({
 }: InvestmentResultProps) {
   const headingId = React.useId();
   // A table where there is room for its columns, cards otherwise.
-  const layout = useMinWidth(32);
+  const layout = useMinWidth(38);
   const strategic = mode === "strategic";
   const groups = groupResultByClass(result);
 

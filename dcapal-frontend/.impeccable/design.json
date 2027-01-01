@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2027-01-01T20:53:55.627387+00:00",
+  "generatedAt": "2027-01-01T22:45:04.858578+00:00",
   "title": "Design System: DcaPal",
   "extensions": {
     "colorMeta": {
@@ -613,6 +613,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "20c6ed979c9567669886b7a228803f2bac0bcbdb21e1ac8e2475c2eaf864fd6e"
+    "digest": "9c9c85dedb4d7955a473bd2fb88ce63111117b189ed6dffd3a4366da272ddcae"
   }
 }

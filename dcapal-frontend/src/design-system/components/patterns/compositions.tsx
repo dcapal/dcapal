@@ -927,7 +927,7 @@ export function AddAssetComposition({
       className="ds-add-asset-overlay__search"
       aria-label="Search assets"
     >
-      <div className="ds-add-asset-page__search-heading">
+      <div className="ds-add-asset-overlay__search-heading">
         <h2>Find an asset</h2>
         <p>Search by name or ticker, then review it before adding.</p>
       </div>
@@ -1080,15 +1080,13 @@ export function AddAssetComposition({
         <Dialog open={overlayOpen} onOpenChange={handleOverlayOpenChange}>
           <DialogContent className="ds-add-asset-dialog">
             <DialogHeader>
-              <div className="ds-add-asset-overlay__header">
-                <div>
-                  <DialogTitle>Add an asset</DialogTitle>
-                  <DialogDescription>
-                    Search for an investment to add to {portfolio.label}.
-                  </DialogDescription>
-                </div>
-                <DialogCloseButton />
+              <div>
+                <DialogTitle>Add an asset</DialogTitle>
+                <DialogDescription>
+                  Search for an investment to add to {portfolio.label}.
+                </DialogDescription>
               </div>
+              <DialogCloseButton />
             </DialogHeader>
             <div className="ds-add-asset-overlay__body">
               {searchPane}
