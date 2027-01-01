@@ -1,5 +1,6 @@
 import * as React from "react";
 import { formatPriceForInput } from "../../../utils/precision";
+import { cn } from "../../lib/cn";
 import {
   ArrowLeft,
   ArrowRight,
@@ -234,7 +235,10 @@ function primaryPortfolioAsset(
 }
 
 function portfolioDailyChangeRate(portfolio: CompositionPortfolio) {
-  const match = portfolio.dayChange.match(/\(([+-]?\d+(?:\.\d+)?)%\)/);
+  // Money labels may write a loss with the typographic minus sign.
+  const match = portfolio.dayChange
+    .replace(/−/g, "-")
+    .match(/\(([+-]?\d+(?:\.\d+)?)%\)/);
   return match ? Number(match[1]) / 100 : 0;
 }
 
@@ -495,6 +499,12 @@ export function PortfolioOverviewComposition({
         firstHolding.currency
       )} (${firstHoldingChangePercent >= 0 ? "+" : ""}${firstHoldingChangePercent.toFixed(2)}%)`
     : "—";
+  // Gain or loss direction of the day change shown by the overview summaries.
+  const dayChangeSign = Math.sign(
+    isFirstUse ? firstHoldingChange : portfolioDailyChangeRate(portfolio)
+  );
+  const dayChangeTrend =
+    dayChangeSign > 0 ? "positive" : dayChangeSign < 0 ? "negative" : "neutral";
 
   // The table follows the Portfolio's allocation method; it has no mode switch.
   const collectionProps = {
@@ -610,15 +620,7 @@ export function PortfolioOverviewComposition({
                   ? "Since previous close · fixture estimate"
                   : "Since previous close"
                 : "Available after your first asset",
-              trend: hasFirstAsset
-                ? isFirstUse
-                  ? firstHoldingChange < 0
-                    ? "negative"
-                    : firstHoldingChange > 0
-                      ? "positive"
-                      : "neutral"
-                  : "positive"
-                : undefined,
+              trend: hasFirstAsset ? dayChangeTrend : undefined,
             }}
             placeholder={!hasFirstAsset}
           />
@@ -643,7 +645,13 @@ export function PortfolioOverviewComposition({
                   : portfolio.currentValue
                 : "—"}
             </strong>
-            <span className="ds-overview-mobile-summary__change">
+            <span
+              className={cn(
+                "ds-overview-mobile-summary__change",
+                hasFirstAsset &&
+                  `ds-overview-mobile-summary__change--${dayChangeTrend}`
+              )}
+            >
               {hasFirstAsset
                 ? isFirstUse
                   ? firstHoldingChangeLabel

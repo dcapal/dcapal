@@ -369,6 +369,109 @@ test.describe("Storybook journey smoke", () => {
   }
 });
 
+/**
+ * GIVEN a segmented control story of each layout,
+ * WHEN a keyboard user tabs into it,
+ * THEN the focused option shows a solid focus ring.
+ */
+test("segmented controls show a keyboard focus ring", async ({ page }) => {
+  for (const name of ["Segmented Controls", "Segmented Control Block"]) {
+    const storyId = await findStory(page, "UI / Primitives", name);
+    await page.goto(`/iframe.html?id=${storyId}&viewMode=story`);
+    await expect(page.getByRole("radiogroup")).toBeVisible();
+    await page.keyboard.press("Tab");
+
+    const option = page.locator(
+      ".ds-segmented-control__option:has(:focus-visible)"
+    );
+    await expect(option).toHaveCSS("outline-style", "solid");
+    await expect(option).toHaveCSS("outline-width", "2px");
+  }
+});
+
+/**
+ * GIVEN the portfolio index with a falling, a losing and a flat Portfolio,
+ * WHEN it renders,
+ * THEN losses use the destructive colour, gains the success colour and flat
+ * figures neither, and the page has no accessibility violations.
+ */
+test("portfolio index colours each figure by its sign", async ({ page }) => {
+  const storyId = await findStory(
+    page,
+    "Patterns / Portfolio",
+    "My Portfolios With Loss"
+  );
+  await page.goto(`/iframe.html?id=${storyId}&viewMode=story`);
+  await page.waitForLoadState("networkidle");
+
+  const loss = page.locator(".ds-portfolio-summary-card__negative");
+  await expect(loss).toHaveText([
+    "−€418.30 (−0.33%)",
+    "−€2,104.60",
+    "(−3.87%)",
+  ]);
+  await expect(page.getByText("€0.00 (0.00%)")).not.toHaveClass(
+    /positive|negative/
+  );
+
+  const results = await new AxeBuilder({ page })
+    .include("#storybook-root")
+    .analyze();
+  expect(results.violations).toEqual([]);
+});
+
+/**
+ * GIVEN the populated portfolio index,
+ * WHEN a user points at a card's figures, tabs to its link or opens its icon
+ * picker,
+ * THEN the link is named after the Portfolio alone, covers the figures, rings
+ * the card on focus and leaves the icon picker clickable.
+ */
+test("portfolio card is one link that leaves its figures readable", async ({
+  page,
+}) => {
+  const storyId = await findStory(
+    page,
+    "Patterns / Portfolio",
+    "My Portfolios Populated"
+  );
+  await page.goto(`/iframe.html?id=${storyId}&viewMode=story`);
+
+  const link = page.getByRole("link", { name: "Core portfolio", exact: true });
+  await expect(link).toHaveText("Core portfolio");
+
+  const currentValue = page.getByText("€124,680.75");
+  await currentValue.scrollIntoViewIfNeeded();
+  const currentValueBox = await currentValue.boundingBox();
+  if (!currentValueBox) throw new Error("The current value is not rendered");
+  const clickTargetText = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x, y)?.textContent?.trim(),
+    [
+      currentValueBox.x + currentValueBox.width / 2,
+      currentValueBox.y + currentValueBox.height / 2,
+    ]
+  );
+  expect(clickTargetText).toBe("Core portfolio");
+
+  // Reach the link from the keyboard so that the focus ring is drawn.
+  await expect(async () => {
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused({ timeout: 100 });
+  }).toPass();
+  expect(
+    await link.evaluate(
+      (element) => getComputedStyle(element, "::after").outlineStyle
+    )
+  ).toBe("solid");
+
+  await page
+    .getByRole("button", { name: "Customize icon for Core portfolio" })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "Portfolio icon choices" })
+  ).toBeVisible();
+});
+
 test("new asset edit keeps select labels and popup geometry aligned", async ({
   page,
 }) => {

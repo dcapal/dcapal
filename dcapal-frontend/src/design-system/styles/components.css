@@ -174,7 +174,9 @@
 .ds-metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--dcapal-space-4); }
 .ds-overview-mobile-summary { display: none; }
 .ds-overview-mobile-summary__value { display: block; margin-top: var(--dcapal-space-1); font-size: var(--dcapal-text-2xl); font-variant-numeric: tabular-nums; line-height: var(--dcapal-leading-tight); }
-.ds-overview-mobile-summary__change { display: block; margin-top: var(--dcapal-space-2); color: var(--dcapal-success); font-size: var(--dcapal-text-sm); font-weight: var(--dcapal-font-weight-medium); }
+.ds-overview-mobile-summary__change { display: block; margin-top: var(--dcapal-space-2); font-size: var(--dcapal-text-sm); font-weight: var(--dcapal-font-weight-medium); }
+.ds-overview-mobile-summary__change--positive { color: var(--dcapal-success); }
+.ds-overview-mobile-summary__change--negative { color: var(--dcapal-destructive); }
 .ds-overview-mobile-summary__change span { color: var(--dcapal-foreground-muted); font-weight: var(--dcapal-font-weight-regular); }
 .ds-overview-mobile-summary__cash { display: flex; align-items: center; justify-content: space-between; margin-top: var(--dcapal-space-4); padding-top: var(--dcapal-space-3); border-top: var(--dcapal-border-width) solid var(--dcapal-border); color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); }
 .ds-overview-mobile-summary__cash strong { color: var(--dcapal-foreground); font-size: var(--dcapal-text-sm); font-variant-numeric: tabular-nums; }
@@ -328,6 +330,11 @@
 .ds-settings-allocation-method { grid-template-columns: 1fr; gap: var(--dcapal-space-3); overflow: visible; border: 0; border-radius: 0; }
 .ds-settings-allocation-method .ds-segmented-control__option { justify-content: flex-start; border: var(--dcapal-border-width) solid var(--dcapal-border); border-radius: var(--dcapal-radius-md); }
 .ds-settings-allocation-method .ds-segmented-control__option:last-child { border-right: var(--dcapal-border-width) solid var(--dcapal-border); }
+/* Keyboard focus ring for every segmented variant, inset so the clipping container cannot hide it. */
+.ds-segmented-control__option:has(:focus-visible), .ds-segmented-options > label:has(:focus-visible) { outline: var(--dcapal-focus-ring-width) solid var(--dcapal-primary); outline-offset: calc(-1 * var(--dcapal-focus-ring-width)); }
+.ds-segmented-control__option:first-child:has(:focus-visible), .ds-segmented-options > label:first-child:has(:focus-visible) { border-start-start-radius: calc(var(--dcapal-radius-md) - var(--dcapal-border-width)); border-end-start-radius: calc(var(--dcapal-radius-md) - var(--dcapal-border-width)); }
+.ds-segmented-control__option:last-child:has(:focus-visible), .ds-segmented-options > label:last-child:has(:focus-visible) { border-start-end-radius: calc(var(--dcapal-radius-md) - var(--dcapal-border-width)); border-end-end-radius: calc(var(--dcapal-radius-md) - var(--dcapal-border-width)); }
+.ds-settings-allocation-method .ds-segmented-control__option:has(:focus-visible) { outline-offset: var(--dcapal-focus-ring-offset); }
 .ds-settings-dialog { width: min(100%, var(--dcapal-dialog-width-sm)); }
 .ds-strategic-dialog { width: min(100%, var(--dcapal-dialog-width-wide)); }
 .ds-allocation-note { display: inline-flex; align-items: center; gap: var(--dcapal-space-2); }
@@ -429,8 +436,12 @@
 .ds-portfolio-summary-card { position: relative; }
 .ds-portfolio-summary-card:hover { border-color: var(--dcapal-border-strong); }
 .ds-portfolio-summary-card__content { display: grid; gap: var(--dcapal-space-5); }
-.ds-portfolio-summary-card__surface { display: grid; width: 100%; gap: var(--dcapal-space-5); color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
-.ds-portfolio-summary-card__surface:focus-visible, .ds-workspace-nav__item:focus-visible { outline: var(--dcapal-focus-ring-width) solid var(--dcapal-primary); outline-offset: var(--dcapal-focus-ring-offset); }
+/* The link's overlay makes the whole card clickable and carries its focus ring. */
+.ds-portfolio-summary-card__link { color: inherit; text-decoration: none; }
+.ds-portfolio-summary-card__link::after { position: absolute; inset: 0; border-radius: var(--dcapal-radius-lg); content: ""; }
+.ds-portfolio-summary-card__link:focus-visible { outline: none; }
+.ds-portfolio-summary-card__link:focus-visible::after { outline: var(--dcapal-focus-ring-width) solid var(--dcapal-primary); outline-offset: var(--dcapal-focus-ring-offset); }
+.ds-workspace-nav__item:focus-visible { outline: var(--dcapal-focus-ring-width) solid var(--dcapal-primary); outline-offset: var(--dcapal-focus-ring-offset); }
 .ds-portfolio-summary-card__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--dcapal-space-4); }
 .ds-portfolio-summary-card__identity { display: flex; min-width: 0; align-items: flex-start; gap: var(--dcapal-space-3); padding-right: var(--dcapal-space-8); }
 .ds-portfolio-summary-card__icon { display: inline-grid; width: var(--dcapal-avatar-size-md); height: var(--dcapal-avatar-size-md); flex: none; place-items: center; border-radius: var(--dcapal-radius-md); background: var(--dcapal-primary-soft); color: var(--dcapal-primary); }
@@ -443,9 +454,10 @@
 .ds-portfolio-summary-card__metrics > div + div { border-left: var(--dcapal-border-width) solid var(--dcapal-border); padding-left: var(--dcapal-space-5); }
 .ds-portfolio-summary-card__metrics span, .ds-portfolio-summary-card__metrics small { color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-sm); }
 .ds-portfolio-summary-card__metrics strong { font-size: var(--dcapal-text-lg); font-variant-numeric: tabular-nums; }
-.ds-portfolio-summary-card__metrics em { color: var(--dcapal-success); font-size: var(--dcapal-text-sm); font-style: normal; font-variant-numeric: tabular-nums; }
+.ds-portfolio-summary-card__metrics em { font-size: var(--dcapal-text-sm); font-style: normal; font-variant-numeric: tabular-nums; }
 .ds-portfolio-summary-card__metrics small { font-size: var(--dcapal-text-xs); }
 .ds-portfolio-summary-card__positive { color: var(--dcapal-success); }
+.ds-portfolio-summary-card__negative { color: var(--dcapal-destructive); }
 .ds-portfolio-summary-card__footer { display: flex; align-items: center; gap: var(--dcapal-space-5); border-top: var(--dcapal-border-width) solid var(--dcapal-border); padding-top: var(--dcapal-space-4); color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-sm); }
 .ds-portfolio-summary-card__footer span { display: grid; gap: var(--dcapal-space-1); }
 .ds-portfolio-summary-card__footer strong { color: var(--dcapal-foreground); font-weight: var(--dcapal-font-weight-regular); }
@@ -591,7 +603,7 @@
   .ds-portfolio-index__step-icon { display: inline-grid; width: var(--dcapal-avatar-size-lg); height: var(--dcapal-avatar-size-lg); place-items: center; border-radius: var(--dcapal-round); background: var(--dcapal-primary-soft); color: var(--dcapal-foreground); }
   .ds-portfolio-index__step-icon svg { width: var(--dcapal-icon-size-lg); height: var(--dcapal-icon-size-lg); }
   .ds-portfolio-index__step-number { display: none; }
-  .ds-portfolio-summary-card__surface { gap: var(--dcapal-space-4); }
+  .ds-portfolio-summary-card__content { gap: var(--dcapal-space-4); }
   .ds-portfolio-summary-card__menu { top: var(--dcapal-space-3); right: var(--dcapal-space-3); }
   .ds-portfolio-summary-card__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--dcapal-space-4); }
   .ds-portfolio-summary-card__metrics > div + div { border-left: 0; padding-left: 0; }
@@ -860,7 +872,7 @@
 .ds-table-options-sheet .ds-table-options-sheet__section { display: grid; gap: var(--dcapal-space-2); }
 .ds-table-options-sheet .ds-table-options-sheet__sort { display: flex; flex-direction: row; align-items: flex-end; gap: var(--dcapal-space-2); }
 .ds-asset-collection__sort-field { display: grid; flex: 1; gap: var(--dcapal-space-1); color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); }
-.ds-asset-collection__sort-select { min-height: var(--dcapal-control-height-md); padding-inline: var(--dcapal-space-3); border: var(--dcapal-border-width) solid var(--dcapal-border); border-radius: var(--dcapal-radius-md); background: var(--dcapal-surface); color: var(--dcapal-foreground); font: inherit; font-size: var(--dcapal-text-sm); }
+.ds-asset-collection__sort-select { min-height: var(--dcapal-control-height-md); padding-inline: var(--dcapal-space-3); border: var(--dcapal-border-width) solid var(--dcapal-border-strong); border-radius: var(--dcapal-radius-md); background: var(--dcapal-surface); color: var(--dcapal-foreground); font: inherit; font-size: var(--dcapal-text-sm); }
 @media (max-width: 47.99rem) {
   /* Phones: the mode switch and sort live in the Table options drawer. */
   .ds-asset-collection__mode { display: none; }
