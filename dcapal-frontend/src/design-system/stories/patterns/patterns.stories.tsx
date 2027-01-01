@@ -16,7 +16,7 @@ import {
   portfolioSummaryFixtures,
   TopNavigation,
 } from "../../components/patterns";
-import { portfolioAssets } from "../../fixtures/portfolio";
+import { fixtureUserName, portfolioAssets } from "../../fixtures/portfolio";
 import { PortfolioIconPicker } from "../../components/patterns/portfolio-icon-picker";
 
 const workspacePortfolioFixtures = {
@@ -112,6 +112,7 @@ function PageActionsPreview({
 
   return (
     <PortfolioWorkspace
+      userName={fixtureUserName}
       portfolioName={portfolioOption.label}
       portfolioOptions={portfolioOptions}
       onPortfolioChange={setPortfolioId}
@@ -150,6 +151,7 @@ function PageActionsPreview({
 export const Shell: Story = {
   render: () => (
     <PortfolioWorkspace
+      userName={fixtureUserName}
       portfolioName="Core portfolio"
       portfolioOptions={portfolioOptions}
       selectedItem="overview"
@@ -190,6 +192,7 @@ export const Shell: Story = {
 export const ShellMobile: Story = {
   render: () => (
     <PortfolioWorkspace
+      userName={fixtureUserName}
       portfolioName="Core portfolio"
       portfolioOptions={portfolioOptions}
       selectedItem="overview"
@@ -210,11 +213,22 @@ export const ShellMobile: Story = {
   tags: ["!autodocs"],
 };
 
+/** With no signed-in investor, the top bar shows no name or avatar. */
+export const SignedOutShell: Story = {
+  render: () => (
+    <AppShell>
+      <PageHeader title="Core portfolio" description="As of 2 Aug 2026" />
+    </AppShell>
+  ),
+  tags: ["!autodocs"],
+};
+
 export const MyPortfoliosEmpty: Story = {
   render: () => (
     <AppShell
       navigation={
         <TopNavigation
+          userName={fixtureUserName}
           showPortfolioSelector={false}
           links={[
             { label: "My portfolios", href: "/allocate", active: true },
@@ -240,7 +254,11 @@ export const MyPortfoliosEmptyMobile: Story = {
   render: () => (
     <AppShell
       navigation={
-        <TopNavigation showPortfolioSelector={false} showMenu={false} />
+        <TopNavigation
+          userName={fixtureUserName}
+          showPortfolioSelector={false}
+          showMenu={false}
+        />
       }
       footer={<PortfolioFooter />}
     >
@@ -268,6 +286,7 @@ export const MyPortfoliosPopulated: Story = {
       <AppShell
         navigation={
           <TopNavigation
+            userName={fixtureUserName}
             showPortfolioSelector={false}
             links={[
               { label: "My portfolios", href: "/allocate", active: true },
@@ -300,7 +319,12 @@ export const MyPortfoliosPopulated: Story = {
 export const MyPortfoliosWithLoss: Story = {
   render: () => (
     <AppShell
-      navigation={<TopNavigation showPortfolioSelector={false} />}
+      navigation={
+        <TopNavigation
+          userName={fixtureUserName}
+          showPortfolioSelector={false}
+        />
+      }
       footer={<PortfolioFooter />}
     >
       <PortfolioIndex
@@ -336,7 +360,11 @@ export const MyPortfoliosPopulatedMobile: Story = {
   render: () => (
     <AppShell
       navigation={
-        <TopNavigation showPortfolioSelector={false} showMenu={false} />
+        <TopNavigation
+          userName={fixtureUserName}
+          showPortfolioSelector={false}
+          showMenu={false}
+        />
       }
       footer={<PortfolioFooter />}
     >
@@ -377,7 +405,11 @@ export const PortfolioSetup: Story = {
   render: () => (
     <AppShell
       navigation={
-        <TopNavigation showPortfolioSelector={false} showMenu={false} />
+        <TopNavigation
+          userName={fixtureUserName}
+          showPortfolioSelector={false}
+          showMenu={false}
+        />
       }
       footer={<PortfolioFooter />}
     >
@@ -394,7 +426,11 @@ export const PortfolioSetupMobile: Story = {
   render: () => (
     <AppShell
       navigation={
-        <TopNavigation showPortfolioSelector={false} showMenu={false} />
+        <TopNavigation
+          userName={fixtureUserName}
+          showPortfolioSelector={false}
+          showMenu={false}
+        />
       }
       footer={<PortfolioFooter />}
     >
@@ -420,6 +456,7 @@ export const PortfolioWorkspaceShell: Story = {
       ];
     return (
       <PortfolioWorkspace
+        userName={fixtureUserName}
         portfolioName={portfolio}
         portfolioOptions={portfolioOptions}
         onPortfolioChange={(value) =>
@@ -470,6 +507,7 @@ export const PortfolioWorkspaceShellMobile: Story = {
       ];
     return (
       <PortfolioWorkspace
+        userName={fixtureUserName}
         portfolioName={portfolio}
         portfolioOptions={portfolioOptions}
         onPortfolioChange={(value) =>

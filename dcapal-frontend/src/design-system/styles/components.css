@@ -190,9 +190,9 @@
 .ds-metric-card--compact .ds-card__content { padding: var(--dcapal-card-padding-compact); }
 .ds-metric-card--placeholder { border-style: dashed; background: var(--dcapal-surface-subtle); }
 .ds-metric-card--placeholder .ds-metric-card__value { color: var(--dcapal-foreground-muted); }
-.ds-metric-card__value--positive, .ds-asset-card__stat-value--success, .ds-status-success { color: var(--dcapal-success); }
-.ds-metric-card__value--negative, .ds-status-warning { color: var(--dcapal-destructive); }
-.ds-asset-card__stat-value--primary, .ds-status-primary { color: var(--dcapal-primary); }
+.ds-metric-card__value--positive, .ds-asset-card__stat-value--success { color: var(--dcapal-success); }
+.ds-metric-card__value--negative { color: var(--dcapal-destructive); }
+.ds-asset-card__stat-value--primary { color: var(--dcapal-primary); }
 .ds-asset-card__stat-value--warning { color: var(--dcapal-warning); }
 .ds-asset-card__dot { display: block; width: var(--dcapal-space-3); height: var(--dcapal-space-3); flex: none; margin-top: var(--dcapal-space-1); border-radius: var(--dcapal-round); background: var(--dcapal-asset-other); }
 .ds-asset-card__dot--equities { background: var(--dcapal-asset-equities); }
@@ -210,7 +210,6 @@
 .ds-asset-card__stat-label { color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); }
 .ds-asset-card__stat-value { overflow: hidden; font-size: var(--dcapal-text-sm); font-variant-numeric: tabular-nums; font-weight: var(--dcapal-font-weight-medium); text-overflow: ellipsis; white-space: nowrap; }
 .ds-asset-collection__cards { display: grid; gap: var(--dcapal-space-3); }
-.ds-asset-collection__table { display: none; }
 .ds-asset-collection__header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--dcapal-space-4); margin-bottom: var(--dcapal-space-3); }
 .ds-asset-collection__header > div:first-child { display: flex; min-width: 0; align-items: baseline; gap: var(--dcapal-space-2); }
 .ds-asset-collection__header-side { display: flex; flex: none; align-items: center; gap: var(--dcapal-space-3); }
@@ -284,6 +283,10 @@
 .ds-asset-dialog-identity > div { display: grid; flex: 1; min-width: 0; gap: var(--dcapal-space-1); }
 .ds-asset-dialog-identity > div > span { color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); }
 .ds-value-readonly { justify-self: end; color: var(--dcapal-foreground-muted); font-variant-numeric: tabular-nums; }
+/* Status colours follow the read-only rule so that they win over its muted text. */
+.ds-status-success { color: var(--dcapal-success); }
+.ds-status-warning { color: var(--dcapal-warning); }
+.ds-status-primary { color: var(--dcapal-primary); }
 .ds-add-asset-dialog { width: min(100%, var(--dcapal-dialog-width-md)); }
 .ds-edit-asset-dialog { width: min(100%, var(--dcapal-dialog-width-md)); }
 .ds-fees-dialog { width: min(100%, var(--dcapal-dialog-width-xs)); }
@@ -344,8 +347,6 @@
 .ds-allocation-note { display: inline-flex; align-items: center; gap: var(--dcapal-space-2); }
 
 @media (min-width: 48rem) {
-  .ds-asset-collection__cards { display: none; }
-  .ds-asset-collection__table { display: block; }
   .ds-portfolio-index__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ds-portfolio-index--empty > .ds-page-header { justify-content: center; padding-top: var(--dcapal-space-8); text-align: center; }
   .ds-portfolio-index--empty > .ds-page-header .ds-page-header__description { font-size: var(--dcapal-text-lg); }
@@ -376,6 +377,8 @@
   .ds-top-nav__portfolio svg { flex: none; }
   .ds-top-nav__links { display: none; }
   .ds-top-nav__user { margin-inline-start: auto; }
+  /* Without a named user, the menu button keeps the right edge by itself. */
+  .ds-top-nav__links + .ds-top-nav__menu { margin-inline-start: auto; }
   .ds-top-nav__user-name { display: none; }
   .ds-field--inline { grid-template-columns: 1fr; row-gap: var(--dcapal-space-2); }
   .ds-dialog-viewport { align-items: end; padding: var(--dcapal-space-4); }
@@ -938,7 +941,7 @@
 .ds-class-dialog-title { display: inline-flex; align-items: center; gap: var(--dcapal-space-3); }
 .ds-class-weights__starters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dcapal-space-4); }
 .ds-class-weights__starters .ds-button { height: auto; padding: 0; min-width: 0; }
-.ds-class-weights__bar { display: flex; height: calc(var(--dcapal-space-3) + var(--dcapal-space-1)); flex: none; overflow: hidden; border-radius: var(--dcapal-round); background: var(--dcapal-surface-emphasis); }
+.ds-class-weights__bar { display: flex; height: calc(var(--dcapal-space-3) + var(--dcapal-space-1)); flex: none; overflow: hidden; border-radius: var(--dcapal-radius-pill); background: var(--dcapal-surface-emphasis); }
 .ds-class-weights__bar > span { background: var(--ds-class-color); border-right: var(--dcapal-border-width) solid var(--dcapal-surface); }
 .ds-class-weights { overflow: hidden; border: var(--dcapal-border-width) solid var(--dcapal-border); border-radius: var(--dcapal-radius-lg); }
 .ds-class-weights__row { display: grid; grid-template-columns: minmax(0, 1fr) 8rem 9rem; align-items: center; column-gap: var(--dcapal-space-3); padding: var(--dcapal-space-2) var(--dcapal-space-4); border-bottom: var(--dcapal-border-width) solid var(--dcapal-border); border-left: var(--dcapal-space-1) solid var(--ds-class-color, transparent); }
@@ -992,9 +995,6 @@
 .ds-responsive-sheet > * > * { flex-shrink: 0; }
 .ds-input[aria-invalid="true"] { border-color: var(--dcapal-destructive); }
 .ds-weight-error { display: block; color: var(--dcapal-destructive); font-size: var(--dcapal-text-xs); }
-
-/* A collection laid out as cards only (narrow asides) never shows the table. */
-.ds-asset-collection--layout-cards .ds-asset-collection__cards { display: grid; }
 
 /* Phone touch and typing comfort. Last in the file so it outranks the base sizes above. */
 @media (max-width: 47.99rem) {

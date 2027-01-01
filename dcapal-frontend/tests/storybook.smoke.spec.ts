@@ -272,7 +272,7 @@ test.describe("Storybook journey smoke", () => {
         const table = page.locator(".ds-asset-collection__table");
         if (testInfo.project.name === "storybook-mobile") {
           await expect(cards).toBeVisible();
-          await expect(table).toBeHidden();
+          await expect(table).toHaveCount(0);
           // The overview presentation mirrors the overview table: mobile cards
           // omit quantity, price and cost basis, as the desktop columns do.
           await expect(cards.locator(".ds-asset-ticker-chip")).toHaveCount(5);
@@ -291,7 +291,7 @@ test.describe("Storybook journey smoke", () => {
             ).toBeGreaterThan(0);
           }
         } else {
-          await expect(cards).toBeHidden();
+          await expect(cards).toHaveCount(0);
           await expect(table).toBeVisible();
           // The overview table is a compact summary: it leads with value,
           // weight and drift and leaves quantity and cost basis to the
@@ -473,19 +473,25 @@ test("portfolio card is one link that leaves its figures readable", async ({
   ).toBeVisible();
 });
 
-test("new asset edit keeps select labels and popup geometry aligned", async ({
+/**
+ * GIVEN the Portfolio settings with their Drift band select
+ * WHEN the investor opens it and picks another band
+ * THEN the popup lines up with the trigger, sits above the page and the trigger
+ * shows the chosen band.
+ */
+test("drift band select keeps labels and popup geometry aligned", async ({
   page,
 }) => {
   const storyId = await findStory(
     page,
-    "Compositions / Add asset",
-    "New asset edit"
+    "Compositions / Portfolio settings",
+    "Settings strategic"
   );
   await page.goto(`/iframe.html?id=${encodeURIComponent(storyId)}`);
   await page.waitForLoadState("networkidle");
 
   const select = page.locator(".ds-select-trigger:visible").first();
-  await expect(select).toContainText("Default");
+  await expect(select).toContainText("±5 pp");
   await select.click();
   const popup = page.locator(".ds-select-popup:visible").last();
   await expect(popup).toBeVisible();
@@ -503,10 +509,10 @@ test("new asset edit keeps select labels and popup geometry aligned", async ({
   expect(popupZIndex).toBeGreaterThan(0);
   const tightOption = page
     .locator(".ds-select-item:visible")
-    .filter({ hasText: "Tight · ±2 pp" });
+    .filter({ hasText: "±2 pp" });
   await expect(tightOption).toBeVisible();
   await tightOption.click();
-  await expect(select).toContainText("Tight · ±2 pp");
+  await expect(select).toContainText("±2 pp");
   await page.keyboard.press("Escape");
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
@@ -2720,7 +2726,7 @@ test("phone and desktop layouts never overlap at the 48rem boundary", async ({
   await expect(header.getByRole("button", { name: "Invest" })).toBeVisible();
   await expect(pageActionsButton(page)).toBeHidden();
   await expect(page.locator(".ds-asset-collection__table")).toBeVisible();
-  await expect(page.locator(".ds-asset-collection__cards")).toBeHidden();
+  await expect(page.locator(".ds-asset-collection__cards")).toHaveCount(0);
   await page
     .getByRole("button", { name: /^Edit / })
     .first()
@@ -2735,7 +2741,7 @@ test("phone and desktop layouts never overlap at the 48rem boundary", async ({
     page.locator(".ds-page-header").getByRole("button", { name: "Add asset" })
   ).toBeHidden();
   await expect(page.locator(".ds-asset-collection__cards")).toBeVisible();
-  await expect(page.locator(".ds-asset-collection__table")).toBeHidden();
+  await expect(page.locator(".ds-asset-collection__table")).toHaveCount(0);
 });
 
 /** Asserts that no matched element has its text clipped by its own box. */
@@ -2891,9 +2897,9 @@ test.describe("Holdings surfaces share one asset collection", () => {
     /**
      * GIVEN a story that shows portfolio holdings in a fixed allocation mode
      * WHEN it renders on desktop or on a phone
-     * THEN it shows the shared PortfolioAssetCollection: the shared table
-     * (desktop) or shared cards (phone), with class group rows or cards in
-     * Strategic mode and none in Simple mode.
+     * THEN it shows the shared PortfolioAssetCollection: only the shared table
+     * (desktop) or only the shared cards (phone), with class group rows or
+     * cards in Strategic mode and none in Simple mode.
      */
     test(`${surface.title} / ${surface.name} uses the shared collection (${surface.mode})`, async ({
       page,
@@ -2920,7 +2926,7 @@ test.describe("Holdings surfaces share one asset collection", () => {
             group: ".ds-table__row--group",
           };
       await expect(layout.scope).toBeVisible();
-      await expect(layout.other).toBeHidden();
+      await expect(layout.other).toHaveCount(0);
       if (!cards) await expect(layout.scope).toHaveClass(/ds-table--assets/);
       await expect(layout.scope.locator(layout.asset).first()).toBeVisible();
       // Class groups exist in Strategic mode only.
@@ -3589,4 +3595,147 @@ test.describe("phone sizing", () => {
       }
     }
   });
+});
+
+/**
+ * GIVEN a phone, with every table that ever gets mounted being recorded
+ * WHEN a story with holdings renders for the first time
+ * THEN the cards are shown and the holdings table was never in the document.
+ */
+test("phones never mount the holdings table", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "storybook-mobile", "Mobile only.");
+  await page.addInitScript(() => {
+    const state = window as unknown as { hasMountedTable: boolean };
+    state.hasMountedTable = false;
+    const table = ".ds-asset-collection__table";
+    // Reads the added nodes, so a table removed again at once still counts.
+    new MutationObserver((records) => {
+      const added = records.flatMap((record) => [...record.addedNodes]);
+      const hasTable = added.some(
+        (node) =>
+          node instanceof Element &&
+          (node.matches(table) || node.querySelector(table) !== null)
+      );
+      if (hasTable) state.hasMountedTable = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await openStory(page, "Patterns / Portfolio", "Assets");
+  await expect(page.getByTestId("portfolio-asset-cards")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { hasMountedTable: boolean }).hasMountedTable
+    )
+  ).toBe(false);
+});
+
+/**
+ * GIVEN the Strategic holdings table, sorted by asset name with the Equities
+ * class collapsed
+ * WHEN the window narrows below 48rem and widens again without reloading
+ * THEN exactly one layout is mounted at each width, and the order and the
+ * collapsed class are the same in the table, the cards and the table again.
+ */
+test("sort and collapsed classes survive crossing 48rem", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === "storybook-mobile", "Desktop project.");
+  await openStory(page, "Patterns / Portfolio", "Assets Strategic");
+  const table = page.locator(".ds-asset-collection__table");
+  const cards = page.locator(".ds-asset-collection__cards");
+  const toggle = page.getByRole("button", { name: /Equities/ }).first();
+  const shownTickers = (layout: Locator) =>
+    layout.locator(".ds-asset-ticker-chip:visible").allInnerTexts();
+
+  const defaultOrder = await shownTickers(table);
+  await table.getByRole("button", { name: /^Asset/ }).click();
+  await expect(
+    table.getByRole("columnheader", { name: /^Asset/ })
+  ).toHaveAttribute("aria-sort", /ascending|descending/);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const chosenOrder = await shownTickers(table);
+  expect(chosenOrder).not.toEqual(defaultOrder);
+  await expect(cards).toHaveCount(0);
+
+  await page.setViewportSize({ width: 767, height: 900 });
+  await expect(cards).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(await shownTickers(cards)).toEqual(chosenOrder);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(table).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(await shownTickers(table)).toEqual(chosenOrder);
+});
+
+/**
+ * GIVEN the Add asset composition, where one Portfolio-wide Drift band applies
+ * WHEN a selected search result is shown for adding
+ * THEN the asset details offer a target weight and no drift band of their own.
+ */
+test("adding an asset offers no per-asset drift band", async ({ page }) => {
+  await openStory(page, "Compositions / Add asset", "New asset edit");
+  const details = page.getByRole("region", { name: "Asset details" });
+  await expect(details.getByLabel("Target weight")).toBeVisible();
+  await expect(details.getByText("Drift band")).toHaveCount(0);
+  await expect(details.locator(".ds-select-trigger")).toHaveCount(0);
+});
+
+/**
+ * GIVEN the Edit asset dialog, whose Drift value is read-only text coloured by
+ * its drift status
+ * WHEN it reads as on target, over target or under target
+ * THEN it takes the success, warning or primary colour respectively, and not
+ * the muted colour of other read-only values.
+ */
+test("the drift value takes the colour of its status", async ({ page }) => {
+  await openStory(page, "Compositions / Edit and remove asset", "Edit Details");
+  await page.getByRole("button", { name: "Edit VWCE" }).click();
+  const drift = page.getByRole("dialog").locator('[class*="ds-status-"]');
+  await expect(drift).toHaveClass(/ds-status-success/);
+  // The fixtures hold no asset outside the band, so the other two statuses are
+  // set on the same element.
+  for (const status of ["success", "warning", "primary"]) {
+    const colors = await drift.evaluate((node, name) => {
+      node.setAttribute("class", `ds-value-readonly ds-status-${name}`);
+      const probe = node.parentElement!.appendChild(
+        document.createElement("span")
+      );
+      probe.style.color = `var(--dcapal-${name})`;
+      const expected = getComputedStyle(probe).color;
+      probe.remove();
+      return { actual: getComputedStyle(node).color, expected };
+    }, status);
+    expect(colors.actual, status).toBe(colors.expected);
+  }
+});
+
+/**
+ * GIVEN a shell without a signed-in investor, and one with the fixture
+ * investor
+ * WHEN each renders
+ * THEN only the second shows a name and avatar, and on phones the menu button
+ * keeps the right edge without them.
+ */
+test("the top bar shows a name and avatar only when given one", async ({
+  page,
+}, testInfo) => {
+  await openStory(page, "Patterns / Portfolio", "Signed Out Shell");
+  const bar = page.locator(".ds-top-nav");
+  await expect(bar).toBeVisible();
+  await expect(bar.locator(".ds-top-nav__user")).toHaveCount(0);
+  await expect(bar.locator(".ds-avatar")).toHaveCount(0);
+  if (testInfo.project.name === "storybook-mobile") {
+    const menu = await bar
+      .getByRole("button", { name: "Open navigation menu" })
+      .boundingBox();
+    const barBox = await bar.boundingBox();
+    const gutter = barBox!.x + barBox!.width - (menu!.x + menu!.width);
+    expect(gutter).toBeLessThanOrEqual(32);
+  }
+
+  await openStory(page, "Patterns / Portfolio", "Shell");
+  await expect(bar.locator(".ds-avatar")).toHaveText("AM");
 });

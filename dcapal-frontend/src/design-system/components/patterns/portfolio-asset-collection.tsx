@@ -22,6 +22,7 @@ import {
   usePortfolioAssetViewState,
   type PortfolioAssetMode,
 } from "./use-portfolio-asset-view";
+import { useNarrowViewport } from "./use-narrow-viewport";
 
 export interface PortfolioAssetCollectionProps {
   assets: readonly PortfolioAsset[];
@@ -62,6 +63,7 @@ export interface PortfolioAssetCollectionProps {
   defaultSort?: PortfolioAssetSort;
   /**
    * `responsive` (default) shows a table from 48rem and cards below it.
+   * Only the shown layout is mounted.
    * `cards` always shows the shared cards, for narrow containers such as a
    * side card that cannot fit the table at any viewport width.
    */
@@ -78,8 +80,9 @@ const defaultSubtitles: Record<PortfolioAssetMode, string> = {
 /**
  * The single place that shows portfolio assets. One normalized model feeds
  * a dense table on wide screens and equivalent cards on small screens, in
- * either Simple (flat) or Strategic (grouped by asset class) mode. Sorting
- * and collapsed classes are shared by both presentations.
+ * either Simple (flat) or Strategic (grouped by asset class) mode. One of the
+ * two is mounted at a time, and sorting and collapsed classes carry over when
+ * the viewport crosses from one to the other.
  */
 export function PortfolioAssetCollection({
   assets,
@@ -103,6 +106,8 @@ export function PortfolioAssetCollection({
   surface,
 }: PortfolioAssetCollectionProps) {
   const headingId = React.useId();
+  const isNarrow = useNarrowViewport();
+  const isCardLayout = layout === "cards" || isNarrow;
   const [uncontrolledMode, setUncontrolledMode] =
     React.useState<PortfolioAssetMode>(defaultMode);
   const mode = controlledMode ?? uncontrolledMode;
@@ -133,7 +138,7 @@ export function PortfolioAssetCollection({
     <DriftBandProvider bandPp={driftBandPp}>
       <section
         aria-labelledby={headingId}
-        className={`ds-asset-collection ds-asset-collection--${presentation} ds-asset-collection--layout-${layout}`}
+        className={`ds-asset-collection ds-asset-collection--${presentation}`}
         data-testid="portfolio-asset-collection"
         data-surface={surface}
         data-mode={mode}
@@ -189,52 +194,47 @@ export function PortfolioAssetCollection({
             title="No portfolio assets yet"
             description="Add an asset to start tracking your allocation."
           />
+        ) : isCardLayout ? (
+          <div
+            className="ds-asset-collection__cards"
+            data-testid="portfolio-asset-cards"
+          >
+            {mode === "strategic"
+              ? sortAssetGroups(summary.groups, view.sort).map((group) => (
+                  <PortfolioAssetGroupCard
+                    key={group.assetClass}
+                    group={group}
+                    presentation={presentation}
+                    expanded={!view.collapsedClasses.includes(group.assetClass)}
+                    onToggle={() => view.onToggleClass(group.assetClass)}
+                    onEdit={onEdit}
+                    onEditClass={onEditClass}
+                    onMenu={onMenu}
+                  />
+                ))
+              : sortAssetEntries(summary.entries, view.sort).map((entry) => (
+                  <PortfolioAssetCard
+                    key={entry.asset.id}
+                    entry={entry}
+                    presentation={presentation}
+                    onEdit={onEdit}
+                    onMenu={onMenu}
+                  />
+                ))}
+          </div>
         ) : (
-          <>
-            <div
-              className="ds-asset-collection__cards"
-              data-testid="portfolio-asset-cards"
-            >
-              {mode === "strategic"
-                ? sortAssetGroups(summary.groups, view.sort).map((group) => (
-                    <PortfolioAssetGroupCard
-                      key={group.assetClass}
-                      group={group}
-                      presentation={presentation}
-                      expanded={
-                        !view.collapsedClasses.includes(group.assetClass)
-                      }
-                      onToggle={() => view.onToggleClass(group.assetClass)}
-                      onEdit={onEdit}
-                      onEditClass={onEditClass}
-                      onMenu={onMenu}
-                    />
-                  ))
-                : sortAssetEntries(summary.entries, view.sort).map((entry) => (
-                    <PortfolioAssetCard
-                      key={entry.asset.id}
-                      entry={entry}
-                      presentation={presentation}
-                      onEdit={onEdit}
-                      onMenu={onMenu}
-                    />
-                  ))}
-            </div>
-            {layout === "cards" ? null : (
-              <div className="ds-asset-collection__table">
-                <PortfolioAssetTable
-                  assets={assets}
-                  mode={mode}
-                  presentation={presentation}
-                  view={view}
-                  targets={targets}
-                  onEdit={onEdit}
-                  onEditClass={onEditClass}
-                  onMenu={onMenu}
-                />
-              </div>
-            )}
-          </>
+          <div className="ds-asset-collection__table">
+            <PortfolioAssetTable
+              assets={assets}
+              mode={mode}
+              presentation={presentation}
+              view={view}
+              targets={targets}
+              onEdit={onEdit}
+              onEditClass={onEditClass}
+              onMenu={onMenu}
+            />
+          </div>
         )}
       </section>
     </DriftBandProvider>

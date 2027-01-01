@@ -154,7 +154,7 @@ function EmptyPortfolioIllustration() {
         width: "var(--dcapal-avatar-size-lg)",
         height: "var(--dcapal-avatar-size-lg)",
         placeItems: "center",
-        borderRadius: "var(--dcapal-radius-round)",
+        borderRadius: "var(--dcapal-round)",
         background: "var(--dcapal-primary-soft)",
         color: "var(--dcapal-primary)",
       }}
@@ -169,7 +169,7 @@ function EmptyPortfolioIllustration() {
           width: "var(--dcapal-avatar-size-sm)",
           height: "var(--dcapal-avatar-size-sm)",
           placeItems: "center",
-          borderRadius: "var(--dcapal-radius-round)",
+          borderRadius: "var(--dcapal-round)",
           background: "var(--dcapal-surface)",
         }}
       >

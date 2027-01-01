@@ -92,6 +92,7 @@ import {
 } from "../ui";
 import {
   assetClassLabels,
+  fixtureUserName,
   formatAssetClass,
   formatCurrency,
   portfolioAssets,
@@ -296,6 +297,7 @@ export function PortfolioCompositionShell({
 
   return (
     <PortfolioWorkspace
+      userName={fixtureUserName}
       portfolioName={portfolio.label}
       portfolioOptions={compositionPortfolioOptions}
       onPortfolioChange={onPortfolioChange}
@@ -307,12 +309,6 @@ export function PortfolioCompositionShell({
     </PortfolioWorkspace>
   );
 }
-
-const driftBandLabels = {
-  default: "Default · ±5 pp",
-  tight: "Tight · ±2 pp",
-  wide: "Wide · ±10 pp",
-} as const;
 
 const transactionFeeLabels = {
   portfolio: "Default",
@@ -1045,24 +1041,6 @@ export function AddAssetComposition({
                 />
               </Field>
             )}
-            <Field>
-              <FieldLabel>Drift band</FieldLabel>
-              <Select defaultValue="default">
-                <SelectTrigger>
-                  <SelectValue>
-                    {(value) =>
-                      driftBandLabels[value as keyof typeof driftBandLabels] ??
-                      String(value ?? "")
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">Default · ±5 pp</SelectItem>
-                  <SelectItem value="tight">Tight · ±2 pp</SelectItem>
-                  <SelectItem value="wide">Wide · ±10 pp</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
             <Field>
               <FieldLabel>Transaction fees</FieldLabel>
               <FeeConfigurationSummary

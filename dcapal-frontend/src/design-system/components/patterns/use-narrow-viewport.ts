@@ -22,7 +22,11 @@ function subscribe(callback: () => void) {
   };
 }
 
-/** Whether the viewport is phone-sized, where overlays render as drawers. */
+/**
+ * Whether the viewport is phone-sized, where overlays render as drawers and
+ * holdings as cards. Already correct on the first client render; only server
+ * rendering assumes a wide viewport.
+ */
 export function useNarrowViewport(): boolean {
   return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
 }

@@ -19,6 +19,8 @@ export type {
 
 export interface PortfolioWorkspaceProps {
   portfolioName: string;
+  /** The signed-in investor, shown in the top bar when given. */
+  userName?: string;
   asOf?: string;
   backHref?: string;
   onBack?: () => void;
@@ -97,6 +99,7 @@ const defaultGroups: PortfolioWorkspaceNavGroup[] = [
  */
 export function PortfolioWorkspace({
   portfolioName,
+  userName,
   asOf = "As of 2 Aug 2026",
   backHref = "/allocate",
   onBack,
@@ -124,6 +127,7 @@ export function PortfolioWorkspace({
   return (
     <div className="dcapal-theme ds-portfolio-workspace">
       <TopNavigation
+        userName={userName}
         showPortfolioSelector={portfolioOptions.length > 0}
         portfolioName={portfolioName}
         portfolioOptions={portfolioOptions}
