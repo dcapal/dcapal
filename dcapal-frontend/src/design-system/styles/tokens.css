@@ -102,6 +102,8 @@
   --dcapal-control-height-sm: 2rem;
   --dcapal-control-height-md: 2.5rem;
   --dcapal-control-height-lg: 3rem;
+  /* Smallest comfortable thumb target on phones (44px). */
+  --dcapal-touch-target: 2.75rem;
   --dcapal-icon-size-sm: 1rem;
   --dcapal-icon-size-md: 1.25rem;
   --dcapal-icon-size-lg: 1.5rem;

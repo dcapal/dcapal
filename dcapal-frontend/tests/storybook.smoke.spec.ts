@@ -2978,7 +2978,7 @@ test.describe("Holdings surfaces share one asset collection", () => {
 });
 
 /** One non-empty text a live status showed, and which status node showed it. */
-type StatusEntry = { text: string; node: number };
+type StatusEntry = { text: string; nodeIndex: number };
 
 /**
  * Starts logging every text the page's statuses show from now on, so that a
@@ -2994,9 +2994,9 @@ async function recordStatusTexts(page: Page) {
         const text = status.textContent?.trim();
         if (!text) continue;
         if (!nodes.includes(status)) nodes.push(status);
-        const node = nodes.indexOf(status);
-        const last = log.filter((entry) => entry.node === node).pop();
-        if (last?.text !== text) log.push({ text, node });
+        const nodeIndex = nodes.indexOf(status);
+        const last = log.filter((entry) => entry.nodeIndex === nodeIndex).pop();
+        if (last?.text !== text) log.push({ text, nodeIndex });
       }
     }).observe(document.body, {
       childList: true,
@@ -3162,7 +3162,7 @@ test.describe("accessibility cues and announcements", () => {
       .poll(async () => (await statusLog(page)).map((entry) => entry.text))
       .toEqual(["Calculating your proposal", "Proposal ready"]);
     const [loading, ready] = await statusLog(page);
-    expect(ready.node).toBe(loading.node);
+    expect(ready.nodeIndex).toBe(loading.nodeIndex);
     await expect(page.getByRole("status")).toHaveCount(1);
   });
 
@@ -3186,7 +3186,7 @@ test.describe("accessibility cues and announcements", () => {
       .poll(async () => (await statusLog(page)).map((entry) => entry.text))
       .toEqual(["Calculating your proposal", title]);
     const [loading, outcome] = await statusLog(page);
-    expect(outcome.node).toBe(loading.node);
+    expect(outcome.nodeIndex).toBe(loading.nodeIndex);
     await expect(page.getByRole("status")).toHaveCount(1);
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await expect(
@@ -3325,5 +3325,268 @@ test.describe("accessibility cues and announcements", () => {
     await expect(page.getByRole("status")).toHaveText("Loading chart");
     await expectNoHorizontalOverflow(page);
     await expectNoComponentViolations(page);
+  });
+});
+
+/** Computed value of one CSS property, optionally of a pseudo-element. */
+function styleOf(
+  locator: Locator,
+  property: "animation-name" | "transition-property" | "font-size",
+  pseudoElement?: "::after"
+) {
+  return locator.evaluate(
+    (node, [name, pseudo]) =>
+      getComputedStyle(node, pseudo || null).getPropertyValue(name!),
+    [property, pseudoElement ?? ""]
+  );
+}
+
+test.describe("motion preferences", () => {
+  /**
+   * GIVEN a loading skeleton and a switch
+   * WHEN the reader has not asked for reduced motion, and then has
+   * THEN the skeleton stops pulsing and the switch thumb stops sliding, while
+   * colour transitions and the switch state change keep working.
+   */
+  test("reduced motion stills the skeleton and switch but keeps colour changes", async ({
+    page,
+  }) => {
+    await openStory(page, "UI / Primitives", "Feedback");
+    const skeleton = page.locator(".ds-skeleton").first();
+    expect(await styleOf(skeleton, "animation-name")).toBe("ds-pulse");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await styleOf(skeleton, "animation-name")).toBe("none");
+
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await openStory(page, "UI / Primitives", "Form states");
+    const toggle = page.getByRole("switch", { name: "Enable alerts" });
+    expect(await styleOf(toggle, "transition-property", "::after")).toBe(
+      "transform"
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await styleOf(toggle, "transition-property", "::after")).toBe(
+      "none"
+    );
+
+    const checked = await toggle.getAttribute("aria-checked");
+    await toggle.click();
+    await expect(toggle).not.toHaveAttribute("aria-checked", checked!);
+    await openStory(page, "UI / Primitives", "Button states");
+    expect(
+      await styleOf(page.locator(".ds-button").first(), "transition-property")
+    ).toContain("background-color");
+  });
+
+  /**
+   * GIVEN the expandable rows and cards of a Strategic proposal and holdings
+   * WHEN the reader asks for reduced motion
+   * THEN their chevrons turn without a transition.
+   */
+  test("reduced motion turns disclosure chevrons without animating", async ({
+    page,
+  }, testInfo) => {
+    const isMobile = testInfo.project.name === "storybook-mobile";
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openStory(
+      page,
+      "Compositions / Invest",
+      isMobile ? "Proposal add money mobile" : "Proposal add money"
+    );
+    const transaction = page
+      .locator(".ds-transaction-toggle svg")
+      .locator("visible=true")
+      .first();
+    await expect(transaction).toBeVisible();
+    expect(await styleOf(transaction, "transition-property")).toBe("none");
+
+    await openStory(
+      page,
+      "Compositions / Portfolio overview",
+      isMobile
+        ? "Portfolio overview strategic mobile"
+        : "Portfolio overview strategic"
+    );
+    const group = page
+      .locator(
+        isMobile ? ".ds-asset-group-card__toggle svg" : ".ds-table__toggle svg"
+      )
+      .first();
+    await expect(group).toBeVisible();
+    expect(await styleOf(group, "transition-property")).toBe("none");
+  });
+});
+
+test.describe("layout width", () => {
+  /**
+   * GIVEN a desktop holdings table wider than its wrapper, with screen-reader
+   * text inside its cells
+   * WHEN the page is measured and the table is then scrolled to its end
+   * THEN only the table wrapper scrolls sideways, never the page, and the
+   * wrapper's hidden-columns flag follows its scroll position.
+   */
+  // The overview table only outgrows its wrapper on a narrower desktop.
+  for (const [title, name, width] of [
+    ["Compositions / Edit and remove asset", "Edit details", 1280],
+    ["Compositions / Portfolio overview", "Populated", 800],
+  ] as const) {
+    test(`holdings table never scrolls the page sideways: ${name}`, async ({
+      page,
+    }, testInfo) => {
+      test.skip(
+        testInfo.project.name === "storybook-mobile",
+        "Desktop only: phones show cards."
+      );
+      await page.setViewportSize({ width, height: 720 });
+      await openStory(page, title, name);
+      const wrap = page.locator(".ds-table-wrap").first();
+      await expect(wrap).toBeVisible();
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth
+        )
+      ).toBeLessThanOrEqual(0);
+
+      // The scroll range comes from the table alone, not from hidden text.
+      expect(
+        await wrap.evaluate((node) => {
+          const table = node.querySelector("table")!;
+          return (
+            node.scrollWidth - Math.max(table.offsetWidth, node.clientWidth)
+          );
+        })
+      ).toBeLessThanOrEqual(1);
+      await expect(wrap).toHaveAttribute("data-overflow-end", "true");
+      await wrap.evaluate((node) => (node.scrollLeft = node.scrollWidth));
+      await expect(wrap).not.toHaveAttribute("data-overflow-end", "true");
+    });
+  }
+
+  /**
+   * GIVEN a 320px phone and a Portfolio with a long name
+   * WHEN the top bar renders the brand, portfolio selector, avatar and menu
+   * THEN every item stays inside the bar's gutters without overlapping, and
+   * the menu button keeps its size.
+   */
+  test("top bar fits a 320px phone", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "storybook-mobile", "Phone only.");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await openStory(page, "Compositions / Portfolio overview", "Populated");
+    const bar = page.locator(".ds-top-nav");
+    await bar
+      .locator(".ds-top-nav__portfolio span")
+      .evaluate((node) => (node.textContent = "Retirement and long-term pot"));
+
+    const boxes = await bar.evaluate((node) =>
+      Array.from(node.children)
+        .map((child) => child.getBoundingClientRect())
+        .filter((box) => box.width > 0)
+        .map((box) => ({ left: box.left, right: box.right }))
+    );
+    const gutter = await bar.evaluate((node) =>
+      parseFloat(getComputedStyle(node).paddingRight)
+    );
+    expect(boxes).toHaveLength(4);
+    boxes.forEach((box, index) => {
+      expect(box.left).toBeGreaterThanOrEqual(
+        index === 0 ? gutter : boxes[index - 1].right
+      );
+      expect(box.right).toBeLessThanOrEqual(320 - gutter + 0.5);
+    });
+    const menu = await bar
+      .getByRole("button", { name: "Open navigation menu" })
+      .boundingBox();
+    expect(menu!.width).toBeGreaterThanOrEqual(44);
+  });
+});
+
+test.describe("phone sizing", () => {
+  test.beforeEach(({}, testInfo) => {
+    test.skip(testInfo.project.name !== "storybook-mobile", "Phone only.");
+  });
+
+  /**
+   * GIVEN the holdings cards on a phone
+   * WHEN the investor reaches for a card's Edit or More actions button
+   * THEN each button is at least 44px (2.75rem) in both directions.
+   */
+  test("asset card icon buttons are thumb sized", async ({ page }) => {
+    await openStory(page, "Patterns / Portfolio", "Assets mobile");
+    await expect(
+      page.getByRole("button", { name: /^More actions for/ }).first()
+    ).toBeVisible();
+    const buttons = page.locator(".ds-asset-card__trailing > .ds-icon-button");
+    await expect(buttons.first()).toBeVisible();
+    for (const button of await buttons.all()) {
+      const box = await button.boundingBox();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  /**
+   * GIVEN text fields, a textarea, select triggers and the card sort select on
+   * a phone
+   * WHEN one of them is about to take focus
+   * THEN its text is at least 16px, so iOS does not zoom the page.
+   */
+  test("form controls use 16px text", async ({ page }) => {
+    const expectLargeText = async (selector: string) => {
+      const controls = page.locator(selector).locator("visible=true");
+      await expect(controls.first()).toBeVisible();
+      for (const control of await controls.all()) {
+        expect(
+          parseFloat(await styleOf(control, "font-size"))
+        ).toBeGreaterThanOrEqual(16);
+      }
+    };
+    await openStory(page, "UI / Primitives", "Form states");
+    await expectLargeText(".ds-input");
+    await expectLargeText(".ds-textarea");
+
+    await openStory(page, "Compositions / Portfolio overview", "First use");
+    await expectLargeText(".ds-select-trigger");
+
+    await openStory(page, "Patterns / Portfolio", "Assets");
+    await page.getByRole("button", { name: "Table options" }).click();
+    await expectLargeText(".ds-asset-collection__sort-select");
+  });
+
+  /**
+   * GIVEN the narrow class weight fields on a 320px and a Pixel-sized phone
+   * WHEN the investor types 100, 12.5 or 33.33
+   * THEN the whole figure is visible inside the field at the 16px text size.
+   */
+  test("narrow weight fields show whole figures", async ({ page }) => {
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 800 });
+      await openStory(
+        page,
+        "Compositions / Portfolio settings",
+        "Set class weights mobile"
+      );
+      const input = page.locator(".ds-class-weights .ds-input").first();
+      await expect(input).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      for (const value of ["100", "12.5", "33.33"]) {
+        await input.fill(value);
+        const spare = await input.evaluate((node: HTMLInputElement) => {
+          const style = getComputedStyle(node);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          return (
+            node.offsetWidth -
+            parseFloat(style.borderLeftWidth) -
+            parseFloat(style.borderRightWidth) -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight) -
+            context.measureText(node.value).width
+          );
+        });
+        // A few pixels of slack keep a fallback font from clipping the figure.
+        expect(spare, `${value} at ${width}px`).toBeGreaterThanOrEqual(4);
+      }
+    }
   });
 });

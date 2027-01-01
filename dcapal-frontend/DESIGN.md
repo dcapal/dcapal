@@ -253,7 +253,9 @@ under active tabs, and 4px on the left edge of a holding card in its class color
 
 ## Components
 
-Precise and quiet: thin borders, small radii, short transitions (120ms).
+Precise and quiet: thin borders, small radii, short transitions (120ms). With
+reduced motion requested, skeletons stop pulsing and the switch thumb and
+disclosure chevrons change position at once; colour transitions stay.
 
 ### Buttons
 
@@ -283,6 +285,8 @@ The ghost variant sits flat on the canvas for onboarding.
 
 2.5rem tall, strong rule, paper background. Units such as `%` or `EUR` sit inside
 the control. Invalid fields get a destructive border and a small error message.
+On phones, inputs, textareas and select triggers use 1rem text so that focusing
+them does not zoom the page.
 
 ### Navigation
 
@@ -293,7 +297,8 @@ sit in the header on desktop and behind one floating button on phones.
 ### Holdings collection
 
 The single way to list holdings: grouped table on desktop, cards with a
-class-colored left edge on phones, with the same labels and actions.
+class-colored left edge on phones, with the same labels and actions. Card icon
+buttons grow to 2.75rem on phones.
 
 ### Drift reading
 
