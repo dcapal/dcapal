@@ -235,7 +235,10 @@ function primaryPortfolioAsset(
 }
 
 function portfolioDailyChangeRate(portfolio: CompositionPortfolio) {
-  const match = portfolio.dayChange.match(/\(([+-]?\d+(?:\.\d+)?)%\)/);
+  // Money labels may write a loss with the typographic minus sign.
+  const match = portfolio.dayChange
+    .replace(/−/g, "-")
+    .match(/\(([+-]?\d+(?:\.\d+)?)%\)/);
   return match ? Number(match[1]) / 100 : 0;
 }
 

@@ -414,8 +414,8 @@ test("portfolio index colours each figure by its sign", async ({ page }) => {
     /positive|negative/
   );
 
-  // The card link's "Open …" name omits its visible figures; that predates
-  // this check and is tracked apart from the colour contract.
+  // Skips a known gap outside the colour contract: the card link's "Open …"
+  // name omits its visible figures.
   const results = await new AxeBuilder({ page })
     .include("#storybook-root")
     .disableRules(["label-content-name-mismatch"])
