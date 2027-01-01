@@ -127,7 +127,8 @@
 .ds-dialog-footer { display: flex; justify-content: flex-end; gap: var(--dcapal-space-3); }
 .ds-dialog-footer > * { min-width: var(--dcapal-action-min-width); }
 
-.ds-table-wrap { overflow-x: auto; border: var(--dcapal-border-width) solid var(--dcapal-border); border-radius: var(--dcapal-radius-lg); background: var(--dcapal-surface); }
+/* Positioned so the screen-reader text inside cells scrolls with the table instead of widening the page. */
+.ds-table-wrap { position: relative; overflow-x: auto; border: var(--dcapal-border-width) solid var(--dcapal-border); border-radius: var(--dcapal-radius-lg); background: var(--dcapal-surface); }
 .ds-table { width: 100%; min-width: var(--dcapal-table-min-width); border-collapse: collapse; font-size: var(--dcapal-text-sm); }
 .ds-table th { height: var(--dcapal-table-row-height); padding: var(--dcapal-space-3) var(--dcapal-space-4); color: var(--dcapal-foreground-muted); font-size: var(--dcapal-text-xs); font-weight: var(--dcapal-font-weight-semibold); text-align: left; white-space: nowrap; }
 .ds-table td { height: var(--dcapal-table-row-height); padding: var(--dcapal-space-3) var(--dcapal-space-4); border-top: var(--dcapal-border-width) solid var(--dcapal-border); vertical-align: middle; }
@@ -370,7 +371,9 @@
   .ds-overview-header-actions__desktop { display: none; }
   .ds-page-header--overview .ds-overview-header-actions { margin-inline-start: auto; }
   .ds-top-nav { gap: var(--dcapal-space-2); }
-  .ds-top-nav__portfolio { max-width: min(12rem, 45vw); }
+  /* A long Portfolio name gives way, so the bar fits the narrowest phones. */
+  .ds-top-nav__portfolio { flex: 0 1 auto; max-width: min(12rem, 45vw); }
+  .ds-top-nav__portfolio svg { flex: none; }
   .ds-top-nav__links { display: none; }
   .ds-top-nav__user { margin-inline-start: auto; }
   .ds-top-nav__user-name { display: none; }
@@ -964,7 +967,7 @@
 .ds-weight-list > li[data-edited] { font-weight: var(--dcapal-font-weight-semibold); }
 .ds-weight-list__asset .ds-muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 47.99rem) {
-  .ds-class-weights__row { grid-template-columns: minmax(0, 1fr) 7rem; row-gap: var(--dcapal-space-1); padding-inline: var(--dcapal-space-3); }
+  .ds-class-weights__row { grid-template-columns: minmax(0, 1fr) 8rem; row-gap: var(--dcapal-space-1); padding-inline: var(--dcapal-space-3); }
   .ds-class-weights__row--head > :nth-child(3) { display: none; }
   .ds-class-weights__now { grid-column: 1 / -1; text-align: left; }
   /* Ticker chip and "before → after" share the first line; the absolute weight wraps beneath. */
@@ -992,3 +995,19 @@
 
 /* A collection laid out as cards only (narrow asides) never shows the table. */
 .ds-asset-collection--layout-cards .ds-asset-collection__cards { display: grid; }
+
+/* Phone touch and typing comfort. Last in the file so it outranks the base sizes above. */
+@media (max-width: 47.99rem) {
+  /* Card actions are thumb-sized. */
+  .ds-asset-card__trailing > .ds-icon-button { width: var(--dcapal-touch-target); min-height: var(--dcapal-touch-target); height: var(--dcapal-touch-target); }
+  /* The buttons' clear margins reach into the card padding, leaving the asset name its room. */
+  .ds-asset-card__trailing:has(> .ds-icon-button) { gap: 0; margin-inline-end: calc(-1 * var(--dcapal-space-3)); }
+  /* Form controls keep 16px text, so iOS does not zoom the page on focus. */
+  .ds-input, .ds-textarea, .ds-select-trigger, .ds-asset-collection__sort-select { font-size: var(--dcapal-text-md); }
+}
+
+/* Reduced motion: nothing pulses, slides or turns. States and colour transitions stay. */
+@media (prefers-reduced-motion: reduce) {
+  .ds-skeleton { animation: none; }
+  .ds-switch::after, .ds-transaction-toggle svg, .ds-table__toggle svg, .ds-asset-group-card__toggle svg { transition: none; }
+}

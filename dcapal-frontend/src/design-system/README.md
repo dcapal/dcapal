@@ -66,6 +66,16 @@ desktop is `min-width: 48rem`, and `useNarrowViewport` matches the phone query.
 At exactly 768px (48rem) only the desktop layout renders: header actions, no
 floating menu, the table instead of cards, dialogs instead of drawers.
 
+Phones also get 16px text in inputs, textareas and select triggers (iOS zooms the
+page on smaller ones), and `--dcapal-touch-target` (2.75rem) icon buttons on
+asset cards. The top bar fits 320px: a long Portfolio name truncates.
+
+### Motion
+
+Under `prefers-reduced-motion: reduce` the skeleton is static and the switch
+thumb and disclosure chevrons do not animate. Colour transitions stay. Any new
+animation or movement transition needs its own opt-out there.
+
 ### Page actions menu (phones)
 
 - `PortfolioWorkspace` takes `pageActions` (label, icon, `primary`, `disabled`,
