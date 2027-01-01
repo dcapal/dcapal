@@ -142,10 +142,17 @@ export function PortfolioAssetCollection({
         data-testid="portfolio-asset-collection"
         data-surface={surface}
         data-mode={mode}
+        data-focus-region
       >
         <header className="ds-asset-collection__header">
           <div>
-            <h2 className="ds-asset-collection__title" id={headingId}>
+            <h2
+              className="ds-asset-collection__title"
+              id={headingId}
+              // Takes focus when an overlay's opener is no longer on screen.
+              tabIndex={-1}
+              data-focus-fallback
+            >
               {title}
             </h2>
             {shownSubtitle ? (

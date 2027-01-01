@@ -326,6 +326,7 @@ function AssetRow({
         <TableCell className="ds-table__actions">
           {onEdit ? (
             <IconButton
+              data-edit-asset={asset.id}
               label={`Edit ${asset.ticker}`}
               variant="ghost"
               size="sm"
@@ -441,6 +442,7 @@ function GroupRow({
         <TableCell className="ds-table__actions">
           {onEditClass ? (
             <IconButton
+              data-edit-class={group.assetClass}
               label={`Edit ${group.label}`}
               variant="ghost"
               size="sm"

@@ -3646,13 +3646,15 @@ test("sort and collapsed classes survive crossing 48rem", async ({
   const shownTickers = (layout: Locator) =>
     layout.locator(".ds-asset-ticker-chip:visible").allInnerTexts();
 
-  const defaultOrder = await shownTickers(table);
-  await table.getByRole("button", { name: /^Asset/ }).click();
-  await expect(
-    table.getByRole("columnheader", { name: /^Asset/ })
-  ).toHaveAttribute("aria-sort", /ascending|descending/);
+  // Collapsed first, so both orders list the same assets and differ by sort.
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const defaultOrder = await shownTickers(table);
+  const assetHeader = table.getByRole("columnheader", { name: /^Asset/ });
+  const sortByName = assetHeader.getByRole("button");
+  await sortByName.click();
+  await sortByName.click();
+  await expect(assetHeader).toHaveAttribute("aria-sort", "descending");
   const chosenOrder = await shownTickers(table);
   expect(chosenOrder).not.toEqual(defaultOrder);
   await expect(cards).toHaveCount(0);
@@ -3667,8 +3669,71 @@ test("sort and collapsed classes survive crossing 48rem", async ({
   await expect(table).toBeVisible();
   await expect(cards).toHaveCount(0);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(assetHeader).toHaveAttribute("aria-sort", "descending");
   expect(await shownTickers(table)).toEqual(chosenOrder);
 });
+
+/** Asserts that focus settles, and stays, inside the open overlay. */
+async function expectFocusInOverlay(page: Page) {
+  const isInside = () =>
+    page.evaluate(
+      () => document.activeElement?.closest('[role="dialog"]') != null
+    );
+  await expect.poll(isInside).toBe(true);
+  // Late focus moves of the replaced overlay would land within this time.
+  await page.waitForTimeout(500);
+  expect(await isInside()).toBe(true);
+}
+
+const focusReturnCases = [
+  { story: "Populated", button: "Edit VWCE" },
+  { story: "Portfolio overview strategic", button: "Edit Equities" },
+];
+
+/**
+ * GIVEN the holdings table, with the edit dialog of an asset or an asset class
+ * open
+ * WHEN the window narrows below 48rem, optionally widens again, and the
+ * investor presses Escape
+ * THEN focus stays inside the overlay while it is open, and then lands on the
+ * button for the same asset or class in the layout now shown, not lost to the
+ * page.
+ */
+for (const { story, button } of focusReturnCases) {
+  for (const roundTrip of [false, true]) {
+    const crossing = roundTrip ? "a round trip over" : "crossing";
+    test(`${button} gets focus back after ${crossing} 48rem`, async ({
+      page,
+    }, testInfo) => {
+      test.skip(
+        testInfo.project.name === "storybook-mobile",
+        "Desktop project."
+      );
+      await openStory(page, "Compositions / Portfolio overview", story);
+      const table = page.locator(".ds-asset-collection__table");
+      const cards = page.locator(".ds-asset-collection__cards");
+      await table.getByRole("button", { name: button }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+
+      await page.setViewportSize({ width: 767, height: 900 });
+      await expect(page.locator(".ds-drawer-popup:visible")).toHaveCount(1);
+      await expect(cards).toHaveCount(1);
+      await expectFocusInOverlay(page);
+      if (roundTrip) {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await expect(page.locator(".ds-dialog-popup:visible")).toHaveCount(1);
+        await expect(table).toHaveCount(1);
+        await expectFocusInOverlay(page);
+      }
+
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(
+        (roundTrip ? table : cards).getByRole("button", { name: button })
+      ).toBeFocused();
+    });
+  }
+}
 
 /**
  * GIVEN the Add asset composition, where one Portfolio-wide Drift band applies
@@ -3738,4 +3803,11 @@ test("the top bar shows a name and avatar only when given one", async ({
 
   await openStory(page, "Patterns / Portfolio", "Shell");
   await expect(bar.locator(".ds-avatar")).toHaveText("AM");
+  // Phones have room for the avatar only.
+  if (testInfo.project.name !== "storybook-mobile") {
+    await expect(bar.locator(".ds-top-nav__user-name")).toBeVisible();
+    await expect(bar.locator(".ds-top-nav__user-name")).toHaveText(
+      "Alex Morgan"
+    );
+  }
 });

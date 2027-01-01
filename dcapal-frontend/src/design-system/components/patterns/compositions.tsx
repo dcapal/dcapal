@@ -703,7 +703,7 @@ export function PortfolioOverviewComposition({
           if (!next) setEditClass(null);
         }}
         assetClass={editClass ?? "equities"}
-        finalFocus={classFocus.ref}
+        finalFocus={classFocus.finalFocus}
         assets={portfolioAllocationAssets}
         allocation={allocation.allocation}
         onSave={(weight) => {
@@ -716,7 +716,7 @@ export function PortfolioOverviewComposition({
           onOpenChange={setEditAssetOpen}
           asset={editedAsset}
           assets={portfolioAllocationAssets}
-          finalFocus={assetFocus.ref}
+          finalFocus={assetFocus.finalFocus}
           method={allocation.method}
           allocation={allocation.allocation}
           feeSummary={assetFees.summary}
@@ -1299,7 +1299,7 @@ export function EditRemoveAssetComposition({
         onOpenChange={handleEditOpenChange}
         asset={portfolioAsset}
         assets={portfolioAllocationAssets}
-        finalFocus={editFocus.ref}
+        finalFocus={editFocus.finalFocus}
         method={allocation.method}
         allocation={allocation.allocation}
         feeSummary={fees.summary}
@@ -1555,7 +1555,7 @@ export function PortfolioSettingsComposition({
         }}
         assets={allocation.assets}
         shares={allocation.sharesOnSwitch}
-        finalFocus={weightsFocus.ref}
+        finalFocus={weightsFocus.finalFocus}
         initialWeights={classWeightsInitial}
         onSave={(weights) => {
           classWeightsSavedRef.current = true;
