@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN a buy-and-sell portfolio where a whole-unit asset (20 units at 10 EUR) is 55 EUR above its 72.5% target. WHEN the portfolio is rebalanced. THEN only whole units are sold (5 units, 50 EUR, rounded down) and the 50 EUR of proceeds buy the fractional asset.",
+  "description": "GIVEN a buy-and-sell portfolio with a drift band of 0, where a whole-unit asset (20 units at 10 EUR) is 55 EUR above its 72.5% target. WHEN the portfolio is rebalanced. THEN only whole units are sold (5 units, 50 EUR, rounded down) and the 50 EUR of proceeds buy the fractional asset.",
   "input": {
     "version": 1,
     "budget": 0,

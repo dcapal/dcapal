@@ -45,7 +45,7 @@ Target weights are exact to 4 decimals of a percent (6 decimals as a fraction). 
 Settings of one optimizer, not separate modes. Buy-only never decreases a quantity. Buy-and-sell may sell over-allocated assets beyond the drift band (under the same unit rules as buys, with no sell fee), and the gross sale proceeds fund buys. Without a drift band nothing is sold, as in buy-only. Product names for these choices live in the frontend, not here.
 
 **Drift band**:
-The nullable Portfolio-wide tolerance, in percentage points of the projected portfolio value, an asset may be above its target before it is sold. `0` sells every eligible over-allocated asset; null disables selling.
+How far above its target an asset may be before it is sold, in percentage points of the projected portfolio value. Portfolio-wide and nullable. `0` sells every eligible over-allocated asset; null disables selling.
 _Avoid_: Threshold, tolerance
 
 **Seller**:
@@ -75,5 +75,5 @@ _Avoid_: Fee rate, fee amount
 How an asset's fees relate to the portfolio fee policy: `inherit` it, `zero` it (free trades regardless of the policy), or `explicit` (the asset's own policy). Fees are reported for each trade but are not reserved out of the budget.
 
 **Fee-rejected allocation**:
-A candidate allocation that is excluded because its fee impact exceeds the accepted maximum. It shows the candidate holdings and estimated fee so the investor can understand the trade-off.
-_Avoid_: Theoretical allocation, rejected transaction
+A candidate allocation that is excluded because its fee impact exceeds the accepted maximum. It shows the candidate holdings and estimated fee so the investor can understand the trade-off. The solver calls it a theoretical allocation.
+_Avoid_: Rejected transaction

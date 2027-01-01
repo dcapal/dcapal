@@ -67,7 +67,9 @@ pub struct Asset {
     pub fee: Decimal,
 }
 
-/// A candidate buy excluded because its fee impact exceeds the accepted maximum.
+/// The holding a candidate buy would have reached, had its fee impact not
+/// exceeded the accepted maximum. Includes the shares already held; fees are
+/// those of the buy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TheoreticalAllocation {
     pub shares: Decimal,
@@ -642,9 +644,9 @@ fn reject_if_fee_too_high(asset: &mut Asset, general_fees: &TransactionFees) -> 
 
 /// Check the fee impact of the open assets when the cash left is negligible,
 /// adding what the rejected buys free to `cash`. Rejected assets leave the open
-/// set. Whole-unit assets go first: one that is still open costs less than the
-/// negligible budget, so it may hold a tiny allocation that only drags the fee
-/// impact up. Fractional ones are checked only if that freed too little.
+/// set. Whole-unit assets go first: the cash their rejected buys free can
+/// enlarge the fractional buys enough to bring their fee impact under the
+/// maximum. Fractional assets are checked only if the cash is still negligible.
 /// Returns the cash freed.
 fn reject_costly_buys(
     open_assets: &mut Vec<&mut Asset>,

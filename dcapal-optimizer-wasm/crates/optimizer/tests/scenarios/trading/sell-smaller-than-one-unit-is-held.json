@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN a buy-and-sell portfolio where a whole-unit asset (20 units at 10 EUR) is only 5 EUR above its target. WHEN the portfolio is rebalanced. THEN a whole unit cannot be sold without overshooting, so the asset is held slightly overbalanced with the informational reason sellUnitTooLarge, nothing is traded and the result is noOp rather than partial.",
+  "description": "GIVEN a buy-and-sell portfolio with a drift band of 0, where a whole-unit asset (20 units at 10 EUR) is only 5 EUR above its target. WHEN the portfolio is rebalanced. THEN a whole unit cannot be sold without overshooting, so the asset is held slightly overbalanced with the informational reason sellUnitTooLarge, nothing is traded and the result is noOp rather than partial.",
   "input": {
     "version": 1,
     "budget": 0,

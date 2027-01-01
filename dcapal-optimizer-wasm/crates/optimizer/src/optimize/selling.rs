@@ -141,10 +141,10 @@ mod tests {
     }
 
     /// GIVEN assets with excesses over target of 50 (not sellable), 30, 10 and
-    /// 10 (from two providers listed in reverse order), 5 and 4, and a band
-    /// threshold of 5 EUR
+    /// 10 (from two providers listed in reverse order), 5 and 4, and a drift
+    /// band of 5 EUR
     /// WHEN the sellers are taken
-    /// THEN only the sellable assets strictly beyond the threshold are returned
+    /// THEN only the sellable assets strictly beyond the band are returned
     /// (the 5 EUR excess is exactly at it), ordered by excess descending, and
     /// the two equal excesses are ordered by (provider, symbol).
     #[test_log::test]

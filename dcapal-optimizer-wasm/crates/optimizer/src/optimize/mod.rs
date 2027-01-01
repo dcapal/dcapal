@@ -23,7 +23,7 @@ pub struct AssetId {
 pub enum ReasonCode {
     /// A whole-unit asset costs more than the budget available to it.
     PriceTooHigh,
-    /// The fee impact of the candidate trade exceeds the accepted maximum.
+    /// The fee impact of the candidate buy exceeds the accepted maximum.
     FeeImpactTooHigh,
     /// A whole-unit asset with a positive target is still above target by more
     /// than the drift band after the sale, because only whole units can be
@@ -44,8 +44,9 @@ pub enum ReasonCode {
 }
 
 impl ReasonCode {
-    /// Whether the reason blocks the asset, as opposed to explaining why an
-    /// over-allocated asset was left slightly or fully overweight.
+    /// Whether the reason blocks the asset. The other reasons are
+    /// informational: they explain why an over-allocated asset stays above its
+    /// target.
     pub fn is_blocking(self) -> bool {
         matches!(
             self,

@@ -126,8 +126,8 @@ fn build_asset_result(a: &Asset, target_percent: Decimal) -> AssetResult {
     let trade_quantity = a.shares - a.current_shares;
     let reason_codes: Vec<ReasonCode> = a.reason().into_iter().collect();
 
-    // Only some reasons block the asset. The others are informational: the
-    // asset is left overbalanced (a hold) and the reason says why.
+    // Only some reasons block the asset. The others are informational: they say
+    // why the asset stays above its target, whether held or only partly sold.
     let blocked = reason_codes.iter().any(|r| r.is_blocking());
     // The action follows the trade, so a blocked row that still changes quantity
     // is applied by the caller; the blocker is carried by the row status.
@@ -173,10 +173,10 @@ fn build_asset_result(a: &Asset, target_percent: Decimal) -> AssetResult {
         },
         reason_codes,
         fee_rejected_allocation: match &a.state {
-            SolutionState::FeesTooHigh(t) => Some(FeeRejectedAllocation {
-                quantity: decimal_to_f64(t.shares - a.current_shares),
-                value: decimal_to_f64(t.amount - a.current_amount),
-                fee: decimal_to_f64(t.fees),
+            SolutionState::FeesTooHigh(rejected) => Some(FeeRejectedAllocation {
+                quantity: decimal_to_f64(rejected.shares - a.current_shares),
+                value: decimal_to_f64(rejected.amount - a.current_amount),
+                fee: decimal_to_f64(rejected.fees),
             }),
             _ => None,
         },

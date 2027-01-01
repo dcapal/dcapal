@@ -1,5 +1,5 @@
 {
-  "description": "GIVEN a buy-and-sell portfolio with no budget where a whole-unit asset (20 units at 10 EUR) is 100% of the value but targets 25%, and an empty fractional asset targets 75%. WHEN the portfolio is rebalanced. THEN 15 units are sold for 150 EUR of sale proceeds and the proceeds buy 150 EUR of the fractional asset, leaving nothing unallocated.",
+  "description": "GIVEN a buy-and-sell portfolio with no budget and a drift band of 0, where a whole-unit asset (20 units at 10 EUR) is 100% of the value but targets 25%, and an empty fractional asset targets 75%. WHEN the portfolio is rebalanced. THEN 15 units are sold for 150 EUR of sale proceeds and the proceeds buy 150 EUR of the fractional asset, leaving nothing unallocated.",
   "input": {
     "version": 1,
     "budget": 0,
