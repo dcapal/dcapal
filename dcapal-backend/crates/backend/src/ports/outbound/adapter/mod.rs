@@ -7,6 +7,7 @@ mod ipapi;
 mod kraken;
 mod kraken_asset;
 mod listed_quote;
+mod request_diagnostics;
 mod yahoo;
 
 use std::sync::Arc;

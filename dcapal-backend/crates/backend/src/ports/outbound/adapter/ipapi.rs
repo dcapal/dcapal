@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+use super::request_diagnostics::{
+    log_provider_request_failure, log_reqwest_error_without_url, log_unsuccessful_provider_response,
+};
+
 use crate::{
     app::infra::stats::{MetricProvider, ProviderOp, ProviderOutcome, observe_provider},
     config,
@@ -46,15 +50,30 @@ impl IpApi {
         let api_key = &self.api_key;
         let url = format!("http://api.ipapi.com/{ip}?access_key={api_key}&format=1");
 
-        let res = self.http.get(url).send().await?;
+        let res = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| log_reqwest_error_without_url("ip_api", &url, e))?;
         let outcome = ProviderOutcome::from_status(res.status());
         if res.status().is_success() {
-            return Ok(match res.json::<res::IpApiResult>().await? {
-                res::IpApiResult::GeoIP(geo) => (Some(geo.into()), outcome),
-                res::IpApiResult::Error(_) => (None, outcome),
-            });
+            return Ok(
+                match res
+                    .json::<res::IpApiResult>()
+                    .await
+                    .map_err(|e| log_reqwest_error_without_url("ip_api", &url, e))?
+                {
+                    res::IpApiResult::GeoIP(geo) => (Some(geo.into()), outcome),
+                    res::IpApiResult::Error(_) => {
+                        log_provider_request_failure("ip_api", &url, "Provider reported an error");
+                        (None, outcome)
+                    }
+                },
+            );
         }
 
+        log_unsuccessful_provider_response("ip_api", &url, res.status().as_u16());
         Ok((None, outcome))
     }
 }

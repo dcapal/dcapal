@@ -5,6 +5,10 @@ use std::{
     time::Duration,
 };
 
+use super::request_diagnostics::{
+    log_provider_price_failure, log_provider_request_failure, log_reqwest_error_without_url,
+    log_unsuccessful_provider_response, url_without_query,
+};
 use failsafe::futures::CircuitBreaker;
 use itertools::Itertools;
 use reqwest::StatusCode;
@@ -96,7 +100,10 @@ impl KrakenProvider {
         let url = self.asset_pairs_url();
 
         // Fetch Kraken markets
-        debug!(url = url, "Fetching markets from Kraken");
+        debug!(
+            endpoint = url_without_query(&url),
+            "Fetching markets from Kraken"
+        );
         let market_symbols = self.fetch_online_market_symbols(&url).await?;
 
         let (markets, assets) = if self.cmc_api_key.is_some() {
@@ -130,7 +137,10 @@ impl KrakenProvider {
     async fn fetch_tradable_market_ids_inner(&self) -> Result<HashSet<MarketId>> {
         let url = self.asset_pairs_url();
 
-        debug!(url = url, "Fetching market snapshot from Kraken");
+        debug!(
+            endpoint = url_without_query(&url),
+            "Fetching market snapshot from Kraken"
+        );
         let market_symbols = self.fetch_online_market_symbols(&url).await?;
         market_ids_from_symbols(&market_symbols)
     }
@@ -141,11 +151,13 @@ impl KrakenProvider {
         };
 
         if !res.error.is_empty() {
+            log_provider_request_failure("kraken", url, format_args!("{:?}", res.error));
             error!("Error occurred while fetching asset pairs: {:?}", res.error);
             return Err(DcaError::Generic(format!("{:?}", res.error)));
         }
 
         parse_online_market_symbols(&res)
+            .inspect_err(|e| log_provider_request_failure("kraken", url, e))
     }
 
     /// URL listing every Kraken asset pair.
@@ -216,7 +228,7 @@ impl KrakenProvider {
             .map_err(PriceFailure::malformed)?;
 
         debug!(
-            url = url.as_str(),
+            endpoint = url_without_query(url.as_str()),
             "Fetching {freq} OHLC candlestick for market '{id}' since {r_lo}"
         );
 
@@ -229,7 +241,8 @@ impl KrakenProvider {
             Err(e) => return Err(call_error_of(&e)),
         };
 
-        Ok(parse_ohlc_price(res, before_ts)?)
+        Ok(parse_ohlc_price(res, before_ts)
+            .inspect_err(|e| log_provider_price_failure("kraken", url.as_str(), e))?)
     }
 
     async fn resolve_assets_data(
@@ -441,13 +454,17 @@ impl KrakenProvider {
             self.cmc_base_url
         );
 
-        debug!(url = url, "Fetching assets data from CMC");
+        debug!(
+            endpoint = url_without_query(&url),
+            "Fetching assets data from CMC"
+        );
 
         let Some(res) = self.fetch_cmc_api::<CMCInfoResult>(&url).await? else {
             return Ok(vec![]);
         };
 
         if let Some(msg) = res.status.error_message {
+            log_provider_request_failure("coin_market_cap", &url, &msg);
             error!("Error occurred: {:?}", msg);
             return Err(DcaError::Generic(format!("{msg:?}")));
         }
@@ -479,13 +496,21 @@ impl KrakenProvider {
         &self,
         url: &str,
     ) -> Result<Option<T>> {
-        let res = self.http.get(url).send().await?;
+        let res = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| log_reqwest_error_without_url("kraken", url, e))?;
 
         if res.status().is_success() {
-            Ok(Some(res.json::<T>().await?))
+            Ok(Some(res.json::<T>().await.map_err(|e| {
+                log_reqwest_error_without_url("kraken", url, e)
+            })?))
         } else if let StatusCode::NOT_FOUND = res.status() {
             Ok(None)
         } else {
+            log_unsuccessful_provider_response("kraken", url, res.status().as_u16());
             Err(DcaError::UpstreamStatus {
                 service: "Kraken",
                 status: res.status(),
@@ -530,13 +555,17 @@ impl KrakenProvider {
             .get(url)
             .header("X-CMC_PRO_API_KEY", self.cmc_api_key.as_ref().unwrap())
             .send()
-            .await?;
+            .await
+            .map_err(|e| log_reqwest_error_without_url("coin_market_cap", url, e))?;
 
         if res.status().is_success() {
-            Ok(Some(res.json::<T>().await?))
+            Ok(Some(res.json::<T>().await.map_err(|e| {
+                log_reqwest_error_without_url("coin_market_cap", url, e)
+            })?))
         } else if let StatusCode::NOT_FOUND = res.status() {
             Ok(None)
         } else {
+            log_unsuccessful_provider_response("coin_market_cap", url, res.status().as_u16());
             Err(DcaError::UpstreamStatus {
                 service: "CoinMarketCap",
                 status: res.status(),
@@ -1071,6 +1100,56 @@ mod tests {
 
     fn ids(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("c{i:04}")).collect()
+    }
+
+    /// GIVEN a Kraken request to a closed local port with query parameters,
+    /// WHEN the request fails,
+    /// THEN the log contains the full path and connection cause without the query.
+    #[tokio::test]
+    async fn failed_request_logs_endpoint_and_cause_without_query() {
+        use std::{io::Write, sync::Mutex};
+        use tracing::instrument::WithSubscriber;
+
+        #[derive(Clone, Default)]
+        struct LogCapture(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for LogCapture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                Write::write(&mut *self.0.lock().unwrap(), bytes)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let url = format!("http://{address}/0/public/OHLC?pair=private");
+        let mut provider = provider(String::new());
+        provider.http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let capture = LogCapture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_writer(move || writer.clone())
+            .finish();
+
+        let result = provider
+            .fetch_kraken_api_inner::<serde_json::Value>(&url)
+            .with_subscriber(subscriber)
+            .await;
+        assert!(result.is_err());
+        let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            log.contains(&format!("http://{address}/0/public/OHLC")),
+            "{log}"
+        );
+        assert!(log.contains("connect"), "{log}");
+        assert!(log.contains("Caused by:"), "{log}");
+        assert!(!log.contains("pair=private"), "{log}");
     }
 
     #[tokio::test]
